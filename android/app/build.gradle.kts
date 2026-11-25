@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.calmdaily.calm_companion"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
