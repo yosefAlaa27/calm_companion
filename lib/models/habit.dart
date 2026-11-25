@@ -1,0 +1,489 @@
+import 'package:flutter/material.dart';
+
+enum HabitPeriod {
+  morning,
+  afternoon,
+  evening;
+
+  String get key => name;
+
+  static HabitPeriod fromKey(String key) {
+    switch (key) {
+      case 'afternoon':
+        return HabitPeriod.afternoon;
+      case 'evening':
+        return HabitPeriod.evening;
+      default:
+        return HabitPeriod.morning;
+    }
+  }
+
+  int get priority {
+    switch (this) {
+      case HabitPeriod.morning:
+        return 0;
+      case HabitPeriod.afternoon:
+        return 1;
+      case HabitPeriod.evening:
+        return 2;
+    }
+  }
+}
+
+enum FrequencyType {
+  daily,
+  weeklyDays,
+  weeklyTimes,
+  monthly,
+  once; // Acts as one-time task
+
+  static FrequencyType fromKey(String key) {
+    for (final f in FrequencyType.values) {
+      if (f.name == key) return f;
+    }
+    return FrequencyType.daily;
+  }
+}
+
+class SubStep {
+  final String id;
+  final String title;
+  final List<String> completedDates; // 'yyyy-MM-dd'
+
+  SubStep({
+    required this.id,
+    required this.title,
+    List<String>? completedDates,
+  }) : completedDates = completedDates ?? [];
+
+  bool isCompletedOn(DateTime date) {
+    final key = Habit.formatDateKey(date);
+    return completedDates.contains(key);
+  }
+
+  SubStep toggleForDate(DateTime date) {
+    final key = Habit.formatDateKey(date);
+    final newDates = List<String>.from(completedDates);
+    if (newDates.contains(key)) {
+      newDates.remove(key);
+    } else {
+      newDates.add(key);
+    }
+    return SubStep(id: id, title: title, completedDates: newDates);
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'completedDates': completedDates,
+      };
+
+  factory SubStep.fromJson(Map<String, dynamic> json) => SubStep(
+        id: json['id'] as String? ?? UniqueKey().toString(),
+        title: json['title'] as String? ?? '',
+        completedDates: (json['completedDates'] as List<dynamic>?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            [],
+      );
+}
+
+class Habit {
+  final String id;
+  final String title;
+  final DateTime targetDate; // For 'once' items or start date
+  final List<HabitPeriod> periods; // Morning, Afternoon, Evening
+  final FrequencyType frequencyType; // Daily, Weekly Days, Weekly Times, Monthly, Once
+  final int timesPerWeek; // e.g. 3 times
+  final int timesPerMonth; // e.g. 10 times (or 0 for specific day)
+  final List<int> specificWeekdays; // 1 (Mon) to 7 (Sun), or 6 (Sat)
+  final int colorValue; // Custom color integer
+  final int iconCodePoint; // Icon data
+  final bool isFullScreenAlarm; // Notification vs Full-Screen Alert
+  final int alertHour;
+  final int alertMinute;
+  final bool hasAlert;
+  final bool isMeasurable;
+  final int? targetValue;
+  final String? unit;
+  final Map<String, int> dailyProgress; // 'yyyy-MM-dd' -> count
+  final List<String> completedDates; // List of ISO dates ('yyyy-MM-dd')
+  final List<SubStep> subSteps; // Expandable sub-steps
+  final DateTime createdAt;
+
+  Habit({
+    required this.id,
+    required this.title,
+    DateTime? targetDate,
+    List<HabitPeriod>? periods,
+    this.frequencyType = FrequencyType.daily,
+    this.timesPerWeek = 3,
+    this.timesPerMonth = 0,
+    List<int>? specificWeekdays,
+    int? colorValue,
+    int? iconCodePoint,
+    this.isFullScreenAlarm = false,
+    this.alertHour = 8,
+    this.alertMinute = 0,
+    this.hasAlert = false,
+    this.isMeasurable = false,
+    this.targetValue,
+    this.unit,
+    Map<String, int>? dailyProgress,
+    List<String>? completedDates,
+    List<SubStep>? subSteps,
+    DateTime? createdAt,
+  })  : targetDate = targetDate ?? DateTime.now(),
+        periods = periods == null || periods.isEmpty
+            ? [HabitPeriod.morning]
+            : periods,
+        specificWeekdays = specificWeekdays ?? [1, 2, 3, 4, 5, 6, 7],
+        colorValue = colorValue ?? 0xFF4C6653,
+        iconCodePoint = iconCodePoint ?? Icons.spa_rounded.codePoint,
+        dailyProgress = dailyProgress ?? {},
+        completedDates = completedDates ?? [],
+        subSteps = subSteps ?? [],
+        createdAt = createdAt ?? DateTime.now();
+
+  Color get color => Color(colorValue);
+  // ignore: non_const_argument_for_const_parameter
+  IconData get icon => IconData(iconCodePoint, fontFamily: 'MaterialIcons');
+
+  bool get isOnce => frequencyType == FrequencyType.once;
+
+  HabitPeriod get earliestPeriod {
+    if (periods.isEmpty) return HabitPeriod.morning;
+    return periods.reduce((a, b) => a.priority < b.priority ? a : b);
+  }
+
+  static String formatDateKey(DateTime date) {
+    final year = date.year.toString().padLeft(4, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
+    return '$year-$month-$day';
+  }
+
+  static String get todayKey => formatDateKey(DateTime.now());
+
+  int progressOn(DateTime date) {
+    final key = formatDateKey(date);
+    return dailyProgress[key] ?? (completedDates.contains(key) ? (targetValue ?? 1) : 0);
+  }
+
+  int get currentProgressToday => progressOn(DateTime.now());
+
+  bool isCompletedOn(DateTime date) {
+    final key = formatDateKey(date);
+    if (isMeasurable && targetValue != null && targetValue! > 0) {
+      return (dailyProgress[key] ?? 0) >= targetValue!;
+    }
+    // If has sub-steps, can also be considered complete if all sub-steps are done
+    if (subSteps.isNotEmpty) {
+      final allSubDone = subSteps.every((s) => s.isCompletedOn(date));
+      if (allSubDone) return true;
+    }
+    return completedDates.contains(key);
+  }
+
+  bool get isCompletedToday => isCompletedOn(DateTime.now());
+
+  bool isScheduledFor(DateTime date, {int startOfWeek = 1}) {
+    if (frequencyType == FrequencyType.once) {
+      return formatDateKey(targetDate) == formatDateKey(date);
+    }
+    switch (frequencyType) {
+      case FrequencyType.daily:
+        return true;
+      case FrequencyType.weeklyTimes:
+        // If completed on date itself, keep it visible in history
+        if (isCompletedOn(date)) return true;
+
+        // Calculate start of the week for date
+        int diff = date.weekday - startOfWeek;
+        if (diff < 0) diff += 7;
+        final weekStart = DateTime(date.year, date.month, date.day).subtract(Duration(days: diff));
+
+        int weeklyCompletions = 0;
+        for (int i = 0; i < 7; i++) {
+          final day = weekStart.add(Duration(days: i));
+          if (isCompletedOn(day)) {
+            weeklyCompletions++;
+          }
+        }
+        // CRITICAL WEEKLY QUOTA RULE: if completed X times within that week, hide from remaining days
+        if (weeklyCompletions >= timesPerWeek) {
+          return false;
+        }
+        return true;
+
+      case FrequencyType.weeklyDays:
+        return specificWeekdays.contains(date.weekday);
+
+      case FrequencyType.monthly:
+        if (timesPerMonth > 0) {
+          if (isCompletedOn(date)) return true;
+          int monthlyCompletions = 0;
+          for (int d = 1; d <= 31; d++) {
+            try {
+              final day = DateTime(date.year, date.month, d);
+              if (day.month != date.month) break;
+              if (isCompletedOn(day)) monthlyCompletions++;
+            } catch (_) {}
+          }
+          if (monthlyCompletions >= timesPerMonth) return false;
+          return true;
+        }
+        return date.day == targetDate.day;
+
+      case FrequencyType.once:
+        return false;
+    }
+  }
+
+  Habit toggleForDate(DateTime date) {
+    final key = formatDateKey(date);
+    final newDates = List<String>.from(completedDates);
+    final newProgress = Map<String, int>.from(dailyProgress);
+    final wasDone = isCompletedOn(date);
+
+    // Toggle sub-steps to match parent state
+    final updatedSubSteps = subSteps.map((s) {
+      final sDone = s.isCompletedOn(date);
+      if (wasDone && sDone) {
+        return s.toggleForDate(date);
+      } else if (!wasDone && !sDone) {
+        return s.toggleForDate(date);
+      }
+      return s;
+    }).toList();
+
+    if (isMeasurable && targetValue != null && targetValue! > 0) {
+      if (wasDone) {
+        newProgress[key] = 0;
+        newDates.remove(key);
+      } else {
+        newProgress[key] = targetValue!;
+        if (!newDates.contains(key)) newDates.add(key);
+      }
+    } else {
+      if (wasDone) {
+        newDates.remove(key);
+      } else {
+        if (!newDates.contains(key)) newDates.add(key);
+      }
+    }
+
+    return copyWith(
+      completedDates: newDates,
+      dailyProgress: newProgress,
+      subSteps: updatedSubSteps,
+    );
+  }
+
+  Habit toggleToday() => toggleForDate(DateTime.now());
+
+  Habit toggleSubStep(String subStepId, DateTime date) {
+    final updatedSubSteps = subSteps.map((s) {
+      if (s.id == subStepId) {
+        return s.toggleForDate(date);
+      }
+      return s;
+    }).toList();
+
+    final allDone = updatedSubSteps.isNotEmpty && updatedSubSteps.every((s) => s.isCompletedOn(date));
+    final key = formatDateKey(date);
+    final newDates = List<String>.from(completedDates);
+
+    if (allDone && !newDates.contains(key)) {
+      newDates.add(key);
+    } else if (!allDone && newDates.contains(key)) {
+      newDates.remove(key);
+    }
+
+    return copyWith(
+      subSteps: updatedSubSteps,
+      completedDates: newDates,
+    );
+  }
+
+  Habit updateProgressForDate(DateTime date, int delta) {
+    if (!isMeasurable || targetValue == null) return this;
+    final key = formatDateKey(date);
+    final current = progressOn(date);
+    final updated = (current + delta).clamp(0, targetValue! * 3);
+    final newProgress = Map<String, int>.from(dailyProgress);
+    newProgress[key] = updated;
+
+    final newDates = List<String>.from(completedDates);
+    if (updated >= targetValue! && !newDates.contains(key)) {
+      newDates.add(key);
+    } else if (updated < targetValue! && newDates.contains(key)) {
+      newDates.remove(key);
+    }
+
+    return copyWith(
+      dailyProgress: newProgress,
+      completedDates: newDates,
+    );
+  }
+
+  Habit updateProgress(int delta) => updateProgressForDate(DateTime.now(), delta);
+
+  int get totalCompletions => completedDates.length;
+
+  double completionRateForMonth(int year, int month) {
+    final daysInMonth = DateTime(year, month + 1, 0).day;
+    int scheduledCount = 0;
+    int completedCount = 0;
+
+    final now = DateTime.now();
+    final maxDay = (year == now.year && month == now.month) ? now.day : daysInMonth;
+
+    for (int day = 1; day <= maxDay; day++) {
+      final date = DateTime(year, month, day);
+      if (isScheduledFor(date)) {
+        scheduledCount++;
+        if (isCompletedOn(date)) {
+          completedCount++;
+        }
+      }
+    }
+
+    if (scheduledCount == 0) return 0.0;
+    return (completedCount / scheduledCount).clamp(0.0, 1.0);
+  }
+
+  Habit copyWith({
+    String? id,
+    String? title,
+    DateTime? targetDate,
+    List<HabitPeriod>? periods,
+    FrequencyType? frequencyType,
+    int? timesPerWeek,
+    int? timesPerMonth,
+    List<int>? specificWeekdays,
+    int? colorValue,
+    int? iconCodePoint,
+    bool? isFullScreenAlarm,
+    int? alertHour,
+    int? alertMinute,
+    bool? hasAlert,
+    bool? isMeasurable,
+    int? targetValue,
+    String? unit,
+    Map<String, int>? dailyProgress,
+    List<String>? completedDates,
+    List<SubStep>? subSteps,
+    DateTime? createdAt,
+  }) {
+    return Habit(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      targetDate: targetDate ?? this.targetDate,
+      periods: periods ?? this.periods,
+      frequencyType: frequencyType ?? this.frequencyType,
+      timesPerWeek: timesPerWeek ?? this.timesPerWeek,
+      timesPerMonth: timesPerMonth ?? this.timesPerMonth,
+      specificWeekdays: specificWeekdays ?? this.specificWeekdays,
+      colorValue: colorValue ?? this.colorValue,
+      iconCodePoint: iconCodePoint ?? this.iconCodePoint,
+      isFullScreenAlarm: isFullScreenAlarm ?? this.isFullScreenAlarm,
+      alertHour: alertHour ?? this.alertHour,
+      alertMinute: alertMinute ?? this.alertMinute,
+      hasAlert: hasAlert ?? this.hasAlert,
+      isMeasurable: isMeasurable ?? this.isMeasurable,
+      targetValue: targetValue ?? this.targetValue,
+      unit: unit ?? this.unit,
+      dailyProgress: dailyProgress ?? this.dailyProgress,
+      completedDates: completedDates ?? this.completedDates,
+      subSteps: subSteps ?? this.subSteps,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'title': title,
+      'targetDate': targetDate.toIso8601String(),
+      'periods': periods.map((p) => p.key).toList(),
+      'frequencyType': frequencyType.name,
+      'timesPerWeek': timesPerWeek,
+      'timesPerMonth': timesPerMonth,
+      'specificWeekdays': specificWeekdays,
+      'colorValue': colorValue,
+      'iconCodePoint': iconCodePoint,
+      'isFullScreenAlarm': isFullScreenAlarm,
+      'alertHour': alertHour,
+      'alertMinute': alertMinute,
+      'hasAlert': hasAlert,
+      'isMeasurable': isMeasurable,
+      'targetValue': targetValue,
+      'unit': unit,
+      'dailyProgress': dailyProgress,
+      'completedDates': completedDates,
+      'subSteps': subSteps.map((s) => s.toJson()).toList(),
+      'createdAt': createdAt.toIso8601String(),
+    };
+  }
+
+  factory Habit.fromJson(Map<String, dynamic> json) {
+    Map<String, int> parsedProgress = {};
+    if (json['dailyProgress'] != null && json['dailyProgress'] is Map) {
+      (json['dailyProgress'] as Map).forEach((k, v) {
+        if (v is num) parsedProgress[k.toString()] = v.toInt();
+      });
+    }
+
+    List<HabitPeriod> parsedPeriods = [HabitPeriod.morning];
+    if (json['periods'] != null && json['periods'] is List) {
+      parsedPeriods = (json['periods'] as List)
+          .map((k) => HabitPeriod.fromKey(k.toString()))
+          .toList();
+    }
+
+    final freqKey = json['frequencyType'] as String? ?? 'daily';
+    final freq = FrequencyType.fromKey(freqKey);
+
+    List<SubStep> parsedSubSteps = [];
+    if (json['subSteps'] != null && json['subSteps'] is List) {
+      parsedSubSteps = (json['subSteps'] as List)
+          .map((s) => SubStep.fromJson(s as Map<String, dynamic>))
+          .toList();
+    }
+
+    return Habit(
+      id: json['id'] as String,
+      title: json['title'] as String,
+      targetDate: json['targetDate'] != null
+          ? DateTime.tryParse(json['targetDate'] as String) ?? DateTime.now()
+          : DateTime.now(),
+      periods: parsedPeriods,
+      frequencyType: freq,
+      timesPerWeek: json['timesPerWeek'] as int? ?? 3,
+      timesPerMonth: json['timesPerMonth'] as int? ?? 0,
+      specificWeekdays: (json['specificWeekdays'] as List<dynamic>?)
+              ?.map((e) => (e as num).toInt())
+              .toList() ??
+          [1, 2, 3, 4, 5, 6, 7],
+      colorValue: json['colorValue'] as int? ?? 0xFF4C6653,
+      iconCodePoint: json['iconCodePoint'] as int? ?? Icons.spa_rounded.codePoint,
+      isFullScreenAlarm: json['isFullScreenAlarm'] as bool? ?? false,
+      alertHour: json['alertHour'] as int? ?? 8,
+      alertMinute: json['alertMinute'] as int? ?? 0,
+      hasAlert: json['hasAlert'] as bool? ?? false,
+      isMeasurable: json['isMeasurable'] as bool? ?? false,
+      targetValue: json['targetValue'] as int?,
+      unit: json['unit'] as String?,
+      dailyProgress: parsedProgress,
+      completedDates: (json['completedDates'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          [],
+      subSteps: parsedSubSteps,
+      createdAt: json['createdAt'] != null
+          ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
+          : DateTime.now(),
+    );
+  }
+}
