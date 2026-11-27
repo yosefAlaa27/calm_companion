@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import '../l10n/app_localizations.dart';
@@ -44,6 +46,7 @@ class _MainNavigationShellState extends State<MainNavigationShell>
     with WidgetsBindingObserver {
   int _currentIndex = 0;
   final GlobalKey<State<HomeScreen>> _homeKey = GlobalKey();
+  StreamSubscription<AuthUser?>? _authSub;
 
   @override
   void initState() {
@@ -59,10 +62,17 @@ class _MainNavigationShellState extends State<MainNavigationShell>
     };
     NotificationService.instance
         .topUpHabitReminders(widget.storageService.loadHabits());
+
+    // Listen to Firebase auth state so the settings card updates automatically
+    // when the user signs in/out from any source (e.g. token expiry).
+    _authSub = widget.authRepository.authStateChanges.listen((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    _authSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

@@ -20,28 +20,31 @@ class FakeAuthRepository implements AuthRepository {
   AuthUser? get currentUser => _user;
 
   @override
+  Stream<AuthUser?> get authStateChanges => const Stream.empty();
+
+  @override
   Future<void> init() async {}
 
   @override
-  Future<AuthUser?> signInWithGoogle() async {
-    if (!configured) return null;
+  Future<AuthResult> signInWithGoogle() async {
+    if (!configured) return const AuthFailure('Not configured');
     _user = const AuthUser(
       uid: 'uid_123',
       displayName: 'Test User',
       email: 'test@example.com',
     );
-    return _user;
+    return AuthSuccess(_user!);
   }
 
   @override
-  Future<AuthUser?> switchAccount() async {
-    if (!configured) return null;
+  Future<AuthResult> switchAccount() async {
+    if (!configured) return const AuthFailure('Not configured');
     _user = const AuthUser(
       uid: 'uid_456',
       displayName: 'Second User',
       email: 'second@example.com',
     );
-    return _user;
+    return AuthSuccess(_user!);
   }
 
   @override
@@ -63,15 +66,18 @@ void main() {
     expect(storage.hasGuestData(), isTrue);
 
     // Sign in -> migrate guest data to uid_123
-    final user = await auth.signInWithGoogle();
-    expect(user, isNotNull);
-    await storage.migrateGuestDataToUser(user!.uid);
+    final result = await auth.signInWithGoogle();
+    expect(result, isA<AuthSuccess>());
+    final user = (result as AuthSuccess).user;
+    await storage.migrateGuestDataToUser(user.uid);
     await storage.setCurrentUserUid(user.uid);
     expect(storage.loadHabits().any((h) => h.id == 'g1'), isTrue);
 
     // Switch account -> uid_456 has isolated data
-    final second = await auth.switchAccount();
-    await storage.setCurrentUserUid(second!.uid);
+    final result2 = await auth.switchAccount();
+    expect(result2, isA<AuthSuccess>());
+    final second = (result2 as AuthSuccess).user;
+    await storage.setCurrentUserUid(second.uid);
     await storage.saveAllHabits([Habit(id: 'u2_1', title: 'Second User Habit')]);
     expect(storage.loadHabits().any((h) => h.id == 'g1'), isFalse);
 
@@ -81,11 +87,12 @@ void main() {
     expect(storage.loadHabits().any((h) => h.id == 'g1'), isTrue);
   });
 
-  test('Unconfigured Firebase fallback does not crash', () async {
+  test('Unconfigured Firebase returns AuthFailure, not null', () async {
     final auth = FakeAuthRepository(configured: false);
     await auth.init();
     expect(auth.isConfigured, isFalse);
-    expect(await auth.signInWithGoogle(), isNull);
+    final result = await auth.signInWithGoogle();
+    expect(result, isA<AuthFailure>());
   });
 
   test('Habit reminder rescheduling callback fires on saveHabit and cancel on deleteHabit', () async {

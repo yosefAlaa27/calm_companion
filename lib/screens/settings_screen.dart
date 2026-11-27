@@ -37,6 +37,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late bool _autoDeleteOnce;
   late bool _quotesEnabled;
   AuthUser? _authUser;
+  bool _authLoading = false;
 
   @override
   void initState() {
@@ -74,40 +75,63 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _handleSignIn({bool switchAcc = false}) async {
-    final user = switchAcc
+    if (_authLoading) return;
+    setState(() => _authLoading = true);
+
+    final result = switchAcc
         ? await widget.authRepository.switchAccount()
         : await widget.authRepository.signInWithGoogle();
-    if (user == null) {
-      if (mounted) {
+
+    if (!mounted) return;
+    setState(() => _authLoading = false);
+
+    switch (result) {
+      case AuthSuccess(:final user):
+        await _onSignedIn(user);
+
+      case AuthCancelled():
+        // silent — user dismissed picker
+        break;
+
+      case AuthNetworkError(:final message):
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+
+      case AuthFailure(:final message):
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(AppLocalizations.of(context).translate('google_signin_failed')),
-            backgroundColor: MizanColors.clayTerracotta,
+            backgroundColor: Theme.of(context).colorScheme.error,
           ),
         );
-      }
-      return;
+        debugPrint('Sign-in failure: $message');
     }
+  }
 
+  Future<void> _onSignedIn(AuthUser user) async {
     if (widget.storageService.hasGuestData() && mounted) {
       final migrate = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('نقل بياناتك الحالية إلى هذا الحساب؟'),
-          content: const Text('يمكنك نسخ عاداتك وإعداداتك الحالية إلى هذا الحساب أو البدء ببيانات منفصلة.'),
+          title: Text(AppLocalizations.of(ctx).translate('migrate_data_title')),
+          content: Text(AppLocalizations.of(ctx).translate('migrate_data_body')),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('لا، إبقاءها منفصلة'),
+              child: Text(AppLocalizations.of(ctx).translate('migrate_data_no')),
             ),
-            ElevatedButton(
+            FilledButton(
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('نعم، انقل البيانات'),
+              child: Text(AppLocalizations.of(ctx).translate('migrate_data_yes')),
             ),
           ],
         ),
       );
-      if (migrate == true) {
+      if (migrate == true && mounted) {
         await widget.storageService.migrateGuestDataToUser(user.uid);
       }
     }
@@ -198,109 +222,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 20),
 
-          // Account Section (الحساب)
-          const _SectionHeader(title: 'الحساب'),
+          // Account Section
+          _SectionHeader(title: l10n.translate('account_section')),
           const SizedBox(height: 8),
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (!widget.authRepository.isConfigured) ...[
-                    const Text(
-                      'تسجيل الدخول غير مُهيّأ بعد',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      widget.authRepository.configurationError ??
-                          'ملف google-services.json غير مضاف بعد.',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
-                      ),
-                    ),
-                  ] else if (_authUser != null) ...[
-                    Row(
-                      children: [
-                        CircleAvatar(
-                          radius: 20,
-                          backgroundImage: _authUser!.photoUrl != null
-                              ? NetworkImage(_authUser!.photoUrl!)
-                              : null,
-                          child: _authUser!.photoUrl == null
-                              ? const Icon(Icons.person_rounded)
-                              : null,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _authUser!.displayName ?? 'مستخدم جوجل',
-                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                              ),
-                              if (_authUser!.email != null)
-                                Text(
-                                  _authUser!.email!,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: isDark
-                                        ? MizanColors.textMutedDark
-                                        : MizanColors.textMutedLight,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () => _handleSignIn(switchAcc: true),
-                            child: const Text('تبديل الحساب'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: _handleSignOut,
-                            child: const Text('تسجيل الخروج'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ] else ...[
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ElevatedButton(
-                            onPressed: () => _handleSignIn(),
-                            child: const Text('تسجيل الدخول بحساب جوجل'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        OutlinedButton(
-                          onPressed: _handleSignOut,
-                          child: const Text('المتابعة كضيف'),
-                        ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  Text(
-                    'البيانات محفوظة على هذا الجهاز',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
-                    ),
-                  ),
-                ],
+              padding: const EdgeInsets.all(16),
+              child: _AccountCard(
+                authRepository: widget.authRepository,
+                authUser: _authUser,
+                loading: _authLoading,
+                isDark: isDark,
+                onSignIn: () => _handleSignIn(),
+                onSwitchAccount: () => _handleSignIn(switchAcc: true),
+                onSignOut: _handleSignOut,
               ),
             ),
           ),
@@ -778,4 +713,285 @@ class _SettingRadioTile<T> extends StatelessWidget {
       onTap: () => onChanged(value),
     );
   }
+}
+
+// ─────────────────────── Account Card Widget ─────────────────────────────────
+
+class _AccountCard extends StatelessWidget {
+  final AuthRepository authRepository;
+  final AuthUser? authUser;
+  final bool loading;
+  final bool isDark;
+  final VoidCallback onSignIn;
+  final VoidCallback onSwitchAccount;
+  final VoidCallback onSignOut;
+
+  const _AccountCard({
+    required this.authRepository,
+    required this.authUser,
+    required this.loading,
+    required this.isDark,
+    required this.onSignIn,
+    required this.onSwitchAccount,
+    required this.onSignOut,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final mutedColor =
+        isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight;
+
+    if (!authRepository.isConfigured) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(Icons.warning_amber_rounded, color: cs.error, size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                l10n.translate('auth_not_configured'),
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: cs.error),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 4),
+          Text(
+            authRepository.configurationError ?? '',
+            style: TextStyle(fontSize: 11.5, color: mutedColor),
+          ),
+        ],
+      );
+    }
+
+    if (authUser != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── Profile row ──
+          Row(
+            children: [
+              _ProfileAvatar(user: authUser!),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      authUser!.displayName ?? l10n.translate('google_user_default'),
+                      style: const TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.w700),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (authUser!.email != null)
+                      Text(
+                        authUser!.email!,
+                        style: TextStyle(fontSize: 11.5, color: mutedColor),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
+                ),
+              ),
+              // Verified badge
+              Icon(Icons.verified_rounded,
+                  size: 18, color: const Color(0xFF4285F4)),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // ── Action row ──
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: loading ? null : onSwitchAccount,
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                  label: Text(l10n.translate('switch_account'),
+                      overflow: TextOverflow.ellipsis),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: loading ? null : onSignOut,
+                  icon: const Icon(Icons.logout_rounded, size: 16),
+                  label: Text(l10n.translate('sign_out'),
+                      overflow: TextOverflow.ellipsis),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: cs.error,
+                    side: BorderSide(color: cs.error.withValues(alpha: 0.5)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            l10n.translate('data_stored_locally'),
+            style: TextStyle(fontSize: 11, color: mutedColor),
+          ),
+        ],
+      );
+    }
+
+    // ── Signed out — show branded Google button ──
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _GoogleSignInButton(
+          loading: loading,
+          label: l10n.translate('continue_with_google'),
+          onPressed: loading ? null : onSignIn,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          l10n.translate('data_stored_locally'),
+          style: TextStyle(fontSize: 11, color: mutedColor),
+          textAlign: TextAlign.center,
+        ),
+      ],
+    );
+  }
+}
+
+// ─────────────────────── Reusable Widgets ────────────────────────────────────
+
+class _ProfileAvatar extends StatelessWidget {
+  final AuthUser user;
+  const _ProfileAvatar({required this.user});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return CircleAvatar(
+      radius: 24,
+      backgroundColor: cs.primaryContainer,
+      backgroundImage:
+          user.photoUrl != null ? NetworkImage(user.photoUrl!) : null,
+      child: user.photoUrl == null
+          ? Text(
+              (user.displayName?.isNotEmpty == true)
+                  ? user.displayName![0].toUpperCase()
+                  : '?',
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: cs.onPrimaryContainer),
+            )
+          : null,
+    );
+  }
+}
+
+class _GoogleSignInButton extends StatelessWidget {
+  final bool loading;
+  final String label;
+  final VoidCallback? onPressed;
+
+  const _GoogleSignInButton({
+    required this.loading,
+    required this.label,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final buttonBg = isDark ? const Color(0xFF4285F4) : Colors.white;
+    final buttonFg = isDark ? Colors.white : const Color(0xFF1F1F1F);
+    final borderColor =
+        isDark ? Colors.transparent : const Color(0xFFDADADA);
+
+    return SizedBox(
+      height: 48,
+      child: OutlinedButton(
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          backgroundColor: buttonBg,
+          foregroundColor: buttonFg,
+          side: BorderSide(color: borderColor),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+        ),
+        child: loading
+            ? SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    isDark ? Colors.white : const Color(0xFF4285F4),
+                  ),
+                ),
+              )
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  _GoogleGLogo(size: 20),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: buttonFg,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+/// Minimal four-colour Google "G" mark drawn with Canvas.
+class _GoogleGLogo extends StatelessWidget {
+  final double size;
+  const _GoogleGLogo({this.size = 20});
+
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(size: Size(size, size), painter: _GoogleGPainter());
+}
+
+class _GoogleGPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = size.width / 2;
+    final center = Offset(r, r);
+    canvas.drawCircle(center, r, Paint()..color = Colors.white);
+
+    final rect = Rect.fromCircle(center: center, radius: r * 0.76);
+    final sw = r * 0.38;
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = sw
+      ..strokeCap = StrokeCap.butt;
+
+    p.color = const Color(0xFF4285F4);
+    canvas.drawArc(rect, -0.52, 1.57, false, p);
+    p.color = const Color(0xFFEA4335);
+    canvas.drawArc(rect, -2.62, 1.57, false, p);
+    p.color = const Color(0xFFFBBC05);
+    canvas.drawArc(rect, 2.09, 1.05, false, p);
+    p.color = const Color(0xFF34A853);
+    canvas.drawArc(rect, 3.14, 1.05, false, p);
+
+    // White horizontal bar of "G"
+    canvas.drawRect(
+      Rect.fromLTWH(center.dx - sw * 0.1, center.dy - sw / 2, r * 0.76, sw),
+      Paint()..color = Colors.white,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter _) => false;
 }

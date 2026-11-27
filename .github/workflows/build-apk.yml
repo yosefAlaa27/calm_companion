@@ -12,14 +12,14 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           cache: true
 
-      # ── Release signing (required – build fails if secrets are missing) ──
+      # Ã¢â€â‚¬Ã¢â€â‚¬ Release signing (required Ã¢â‚¬â€œ build fails if secrets are missing) Ã¢â€â‚¬Ã¢â€â‚¬
       - name: Decode release keystore
         run: |
           echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > android/app/mizan.jks
