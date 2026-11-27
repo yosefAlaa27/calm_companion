@@ -53,3 +53,6 @@ app.*.map.json
 android/key.properties
 android/app/key.properties
 mizan_b64.txt
+
+# Office temp files
+~$*
