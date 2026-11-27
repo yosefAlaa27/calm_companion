@@ -19,7 +19,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      # Ã¢â€â‚¬Ã¢â€â‚¬ Release signing (required Ã¢â‚¬â€œ build fails if secrets are missing) Ã¢â€â‚¬Ã¢â€â‚¬
+      # ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ Release signing (required ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ build fails if secrets are missing) ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬
       - name: Decode release keystore
         run: |
           echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > android/app/mizan.jks
