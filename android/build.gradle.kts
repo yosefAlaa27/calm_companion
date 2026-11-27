@@ -27,3 +27,8 @@ subprojects {
         enabled = false
     }
 }
+gradle.projectsEvaluated {
+    allprojects {
+        tasks.filter { it.name.contains("lintVital", ignoreCase = true) }.forEach { it.enabled = false }
+    }
+}

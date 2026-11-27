@@ -19,7 +19,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      # ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ Release signing (required ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ build fails if secrets are missing) ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬
+      # ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ Release signing (required ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ build fails if secrets are missing) ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬
       - name: Decode release keystore
         run: |
           echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > android/app/mizan.jks
@@ -28,6 +28,11 @@ jobs:
             "${{ secrets.KEY_PASSWORD }}" \
             "${{ secrets.KEY_ALIAS }}" \
             > android/key.properties
+      - name: Verify Java 21
+        run: |
+          java -version
+          echo "JAVA_HOME=$JAVA_HOME"
+          flutter config --jdk-dir="$JAVA_HOME"
 
       - name: Flutter pub get
         run: flutter pub get
