@@ -1,36 +1,305 @@
-import 'dart:io' show Platform;
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 import '../models/habit.dart';
+import 'notification_action_handler.dart';
 
-class NotificationService {
-  NotificationService._();
-  static final NotificationService instance = NotificationService._();
+/// Top-level background isolate callback for Android notification action buttons.
+@pragma('vm:entry-point')
+Future<void> onDidReceiveBackgroundNotificationResponse(
+  NotificationResponse response,
+) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload();
+  await NotificationService.instance.ensureTimezoneInitialized();
+  await applyNotificationAction(
+    prefs: prefs,
+    actionId: response.actionId,
+    payload: response.payload,
+    notificationId: response.id,
+    cancelNotification: (id) => NotificationService.instance.cancelById(id),
+    scheduleSnooze: ({
+      required id,
+      required title,
+      required body,
+      required scheduledTime,
+      required payload,
+      required isAlarm,
+    }) =>
+        NotificationService.instance.scheduleOneShotReminder(
+      id: id,
+      title: title,
+      body: body,
+      scheduledTime: scheduledTime,
+      payload: payload,
+      isAlarm: isAlarm,
+    ),
+  );
+}
 
+class ScheduledNotificationItem {
+  final int id;
+  final String? title;
+  final String? body;
+  final String? payload;
+
+  const ScheduledNotificationItem({
+    required this.id,
+    this.title,
+    this.body,
+    this.payload,
+  });
+}
+
+abstract class NotificationScheduler {
+  Future<void> init({
+    DidReceiveNotificationResponseCallback? onForegroundResponse,
+    DidReceiveBackgroundNotificationResponseCallback? onBackgroundResponse,
+  });
+
+  Future<void> scheduleZoned({
+    required int id,
+    required String title,
+    required String body,
+    required DateTime scheduledLocal,
+    required String payload,
+    required bool isAlarm,
+    DateTimeComponents? matchDateTimeComponents,
+    bool withHabitActions = false,
+  });
+
+  Future<void> showImmediate({
+    required int id,
+    required String title,
+    required String body,
+    String? payload,
+    bool highPriority = true,
+    bool isAlarm = false,
+  });
+
+  Future<void> cancel(int id);
+
+  Future<List<ScheduledNotificationItem>> pendingRequests();
+}
+
+class WebNoOpNotificationScheduler implements NotificationScheduler {
+  @override
+  Future<void> init({
+    DidReceiveNotificationResponseCallback? onForegroundResponse,
+    DidReceiveBackgroundNotificationResponseCallback? onBackgroundResponse,
+  }) async {}
+
+  @override
+  Future<void> scheduleZoned({
+    required int id,
+    required String title,
+    required String body,
+    required DateTime scheduledLocal,
+    required String payload,
+    required bool isAlarm,
+    DateTimeComponents? matchDateTimeComponents,
+    bool withHabitActions = false,
+  }) async {}
+
+  @override
+  Future<void> showImmediate({
+    required int id,
+    required String title,
+    required String body,
+    String? payload,
+    bool highPriority = true,
+    bool isAlarm = false,
+  }) async {}
+
+  @override
+  Future<void> cancel(int id) async {}
+
+  @override
+  Future<List<ScheduledNotificationItem>> pendingRequests() async => const [];
+}
+
+class AndroidNotificationScheduler implements NotificationScheduler {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
-  bool _initialized = false;
 
-  static const String _channelStandardId = 'mizan_habit_reminders';
-  static const String _channelStandardName = 'Mizan 360 Habit Reminders';
-  static const String _channelStandardDesc =
+  static const String channelStandardId = 'mizan_habit_reminders';
+  static const String channelStandardName = 'Mizan 360 Habit Reminders';
+  static const String channelStandardDesc =
       'Calm scheduled reminders for your daily habits';
 
-  static const String _channelAlarmId = 'mizan_habit_alarms';
-  static const String _channelAlarmName = 'Mizan 360 Full-Screen Alarms';
-  static const String _channelAlarmDesc =
+  static const String channelAlarmId = 'mizan_habit_alarms';
+  static const String channelAlarmName = 'Mizan 360 Full-Screen Alarms';
+  static const String channelAlarmDesc =
       'High-priority full-screen alerts for important habits';
 
-  bool get isSupportedAndroid => !kIsWeb && Platform.isAndroid;
+  static const List<AndroidNotificationAction> habitActions = [
+    AndroidNotificationAction(
+      'habit_done',
+      'نعم، تمّت ✓',
+      showsUserInterface: false,
+      cancelNotification: true,
+    ),
+    AndroidNotificationAction(
+      'habit_later',
+      'لاحقاً',
+      showsUserInterface: false,
+      cancelNotification: true,
+    ),
+  ];
 
-  Future<void> init() async {
-    if (_initialized || !isSupportedAndroid) return;
+  @override
+  Future<void> init({
+    DidReceiveNotificationResponseCallback? onForegroundResponse,
+    DidReceiveBackgroundNotificationResponseCallback? onBackgroundResponse,
+  }) async {
+    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const initSettings = InitializationSettings(android: androidInit);
+    await _plugin.initialize(
+      settings: initSettings,
+      onDidReceiveNotificationResponse: onForegroundResponse,
+      onDidReceiveBackgroundNotificationResponse: onBackgroundResponse,
+    );
+  }
 
-    try {
-      tz.initializeTimeZones();
+  NotificationDetails _details({
+    required bool isAlarm,
+    required bool withHabitActions,
+    bool highPriority = true,
+  }) {
+    final androidDetails = AndroidNotificationDetails(
+      isAlarm ? channelAlarmId : channelStandardId,
+      isAlarm ? channelAlarmName : channelStandardName,
+      channelDescription: isAlarm ? channelAlarmDesc : channelStandardDesc,
+      importance: isAlarm || highPriority ? Importance.max : Importance.high,
+      priority: isAlarm || highPriority ? Priority.max : Priority.high,
+      fullScreenIntent: isAlarm,
+      category: isAlarm
+          ? AndroidNotificationCategory.alarm
+          : AndroidNotificationCategory.reminder,
+      visibility: NotificationVisibility.public,
+      playSound: true,
+      enableVibration: true,
+      actions: withHabitActions ? habitActions : null,
+    );
+    return NotificationDetails(android: androidDetails);
+  }
+
+  @override
+  Future<void> scheduleZoned({
+    required int id,
+    required String title,
+    required String body,
+    required DateTime scheduledLocal,
+    required String payload,
+    required bool isAlarm,
+    DateTimeComponents? matchDateTimeComponents,
+    bool withHabitActions = false,
+  }) async {
+    final tzDate = tz.TZDateTime(
+      tz.local,
+      scheduledLocal.year,
+      scheduledLocal.month,
+      scheduledLocal.day,
+      scheduledLocal.hour,
+      scheduledLocal.minute,
+      scheduledLocal.second,
+    );
+    await _plugin.zonedSchedule(
+      id: id,
+      title: title,
+      body: body,
+      scheduledDate: tzDate,
+      notificationDetails: _details(
+        isAlarm: isAlarm,
+        withHabitActions: withHabitActions,
+      ),
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      matchDateTimeComponents: matchDateTimeComponents,
+      payload: payload,
+    );
+  }
+
+  @override
+  Future<void> showImmediate({
+    required int id,
+    required String title,
+    required String body,
+    String? payload,
+    bool highPriority = true,
+    bool isAlarm = false,
+  }) async {
+    await _plugin.show(
+      id: id,
+      title: title,
+      body: body,
+      notificationDetails: _details(
+        isAlarm: isAlarm,
+        withHabitActions: false,
+        highPriority: highPriority,
+      ),
+      payload: payload,
+    );
+  }
+
+  @override
+  Future<void> cancel(int id) async {
+    await _plugin.cancel(id: id);
+  }
+
+  @override
+  Future<List<ScheduledNotificationItem>> pendingRequests() async {
+    final pending = await _plugin.pendingNotificationRequests();
+    return pending
+        .map(
+          (p) => ScheduledNotificationItem(
+            id: p.id,
+            title: p.title,
+            body: p.body,
+            payload: p.payload,
+          ),
+        )
+        .toList();
+  }
+}
+
+class NotificationService {
+  NotificationService({NotificationScheduler? scheduler})
+      : _scheduler = scheduler ?? _defaultScheduler();
+
+  static final NotificationService instance = NotificationService();
+
+  static const int rollingWindowTarget = 14;
+  static const int maxPendingCap = 400;
+  static const int focusEndNotificationId = 9001;
+  static const int focusStayInAppNotificationId = 9002;
+
+  final NotificationScheduler _scheduler;
+  bool _initialized = false;
+  bool _tzInitialized = false;
+
+  VoidCallback? onHabitsMutatedByNotification;
+  VoidCallback? onOpenTodayRequested;
+
+  static NotificationScheduler _defaultScheduler() {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return AndroidNotificationScheduler();
+    }
+    return WebNoOpNotificationScheduler();
+  }
+
+  bool get isSupportedAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  Future<void> ensureTimezoneInitialized() async {
+    if (_tzInitialized) return;
+    tz.initializeTimeZones();
+    if (isSupportedAndroid) {
       try {
         const channel = MethodChannel('com.calmdaily.mizan/wellbeing');
         final tzName = await channel.invokeMethod<String>('getLocalTimezone');
@@ -40,67 +309,105 @@ class NotificationService {
       } catch (e) {
         debugPrint('Timezone lookup fallback: $e');
       }
+    }
+    _tzInitialized = true;
+  }
 
-      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-      const initSettings = InitializationSettings(android: androidInit);
-
-      await _plugin.initialize(settings: initSettings);
-
-      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
-      if (androidPlugin != null) {
-        await androidPlugin.requestNotificationsPermission();
-        await androidPlugin.requestExactAlarmsPermission();
-      }
-
+  Future<void> init() async {
+    if (_initialized) return;
+    try {
+      await ensureTimezoneInitialized();
+      await _scheduler.init(
+        onForegroundResponse: _handleForegroundResponse,
+        onBackgroundResponse: onDidReceiveBackgroundNotificationResponse,
+      );
       _initialized = true;
     } catch (e) {
       debugPrint('NotificationService init error: $e');
     }
   }
 
-  int _baseIdForHabit(String habitId) {
-    // Keep ID positive and within 31-bit int range with room for +0..+7 weekday offsets
-    return (habitId.hashCode & 0x0FFFFFFF) * 10;
+  Future<void> _handleForegroundResponse(NotificationResponse response) async {
+    if (response.actionId == 'habit_done' ||
+        response.actionId == 'habit_later') {
+      final prefs = await SharedPreferences.getInstance();
+      final res = await applyNotificationAction(
+        prefs: prefs,
+        actionId: response.actionId,
+        payload: response.payload,
+        notificationId: response.id,
+        cancelNotification: (id) => cancelById(id),
+        scheduleSnooze: ({
+          required id,
+          required title,
+          required body,
+          required scheduledTime,
+          required payload,
+          required isAlarm,
+        }) =>
+            scheduleOneShotReminder(
+          id: id,
+          title: title,
+          body: body,
+          scheduledTime: scheduledTime,
+          payload: payload,
+          isAlarm: isAlarm,
+        ),
+      );
+      if (res.handled) {
+        onHabitsMutatedByNotification?.call();
+      }
+      return;
+    }
+
+    // Tapping notification body opens Today tab.
+    onOpenTodayRequested?.call();
   }
 
-  NotificationDetails _buildDetails(Habit habit) {
-    final isAlarm = habit.isFullScreenAlarm;
-    final androidDetails = AndroidNotificationDetails(
-      isAlarm ? _channelAlarmId : _channelStandardId,
-      isAlarm ? _channelAlarmName : _channelStandardName,
-      channelDescription: isAlarm ? _channelAlarmDesc : _channelStandardDesc,
-      importance: isAlarm ? Importance.max : Importance.high,
-      priority: isAlarm ? Priority.max : Priority.high,
-      fullScreenIntent: isAlarm,
-      category: isAlarm
-          ? AndroidNotificationCategory.alarm
-          : AndroidNotificationCategory.reminder,
-      visibility: NotificationVisibility.public,
-      playSound: true,
-      enableVibration: true,
-    );
-    return NotificationDetails(android: androidDetails);
+  Future<void> cancelById(int id) async {
+    try {
+      await _scheduler.cancel(id);
+    } catch (e) {
+      debugPrint('Notification cancel error: $e');
+    }
   }
 
-  tz.TZDateTime _nextInstanceOfTime(int hour, int minute) {
-    final now = tz.TZDateTime.now(tz.local);
-    var scheduled = tz.TZDateTime(
-      tz.local,
-      now.year,
-      now.month,
-      now.day,
-      hour,
-      minute,
-    );
-    if (scheduled.isBefore(now)) {
+  Future<void> scheduleOneShotReminder({
+    required int id,
+    required String title,
+    required String body,
+    required DateTime scheduledTime,
+    required String payload,
+    required bool isAlarm,
+  }) async {
+    if (!_initialized) await init();
+    try {
+      await _scheduler.scheduleZoned(
+        id: id,
+        title: title,
+        body: body,
+        scheduledLocal: scheduledTime,
+        payload: payload,
+        isAlarm: isAlarm,
+        withHabitActions: true,
+      );
+    } catch (e) {
+      debugPrint('One-shot schedule error: $e');
+    }
+  }
+
+  DateTime _nextInstanceOfTime(int hour, int minute, {DateTime? from}) {
+    final now = from ?? DateTime.now();
+    var scheduled = DateTime(now.year, now.month, now.day, hour, minute);
+    if (!scheduled.isAfter(now)) {
       scheduled = scheduled.add(const Duration(days: 1));
     }
     return scheduled;
   }
 
-  tz.TZDateTime _nextInstanceOfWeekday(int weekday, int hour, int minute) {
-    var scheduled = _nextInstanceOfTime(hour, minute);
+  DateTime _nextInstanceOfWeekday(int weekday, int hour, int minute,
+      {DateTime? from}) {
+    var scheduled = _nextInstanceOfTime(hour, minute, from: from);
     while (scheduled.weekday != weekday) {
       scheduled = scheduled.add(const Duration(days: 1));
     }
@@ -108,84 +415,120 @@ class NotificationService {
   }
 
   Future<void> cancelHabitReminder(String habitId) async {
-    if (!isSupportedAndroid) return;
     if (!_initialized) await init();
 
-    final baseId = _baseIdForHabit(habitId);
     try {
-      await _plugin.cancel(id: baseId);
+      final pending = await _scheduler.pendingRequests();
+      for (final req in pending) {
+        final payload = req.payload;
+        if (payload == null || payload.isEmpty) continue;
+        try {
+          final map = jsonDecode(payload);
+          if (map is Map<String, dynamic> && map['habitId'] == habitId) {
+            await _scheduler.cancel(req.id);
+          }
+        } catch (_) {}
+      }
+
+      // Deterministic IDs fallback
+      await _scheduler.cancel(deterministicNotificationId(habitId));
+      await _scheduler
+          .cancel(deterministicNotificationId(habitId, suffix: 'snooze'));
       for (int weekday = 1; weekday <= 7; weekday++) {
-        await _plugin.cancel(id: baseId + weekday);
+        await _scheduler
+            .cancel(deterministicNotificationId(habitId, suffix: 'w$weekday'));
       }
     } catch (e) {
-      debugPrint('Notification cancel error: $e');
+      debugPrint('Notification cancelHabitReminder error: $e');
     }
   }
 
-  Future<void> scheduleHabitReminder(Habit habit) async {
-    if (!isSupportedAndroid) return;
+  Future<void> scheduleHabitReminder(Habit habit, {DateTime? now}) async {
     if (!_initialized) await init();
 
     await cancelHabitReminder(habit.id);
     if (!habit.hasAlert) return;
 
-    final baseId = _baseIdForHabit(habit.id);
-    final details = _buildDetails(habit);
+    final currentNow = now ?? DateTime.now();
     final title = habit.title;
-    final body = habit.isFullScreenAlarm
-        ? 'Mizan 360 • حان وقت هذه العادة المهمة'
-        : 'Mizan 360 • تذكير لطيف بعادتك';
+    final body = 'هل أنجزت «${habit.title}»؟';
 
     try {
       switch (habit.frequencyType) {
         case FrequencyType.daily:
         case FrequencyType.weeklyTimes:
-          await _plugin.zonedSchedule(
-            id: baseId,
+          final next = _nextInstanceOfTime(
+            habit.alertHour,
+            habit.alertMinute,
+            from: currentNow,
+          );
+          await _scheduler.scheduleZoned(
+            id: deterministicNotificationId(habit.id),
             title: title,
             body: body,
-            scheduledDate: _nextInstanceOfTime(habit.alertHour, habit.alertMinute),
-            notificationDetails: details,
-            androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+            scheduledLocal: next,
+            payload: jsonEncode({
+              'habitId': habit.id,
+              'date': Habit.formatDateKey(next),
+            }),
+            isAlarm: habit.isFullScreenAlarm,
             matchDateTimeComponents: DateTimeComponents.time,
+            withHabitActions: true,
           );
           break;
 
         case FrequencyType.weeklyDays:
           for (final weekday in habit.specificWeekdays) {
-            await _plugin.zonedSchedule(
-              id: baseId + weekday,
+            final next = _nextInstanceOfWeekday(
+              weekday,
+              habit.alertHour,
+              habit.alertMinute,
+              from: currentNow,
+            );
+            await _scheduler.scheduleZoned(
+              id: deterministicNotificationId(habit.id, suffix: 'w$weekday'),
               title: title,
               body: body,
-              scheduledDate: _nextInstanceOfWeekday(
-                weekday,
-                habit.alertHour,
-                habit.alertMinute,
-              ),
-              notificationDetails: details,
-              androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+              scheduledLocal: next,
+              payload: jsonEncode({
+                'habitId': habit.id,
+                'date': Habit.formatDateKey(next),
+              }),
+              isAlarm: habit.isFullScreenAlarm,
               matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+              withHabitActions: true,
             );
           }
           break;
 
+        case FrequencyType.everyXDays:
+          await _scheduleEveryXDaysWindow(
+            habit,
+            now: currentNow,
+            existingPendingIds: const {},
+          );
+          break;
+
         case FrequencyType.once:
-          final target = tz.TZDateTime(
-            tz.local,
+          final target = DateTime(
             habit.targetDate.year,
             habit.targetDate.month,
             habit.targetDate.day,
             habit.alertHour,
             habit.alertMinute,
           );
-          if (target.isAfter(tz.TZDateTime.now(tz.local))) {
-            await _plugin.zonedSchedule(
-              id: baseId,
+          if (target.isAfter(currentNow)) {
+            await _scheduler.scheduleZoned(
+              id: deterministicNotificationId(habit.id),
               title: title,
               body: body,
-              scheduledDate: target,
-              notificationDetails: details,
-              androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+              scheduledLocal: target,
+              payload: jsonEncode({
+                'habitId': habit.id,
+                'date': Habit.formatDateKey(target),
+              }),
+              isAlarm: habit.isFullScreenAlarm,
+              withHabitActions: true,
             );
           }
           break;
@@ -195,31 +538,141 @@ class NotificationService {
     }
   }
 
+  Future<void> _scheduleEveryXDaysWindow(
+    Habit habit, {
+    required DateTime now,
+    required Set<int> existingPendingIds,
+    int currentPendingTotal = 0,
+  }) async {
+    final anchor = dateOnlyUtc(habit.startDate ?? habit.targetDate);
+    final today = dateOnlyUtc(now);
+    var cursor = anchor.isAfter(today) ? anchor : today;
+
+    int scheduledCount = 0;
+    int totalPending = currentPendingTotal;
+    // Search up to 365 * 2 days to collect up to 14 occurrences.
+    for (int i = 0; i < 730 && scheduledCount < rollingWindowTarget; i++) {
+      final candidateDay = cursor.add(Duration(days: i));
+      if (!isHabitDue(habit, candidateDay)) continue;
+
+      final scheduledLocal = DateTime(
+        candidateDay.year,
+        candidateDay.month,
+        candidateDay.day,
+        habit.alertHour,
+        habit.alertMinute,
+      );
+      if (!scheduledLocal.isAfter(now)) continue;
+
+      scheduledCount++;
+      final dateKey = Habit.formatDateKey(scheduledLocal);
+      final id = deterministicNotificationId(habit.id, dateKey: dateKey);
+      if (existingPendingIds.contains(id)) continue;
+      if (totalPending >= maxPendingCap) break;
+
+      await _scheduler.scheduleZoned(
+        id: id,
+        title: habit.title,
+        body: 'هل أنجزت «${habit.title}»؟',
+        scheduledLocal: scheduledLocal,
+        payload: jsonEncode({'habitId': habit.id, 'date': dateKey}),
+        isAlarm: habit.isFullScreenAlarm,
+        withHabitActions: true,
+      );
+      totalPending++;
+    }
+  }
+
+  /// Tops up rolling-window notifications for all `everyXDays` habits.
+  Future<void> topUpHabitReminders(List<Habit> habits, {DateTime? now}) async {
+    if (!_initialized) await init();
+    final currentNow = now ?? DateTime.now();
+
+    try {
+      final pending = await _scheduler.pendingRequests();
+      final pendingIds = pending.map((e) => e.id).toSet();
+      int totalPending = pending.length;
+
+      for (final habit in habits) {
+        if (!habit.hasAlert || habit.frequencyType != FrequencyType.everyXDays) {
+          continue;
+        }
+        await _scheduleEveryXDaysWindow(
+          habit,
+          now: currentNow,
+          existingPendingIds: pendingIds,
+          currentPendingTotal: totalPending,
+        );
+      }
+    } catch (e) {
+      debugPrint('topUpHabitReminders error: $e');
+    }
+  }
+
   Future<void> showTimerCompleteNotification({
     required String title,
     required String body,
   }) async {
-    if (!isSupportedAndroid) return;
     if (!_initialized) await init();
-
-    const androidDetails = AndroidNotificationDetails(
-      _channelStandardId,
-      _channelStandardName,
-      channelDescription: _channelStandardDesc,
-      importance: Importance.max,
-      priority: Priority.high,
-      playSound: true,
-      enableVibration: true,
-    );
     try {
-      await _plugin.show(
-        id: 9001,
+      await _scheduler.showImmediate(
+        id: focusEndNotificationId,
         title: title,
         body: body,
-        notificationDetails: const NotificationDetails(android: androidDetails),
+        highPriority: true,
       );
     } catch (e) {
       debugPrint('Timer notification error: $e');
     }
+  }
+
+  Future<void> scheduleFocusEndNotification({
+    required String title,
+    required String body,
+    required DateTime scheduledAt,
+  }) async {
+    if (!_initialized) await init();
+    try {
+      await _scheduler.cancel(focusEndNotificationId);
+      if (scheduledAt.isAfter(DateTime.now())) {
+        await _scheduler.scheduleZoned(
+          id: focusEndNotificationId,
+          title: title,
+          body: body,
+          scheduledLocal: scheduledAt,
+          payload: jsonEncode({'type': 'focus_end'}),
+          isAlarm: false,
+        );
+      }
+    } catch (e) {
+      debugPrint('Focus end schedule error: $e');
+    }
+  }
+
+  Future<void> cancelFocusEndNotification() async {
+    if (!_initialized) await init();
+    await cancelById(focusEndNotificationId);
+  }
+
+  Future<void> showStayInAppWarningNotification({
+    required String title,
+    required String body,
+  }) async {
+    if (!_initialized) await init();
+    try {
+      await _scheduler.showImmediate(
+        id: focusStayInAppNotificationId,
+        title: title,
+        body: body,
+        highPriority: true,
+      );
+    } catch (e) {
+      debugPrint('Stay-in-app warning notification error: $e');
+    }
+  }
+
+  Future<void> cancelStayInAppWarningNotification() async {
+    if (!_initialized) await init();
+    await cancelById(focusStayInAppNotificationId);
   }
 }

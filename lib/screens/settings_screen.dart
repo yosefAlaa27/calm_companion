@@ -1,16 +1,19 @@
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
-import '../models/quote.dart';
 import '../services/auth_service.dart';
 import '../services/storage_service.dart';
 import '../theme/colors.dart';
+import '../theme/tokens.dart';
+import '../widgets/mizan_logo.dart';
 import 'more_customization_screen.dart';
+import 'permissions_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final StorageService storageService;
   final AuthRepository authRepository;
   final ValueNotifier<ThemeMode> themeModeNotifier;
   final ValueNotifier<Locale> localeNotifier;
+  final ValueNotifier<MizanPaletteId>? paletteNotifier;
   final VoidCallback onSettingsChanged;
 
   const SettingsScreen({
@@ -19,6 +22,7 @@ class SettingsScreen extends StatefulWidget {
     required this.authRepository,
     required this.themeModeNotifier,
     required this.localeNotifier,
+    this.paletteNotifier,
     required this.onSettingsChanged,
   });
 
@@ -28,6 +32,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _nameController;
+  late TextEditingController _customQuoteController;
   late int _startOfWeek;
   late bool _autoDeleteOnce;
   late bool _quotesEnabled;
@@ -37,6 +42,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.storageService.loadUserName());
+    _customQuoteController = TextEditingController(
+      text: widget.storageService.loadCustomQuote() ?? '',
+    );
     _startOfWeek = widget.storageService.loadStartOfWeek();
     _autoDeleteOnce = widget.storageService.loadAutoDeleteOnce();
     _quotesEnabled = widget.storageService.loadQuotesEnabled();
@@ -46,6 +54,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _nameController.dispose();
+    _customQuoteController.dispose();
     super.dispose();
   }
 
@@ -119,71 +128,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  void _openQuotePickerDialog() {
-    final l10n = AppLocalizations.of(context);
-    final lang = Localizations.localeOf(context).languageCode;
-    final customCtrl = TextEditingController(
-      text: widget.storageService.loadCustomQuote() ?? '',
-    );
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.translate('choose_or_edit_quote')),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: customCtrl,
-                  maxLines: 2,
-                  decoration: InputDecoration(
-                    labelText: l10n.translate('custom_quote_label'),
-                    hintText: l10n.translate('custom_quote_hint'),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  l10n.translate('preset_quotes_title'),
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 6),
-                ...Quote.pool.asMap().entries.map((entry) {
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      entry.value.localized(lang),
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    onTap: () async {
-                      await widget.storageService.saveCustomQuote(null);
-                      await widget.storageService.saveSelectedQuoteIndex(entry.key);
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                    },
-                  );
-                }),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(l10n.translate('cancel')),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              await widget.storageService.saveCustomQuote(customCtrl.text.trim());
-              if (ctx.mounted) Navigator.of(ctx).pop();
-            },
-            child: Text(l10n.translate('save')),
-          ),
-        ],
-      ),
+  Future<void> _saveCustomQuote() async {
+    final text = _customQuoteController.text.trim();
+    await widget.storageService.saveCustomQuote(text.isEmpty ? null : text);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(AppLocalizations.of(context).translate('save'))),
     );
   }
 
@@ -409,6 +359,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     widget.storageService.saveAutoDeleteOnce(val);
                   },
                 ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.snooze_rounded),
+                  title: Text(
+                    l10n.translate('snooze_minutes_title'),
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    l10n.translate('snooze_minutes_subtitle'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
+                    ),
+                  ),
+                  trailing: DropdownButton<int>(
+                    value: widget.storageService.loadSnoozeMinutes(),
+                    underline: const SizedBox.shrink(),
+                    items: [5, 10, 15, 30, 60]
+                        .map((m) => DropdownMenuItem<int>(
+                              value: m,
+                              child: Text('$m ${l10n.translate('minutes_unit')}'),
+                            ))
+                        .toList(),
+                    onChanged: (val) async {
+                      if (val != null) {
+                        await widget.storageService.saveSnoozeMinutes(val);
+                        setState(() {});
+                      }
+                    },
+                  ),
+                ),
               ],
             ),
           ),
@@ -446,6 +427,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
             ),
           ),
+          const SizedBox(height: 10),
+          Card(
+            child: ListTile(
+              leading: Icon(
+                Icons.admin_panel_settings_outlined,
+                color: isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender,
+              ),
+              title: Text(
+                l10n.translate('permissions_title'),
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                l10n.translate('permissions_subtitle'),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
+                ),
+              ),
+              trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const PermissionsScreen(),
+                  ),
+                );
+              },
+            ),
+          ),
           const SizedBox(height: 20),
 
           // Quotes Settings Section
@@ -469,14 +478,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 if (_quotesEnabled) ...[
                   const Divider(height: 1),
-                  ListTile(
-                    leading: const Icon(Icons.edit_outlined),
-                    title: Text(
-                      l10n.translate('choose_or_edit_quote'),
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextField(
+                          controller: _customQuoteController,
+                          maxLines: 2,
+                          decoration: InputDecoration(
+                            labelText: l10n.translate('my_custom_quote'),
+                            hintText: l10n.translate('custom_quote_hint'),
+                            suffixIcon: IconButton(
+                              icon: const Icon(Icons.clear_rounded, size: 18),
+                              onPressed: () async {
+                                _customQuoteController.clear();
+                                await widget.storageService.saveCustomQuote(null);
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: ElevatedButton(
+                            onPressed: _saveCustomQuote,
+                            child: Text(l10n.translate('save')),
+                          ),
+                        ),
+                      ],
                     ),
-                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
-                    onTap: _openQuotePickerDialog,
                   ),
                 ],
               ],
@@ -484,12 +515,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 20),
 
-          // Visual Theme Section
-          _SectionHeader(title: l10n.translate('theme_title')),
+          // Visual Theme & Appearance Section
+          _SectionHeader(title: l10n.translate('appearance_section')),
           const SizedBox(height: 8),
           ValueListenableBuilder<ThemeMode>(
             valueListenable: widget.themeModeNotifier,
             builder: (context, currentMode, _) {
+              final activePaletteId = widget.paletteNotifier?.value ??
+                  widget.storageService.loadPaletteId();
+              final isAr = Localizations.localeOf(context).languageCode == 'ar';
               return Card(
                 child: Column(
                   children: [
@@ -530,6 +564,63 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           widget.storageService.saveThemeMode(val);
                         }
                       },
+                    ),
+                    const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            l10n.translate('palette_label'),
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: MizanTokens.palettes.map((p) {
+                              final selected = p.id == activePaletteId;
+                              final previewColors = p.colorsFor(
+                                Theme.of(context).brightness,
+                              );
+                              return ChoiceChip(
+                                selected: selected,
+                                avatar: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 10,
+                                      height: 10,
+                                      decoration: BoxDecoration(
+                                        color: previewColors.primary,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        color: previewColors.accent,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                label: Text(isAr ? p.nameAr : p.nameEn),
+                                onSelected: (_) async {
+                                  await widget.storageService.savePaletteId(p.id);
+                                  widget.paletteNotifier?.value = p.id;
+                                  setState(() {});
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -578,6 +669,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               );
             },
+          ),
+          const SizedBox(height: 20),
+
+          // About Header with MizanLogo
+          _SectionHeader(title: l10n.translate('about_section')),
+          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  const MizanLogo(size: 52),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.translate('app_title'),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          l10n.translate('about_subtitle'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isDark
+                                ? MizanColors.textSecondaryDark
+                                : MizanColors.textSecondaryLight,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
           const SizedBox(height: 24),
         ],

@@ -47,10 +47,10 @@ void main() {
     expect(find.byType(ReorderableListView), findsNothing);
     expect(find.byType(FloatingActionButton), findsOneWidget);
 
-    // Verify Focus card is larger than Quote card and on the right (first in RTL)
+    // Verify Quote card is larger than Focus card (3:2) and Focus is on the right (first in RTL)
     final focusRect = tester.getRect(find.byKey(const Key('home_focus_card')));
     final quoteRect = tester.getRect(find.byKey(const Key('home_quote_card')));
-    expect(focusRect.width, greaterThan(quoteRect.width));
+    expect(quoteRect.width, greaterThan(focusRect.width));
     expect(focusRect.right, greaterThan(quoteRect.right));
 
     // Verify 16 distinct saturated habit colors exist

@@ -4,9 +4,11 @@ import '../l10n/app_localizations.dart';
 import '../models/habit.dart';
 import '../services/auth_service.dart';
 import '../services/focus_controller.dart';
+import '../services/notification_service.dart';
 import '../services/storage_service.dart';
 import '../services/wellbeing_service.dart';
 import '../theme/colors.dart';
+import '../theme/tokens.dart';
 import '../widgets/phone_frame.dart';
 import 'focus_timer_screen.dart';
 import 'habit_form_screen.dart';
@@ -21,6 +23,7 @@ class MainNavigationShell extends StatefulWidget {
   final FocusController focusController;
   final ValueNotifier<ThemeMode> themeModeNotifier;
   final ValueNotifier<Locale> localeNotifier;
+  final ValueNotifier<MizanPaletteId>? paletteNotifier;
 
   const MainNavigationShell({
     super.key,
@@ -30,15 +33,49 @@ class MainNavigationShell extends StatefulWidget {
     required this.focusController,
     required this.themeModeNotifier,
     required this.localeNotifier,
+    this.paletteNotifier,
   });
 
   @override
   State<MainNavigationShell> createState() => _MainNavigationShellState();
 }
 
-class _MainNavigationShellState extends State<MainNavigationShell> {
+class _MainNavigationShellState extends State<MainNavigationShell>
+    with WidgetsBindingObserver {
   int _currentIndex = 0;
   final GlobalKey<State<HomeScreen>> _homeKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    NotificationService.instance.onHabitsMutatedByNotification = () async {
+      await widget.storageService.reloadFromPrefs();
+      await NotificationService.instance
+          .topUpHabitReminders(widget.storageService.loadHabits());
+    };
+    NotificationService.instance.onOpenTodayRequested = () {
+      if (mounted) setState(() => _currentIndex = 0);
+    };
+    NotificationService.instance
+        .topUpHabitReminders(widget.storageService.loadHabits());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      widget.storageService.reloadFromPrefs().then((_) {
+        NotificationService.instance
+            .topUpHabitReminders(widget.storageService.loadHabits());
+      });
+    }
+  }
 
   Future<void> _openCreateHabit() async {
     final result = await Navigator.of(context).push<dynamic>(
@@ -56,7 +93,6 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final List<Widget> screens = [
       HomeScreen(
@@ -75,6 +111,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
         authRepository: widget.authRepository,
         themeModeNotifier: widget.themeModeNotifier,
         localeNotifier: widget.localeNotifier,
+        paletteNotifier: widget.paletteNotifier,
         onSettingsChanged: () => setState(() {}),
       ),
     ];
@@ -89,10 +126,8 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
       floatingActionButton: FloatingActionButton(
         elevation: 4,
         onPressed: _openCreateHabit,
-        backgroundColor: isDark
-            ? MizanColors.primaryLavenderDark
-            : MizanColors.primaryLavender,
-        foregroundColor: Colors.white,
+        backgroundColor: Theme.of(context).colorScheme.primary,
+        foregroundColor: Theme.of(context).colorScheme.onPrimary,
         tooltip: l10n.translate('add_item'),
         child: const Icon(Symbols.add, size: 30),
       ),
@@ -100,7 +135,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
       bottomNavigationBar: BottomAppBar(
         shape: const CircularNotchedRectangle(),
         notchMargin: 8,
-        color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
+        color: Theme.of(context).colorScheme.surfaceContainer,
         elevation: 6,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Row(

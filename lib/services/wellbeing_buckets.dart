@@ -16,12 +16,15 @@ class UsageEventRecord {
 List<double> buildBuckets(
   List<UsageEventRecord> events,
   String range, {
+  Set<String> excludedPackages = const {},
   int? dayCountOverride,
 }) {
   final buckets = List<double>.filled(48, 0.0);
   if (events.isEmpty) return buckets;
 
-  final sorted = List<UsageEventRecord>.from(events)
+  final sorted = events
+      .where((e) => !excludedPackages.contains(e.packageName))
+      .toList()
     ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
 
   final Map<String, DateTime> activeStart = {};

@@ -46,3 +46,10 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Release signing secrets (never commit)
+*.jks
+*.keystore
+android/key.properties
+android/app/key.properties
+mizan_b64.txt

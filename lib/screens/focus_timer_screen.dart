@@ -2,7 +2,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import '../l10n/app_localizations.dart';
 import '../models/focus_session.dart';
+import '../models/focus_settings.dart';
 import '../services/focus_controller.dart';
 import '../services/storage_service.dart';
 import '../theme/colors.dart';
@@ -30,9 +32,116 @@ class FocusTimerScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _onSelectStrictMode(
+    BuildContext context,
+    FocusController fc,
+    FocusStrictMode mode,
+  ) async {
+    if (fc.settings.strictMode == mode) return;
+    final l10n = AppLocalizations.of(context);
+    if (fc.isFocusPhase &&
+        (fc.hasStarted || fc.faceDownState != FaceDownState.idle)) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.translate('strict_mode_change_title')),
+          content: Text(l10n.translate('strict_mode_change_body')),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(l10n.translate('cancel')),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(l10n.translate('confirm')),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+    await fc.changeStrictMode(mode);
+  }
+
+  String _strictModeTitle(AppLocalizations l10n, FocusStrictMode mode) {
+    switch (mode) {
+      case FocusStrictMode.flexible:
+        return l10n.translate('strict_mode_flexible');
+      case FocusStrictMode.stayInApp:
+        return l10n.translate('strict_mode_stay_in_app');
+      case FocusStrictMode.faceDown:
+        return l10n.translate('strict_mode_face_down');
+    }
+  }
+
+  String _strictModeDesc(AppLocalizations l10n, FocusStrictMode mode) {
+    switch (mode) {
+      case FocusStrictMode.flexible:
+        return l10n.translate('strict_mode_flexible_desc');
+      case FocusStrictMode.stayInApp:
+        return l10n.translate('strict_mode_stay_in_app_desc');
+      case FocusStrictMode.faceDown:
+        return l10n.translate('strict_mode_face_down_desc');
+    }
+  }
+
+  String _strictModeShortLabel(FocusStrictMode mode) {
+    switch (mode) {
+      case FocusStrictMode.flexible:
+        return 'الوضع: مرن';
+      case FocusStrictMode.stayInApp:
+        return 'الوضع: صارم (التطبيق)';
+      case FocusStrictMode.faceDown:
+        return 'الوضع: صارم (قلب الهاتف)';
+    }
+  }
+
+  Future<void> _openStrictModeSheet(
+    BuildContext context,
+    FocusController fc,
+    AppLocalizations l10n,
+  ) async {
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: FocusStrictMode.values.map((mode) {
+            final selected = fc.settings.strictMode == mode;
+            return ListTile(
+              leading: Icon(
+                selected ? Icons.check_circle_rounded : Icons.circle_outlined,
+                color: selected
+                    ? Theme.of(sheetCtx).colorScheme.primary
+                    : Theme.of(sheetCtx).colorScheme.onSurfaceVariant,
+              ),
+              title: Text(
+                _strictModeTitle(l10n, mode),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+              ),
+              subtitle: Text(
+                _strictModeDesc(l10n, mode),
+                style: const TextStyle(fontSize: 12),
+              ),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                _onSelectStrictMode(context, fc, mode);
+              },
+            );
+          }).toList(),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final l10n = AppLocalizations.of(context);
 
     return AnimatedBuilder(
       animation: focusController,
@@ -65,6 +174,140 @@ class FocusTimerScreen extends StatelessWidget {
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               children: [
+                // Single Compact Strict Mode Pill
+                Center(
+                  child: ActionChip(
+                    avatar: Icon(
+                      Icons.shield_outlined,
+                      size: 16,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    label: Text(
+                      '${_strictModeShortLabel(fc.settings.strictMode)} ▾',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                    onPressed: () => _openStrictModeSheet(context, fc, l10n),
+                  ),
+                ),
+                if (fc.settings.strictMode == FocusStrictMode.flexible)
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      l10n.translate('keep_screen_on'),
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                    value: fc.settings.keepScreenOnInFlexible,
+                    onChanged: (v) => fc.updateSettings(
+                      fc.settings.copyWith(keepScreenOnInFlexible: v),
+                    ),
+                  ),
+                if (fc.settings.strictMode == FocusStrictMode.faceDown &&
+                    !fc.isAccelerometerSupported)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n.translate('face_down_web_note'),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      Switch(
+                        value: fc.simulatedFaceDown,
+                        onChanged: fc.setSimulatedFaceDown,
+                      ),
+                    ],
+                  ),
+                const SizedBox(height: 8),
+
+                // Reset / Face-down status banners
+                if (fc.lastResetMessage != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: MizanColors.clayTerracotta.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: MizanColors.clayTerracotta),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Symbols.warning,
+                          size: 18,
+                          color: MizanColors.clayTerracotta,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            fc.lastResetMessage!,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 16),
+                          onPressed: fc.clearLastResetMessage,
+                        ),
+                      ],
+                    ),
+                  ),
+
+                if (fc.isFocusPhase &&
+                    fc.faceDownState == FaceDownState.waitingForFaceDown)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: (isDark
+                              ? MizanColors.primaryLavenderDark
+                              : MizanColors.primaryLavender)
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      l10n.translate('face_down_waiting'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+
+                if (fc.isFocusPhase &&
+                    fc.faceDownState == FaceDownState.warning)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: MizanColors.clayTerracotta.withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: MizanColors.clayTerracotta),
+                    ),
+                    child: Text(
+                      '${l10n.translate('face_down_warning')} ${fc.warningRemainingSec}s',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: MizanColors.clayTerracotta,
+                      ),
+                    ),
+                  ),
+
                 // Cycle Indicators
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,

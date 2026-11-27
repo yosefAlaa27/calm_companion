@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import '../l10n/app_localizations.dart';
 import '../models/focus_session.dart';
 import '../services/focus_controller.dart';
 import '../services/storage_service.dart';
@@ -263,6 +264,30 @@ class _FocusAnalyticsSettingsScreenState
                             ),
                           );
                         }),
+                      const Divider(),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            AppLocalizations.of(context)
+                                .translate('focus_interruptions'),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isDark
+                                  ? MizanColors.textMutedDark
+                                  : MizanColors.textMutedLight,
+                            ),
+                          ),
+                          Text(
+                            '${widget.focusController.interruptionsCount}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: MizanColors.clayTerracotta,
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),

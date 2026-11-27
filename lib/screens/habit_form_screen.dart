@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../models/habit.dart';
+import '../services/permission_service.dart';
 import '../theme/colors.dart';
 import '../widgets/full_screen_alert_dialog.dart';
 import '../widgets/habit_color_picker_dialog.dart';
@@ -22,11 +23,14 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
   late TextEditingController _targetValueController;
   late TextEditingController _unitController;
   late TextEditingController _subStepInputController;
+  late TextEditingController _repeatIntervalController;
 
   late List<HabitPeriod> _periods;
   late FrequencyType _frequencyType;
   late int _timesPerWeek;
   late int _timesPerMonth;
+  late int _repeatInterval;
+  late DateTime _startDate;
   late List<int> _specificWeekdays;
   late int _colorValue;
   late int _iconCodePoint;
@@ -50,6 +54,9 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
     _frequencyType = h?.frequencyType ?? FrequencyType.daily;
     _timesPerWeek = h?.timesPerWeek ?? 3;
     _timesPerMonth = h?.timesPerMonth ?? 0;
+    _repeatInterval = (h?.repeatInterval ?? 2).clamp(2, 365);
+    _repeatIntervalController = TextEditingController(text: '$_repeatInterval');
+    _startDate = h?.startDate ?? h?.targetDate ?? DateTime.now();
     _specificWeekdays = h != null ? List.from(h.specificWeekdays) : [1, 2, 3, 4, 5, 6, 7];
     _colorValue = h?.colorValue ?? 0xFF6F69AF;
     _iconCodePoint = h?.iconCodePoint ?? Icons.spa_rounded.codePoint;
@@ -68,6 +75,7 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
     _targetValueController.dispose();
     _unitController.dispose();
     _subStepInputController.dispose();
+    _repeatIntervalController.dispose();
     super.dispose();
   }
 
@@ -144,13 +152,20 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
         : null;
     final unitVal = _isMeasurable ? _unitController.text.trim() : null;
 
+    final parsedInterval =
+        (int.tryParse(_repeatIntervalController.text.trim()) ?? _repeatInterval)
+            .clamp(2, 365);
+
     final habit = Habit(
       id: widget.habit?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
       title: _titleController.text.trim(),
+      targetDate: widget.habit?.targetDate ?? _startDate,
       periods: _periods,
       frequencyType: _frequencyType,
       timesPerWeek: _timesPerWeek,
       timesPerMonth: _timesPerMonth,
+      repeatInterval: parsedInterval,
+      startDate: _startDate,
       specificWeekdays: _specificWeekdays,
       colorValue: _colorValue,
       iconCodePoint: _iconCodePoint,
@@ -364,12 +379,116 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
                   onSelected: (s) => setState(() => _frequencyType = FrequencyType.weeklyDays),
                 ),
                 ChoiceChip(
+                  label: Text(l10n.translate('freq_every_x_days')),
+                  selected: _frequencyType == FrequencyType.everyXDays,
+                  onSelected: (s) => setState(() => _frequencyType = FrequencyType.everyXDays),
+                ),
+                ChoiceChip(
                   label: Text(l10n.translate('freq_once')),
                   selected: _frequencyType == FrequencyType.once,
                   onSelected: (s) => setState(() => _frequencyType = FrequencyType.once),
                 ),
               ],
             ),
+
+            // Every X Days Details (2-365 stepper/field + startDate picker)
+            if (_frequencyType == FrequencyType.everyXDays) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.translate('every_x_days_label'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        IconButton.filledTonal(
+                          icon: const Icon(Icons.remove_rounded, size: 18),
+                          onPressed: _repeatInterval > 2
+                              ? () {
+                                  setState(() {
+                                    _repeatInterval--;
+                                    _repeatIntervalController.text = '$_repeatInterval';
+                                  });
+                                }
+                              : null,
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 72,
+                          child: TextFormField(
+                            controller: _repeatIntervalController,
+                            keyboardType: TextInputType.number,
+                            textAlign: TextAlign.center,
+                            onChanged: (v) {
+                              final parsed = int.tryParse(v);
+                              if (parsed != null) {
+                                _repeatInterval = parsed.clamp(2, 365);
+                              }
+                            },
+                            validator: (v) {
+                              if (_frequencyType != FrequencyType.everyXDays) return null;
+                              final parsed = int.tryParse((v ?? '').trim());
+                              if (parsed == null || parsed < 2 || parsed > 365) {
+                                return '2–365';
+                              }
+                              return null;
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton.filledTonal(
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          onPressed: _repeatInterval < 365
+                              ? () {
+                                  setState(() {
+                                    _repeatInterval++;
+                                    _repeatIntervalController.text = '$_repeatInterval';
+                                  });
+                                }
+                              : null,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(l10n.translate('every_x_days_unit')),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.calendar_today_rounded, size: 16),
+                      label: Text(
+                        '${l10n.translate('start_date_label')}: ${Habit.formatDateKey(_startDate)}',
+                      ),
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _startDate,
+                          firstDate: DateTime(2020),
+                          lastDate: DateTime(2035),
+                        );
+                        if (picked != null) {
+                          setState(() => _startDate = picked);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
 
             // Weekly Details (Specific Days vs X Times Per Week)
             if (_frequencyType == FrequencyType.weeklyDays || _frequencyType == FrequencyType.weeklyTimes) ...[
@@ -590,7 +709,21 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
               contentPadding: EdgeInsets.zero,
               title: Text(l10n.translate('reminder_alert_title'), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
               value: _hasAlert,
-              onChanged: (v) => setState(() => _hasAlert = v),
+              onChanged: (v) async {
+                setState(() => _hasAlert = v);
+                if (v && context.mounted) {
+                  await PermissionService.instance.requestWithExplanationIfNeeded(
+                    context,
+                    MizanPermission.notifications,
+                  );
+                  if (context.mounted) {
+                    await PermissionService.instance.requestWithExplanationIfNeeded(
+                      context,
+                      MizanPermission.exactAlarms,
+                    );
+                  }
+                }
+              },
             ),
             if (_hasAlert) ...[
               Row(

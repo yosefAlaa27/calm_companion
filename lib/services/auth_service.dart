@@ -28,6 +28,9 @@ abstract class AuthRepository {
 }
 
 class FirebaseAuthRepository implements AuthRepository {
+  static const String _serverClientId =
+      '541760155515-1nff4srr1ec914i61u09e7ic6dm294qm.apps.googleusercontent.com';
+
   bool _configured = false;
   String? _configError;
   bool _googleInitialized = false;
@@ -55,7 +58,9 @@ class FirebaseAuthRepository implements AuthRepository {
   Future<void> init() async {
     if (_configured) return;
     try {
-      await Firebase.initializeApp();
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp();
+      }
       _configured = true;
       _configError = null;
     } catch (e) {
@@ -67,7 +72,7 @@ class FirebaseAuthRepository implements AuthRepository {
 
   Future<void> _ensureGoogleSignInInitialized() async {
     if (_googleInitialized) return;
-    await GoogleSignIn.instance.initialize();
+    await GoogleSignIn.instance.initialize(serverClientId: _serverClientId);
     _googleInitialized = true;
   }
 

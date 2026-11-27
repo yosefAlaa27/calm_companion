@@ -1,52 +1,50 @@
 import 'dart:math';
+import '../data/quotes.dart';
+
+enum QuoteKind {
+  poetry,
+  wisdom,
+}
 
 class Quote {
-  final String arabic;
-  final String english;
+  final String id;
+  final String ar;
+  final String en;
+  final String? author;
+  final QuoteKind kind;
 
   const Quote({
-    required this.arabic,
-    required this.english,
+    required this.id,
+    required this.ar,
+    required this.en,
+    this.author,
+    this.kind = QuoteKind.wisdom,
   });
 
+  String get arabic => ar;
+  String get english => en;
+
   String localized(String languageCode) {
-    return languageCode == 'ar' ? arabic : english;
+    return languageCode == 'ar' ? ar : en;
   }
 
-  static const List<Quote> pool = [
-    Quote(
-      arabic: '«أحبُّ الأعمالِ إلى اللهِ أدومُها وإن قلَّ»',
-      english: '"The most beloved deeds to Allah are those done consistently, even if small."',
-    ),
-    Quote(
-      arabic: '«إذا عزمتَ فتوكل على الله»',
-      english: '"Once you have decided, put your trust in Allah."',
-    ),
-    Quote(
-      arabic: '«باركَ اللهُ لأمَّتي في بكورها»',
-      english: '"Blessing lies in starting the day early."',
-    ),
-    Quote(
-      arabic: '«ما لا يُدرَك كلُّه لا يُترَك جلُّه»',
-      english: '"What cannot be achieved in full should not be abandoned in part."',
-    ),
-    Quote(
-      arabic: '«قليلٌ دائمٌ خيرٌ من كثيرٍ منقطع»',
-      english: '"A little done consistently is better than much done inconsistently."',
-    ),
-    Quote(
-      arabic: '«قيمةُ كلِّ امرئٍ ما يُحسنُه»',
-      english: '"A person\'s true value lies in what they master."',
-    ),
-    Quote(
-      arabic: '«إنَّ مع العُسرِ يُسراً»',
-      english: '"Indeed, with hardship comes ease."',
-    ),
-    Quote(
-      arabic: '«الوقتُ كالسيفِ إن لم تقطعهُ قطعك»',
-      english: '"Time is like a sword; guard it well before it slips away."',
-    ),
-  ];
+  /// Formats poetry with its two hemistichs on two separate lines.
+  String formattedForDisplay(String languageCode) {
+    final text = localized(languageCode);
+    if (kind == QuoteKind.poetry && text.contains('/')) {
+      final parts = text
+          .split('/')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      if (parts.length >= 2) {
+        return '${parts[0]}\n${parts[1]}';
+      }
+    }
+    return text;
+  }
+
+  static List<Quote> get pool => mizanQuotesLibrary;
 
   static Quote getRandomQuote() {
     final rand = Random();

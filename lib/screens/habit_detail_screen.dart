@@ -3,7 +3,9 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import '../l10n/app_localizations.dart';
 import '../models/habit.dart';
+import '../services/permission_service.dart';
 import '../theme/colors.dart';
+import '../widgets/full_screen_alert_dialog.dart';
 import '../widgets/habit_color_picker_dialog.dart';
 import '../widgets/habit_icon_picker_dialog.dart';
 
@@ -26,11 +28,14 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
   late TextEditingController _targetValueController;
   late TextEditingController _unitController;
   late TextEditingController _subStepInputController;
+  late TextEditingController _repeatIntervalController;
 
   late List<HabitPeriod> _periods;
   late FrequencyType _frequencyType;
   late int _timesPerWeek;
   late int _timesPerMonth;
+  late int _repeatInterval;
+  late DateTime _startDate;
   late List<int> _specificWeekdays;
   late int _colorValue;
   late int _iconCodePoint;
@@ -61,6 +66,9 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
     _frequencyType = _currentHabit.frequencyType;
     _timesPerWeek = _currentHabit.timesPerWeek;
     _timesPerMonth = _currentHabit.timesPerMonth;
+    _repeatInterval = _currentHabit.repeatInterval.clamp(2, 365);
+    _repeatIntervalController = TextEditingController(text: '$_repeatInterval');
+    _startDate = _currentHabit.startDate ?? _currentHabit.targetDate;
     _specificWeekdays = List.from(_currentHabit.specificWeekdays);
     _colorValue = _currentHabit.colorValue;
     _iconCodePoint = _currentHabit.iconCodePoint;
@@ -96,6 +104,7 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
     _targetValueController.dispose();
     _unitController.dispose();
     _subStepInputController.dispose();
+    _repeatIntervalController.dispose();
     super.dispose();
   }
 
@@ -116,9 +125,39 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
     setState(() => _subSteps.removeAt(idx));
   }
 
+  Future<void> _pickAlertTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: _alertTime,
+    );
+    if (picked != null) {
+      setState(() => _alertTime = picked);
+    }
+  }
+
+  void _previewFullScreenAlert() {
+    final dummyHabit = _currentHabit.copyWith(
+      title: _titleController.text.trim().isNotEmpty
+          ? _titleController.text.trim()
+          : _currentHabit.title,
+      colorValue: _colorValue,
+      iconCodePoint: _iconCodePoint,
+    );
+    FullScreenAlertDialog.show(
+      context,
+      habit: dummyHabit,
+      onComplete: () {},
+      onSnooze: () {},
+    );
+  }
+
   void _saveChanges() {
     if (!_formKey.currentState!.validate()) return;
     if (_periods.isEmpty) _periods = [HabitPeriod.morning];
+
+    final parsedInterval =
+        (int.tryParse(_repeatIntervalController.text.trim()) ?? _repeatInterval)
+            .clamp(2, 365);
 
     final updated = _currentHabit.copyWith(
       title: _titleController.text.trim(),
@@ -126,6 +165,8 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
       frequencyType: _frequencyType,
       timesPerWeek: _timesPerWeek,
       timesPerMonth: _timesPerMonth,
+      repeatInterval: parsedInterval,
+      startDate: _startDate,
       specificWeekdays: _specificWeekdays,
       colorValue: _colorValue,
       iconCodePoint: _iconCodePoint,
@@ -645,12 +686,107 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
                 onSelected: (s) => setState(() => _frequencyType = FrequencyType.weeklyDays),
               ),
               ChoiceChip(
+                label: Text(l10n.translate('freq_every_x_days')),
+                selected: _frequencyType == FrequencyType.everyXDays,
+                onSelected: (s) => setState(() => _frequencyType = FrequencyType.everyXDays),
+              ),
+              ChoiceChip(
                 label: Text(l10n.translate('freq_once')),
                 selected: _frequencyType == FrequencyType.once,
                 onSelected: (s) => setState(() => _frequencyType = FrequencyType.once),
               ),
             ],
           ),
+
+          if (_frequencyType == FrequencyType.everyXDays) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l10n.translate('every_x_days_label'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      IconButton.filledTonal(
+                        icon: const Icon(Icons.remove_rounded, size: 18),
+                        onPressed: _repeatInterval > 2
+                            ? () {
+                                setState(() {
+                                  _repeatInterval--;
+                                  _repeatIntervalController.text = '$_repeatInterval';
+                                });
+                              }
+                            : null,
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 72,
+                        child: TextFormField(
+                          controller: _repeatIntervalController,
+                          keyboardType: TextInputType.number,
+                          textAlign: TextAlign.center,
+                          onChanged: (v) {
+                            final parsed = int.tryParse(v);
+                            if (parsed != null) {
+                              _repeatInterval = parsed.clamp(2, 365);
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filledTonal(
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        onPressed: _repeatInterval < 365
+                            ? () {
+                                setState(() {
+                                  _repeatInterval++;
+                                  _repeatIntervalController.text = '$_repeatInterval';
+                                });
+                              }
+                            : null,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(l10n.translate('every_x_days_unit')),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.calendar_today_rounded, size: 16),
+                    label: Text(
+                      '${l10n.translate('start_date_label')}: ${Habit.formatDateKey(_startDate)}',
+                    ),
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: _startDate,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2035),
+                      );
+                      if (picked != null) {
+                        setState(() => _startDate = picked);
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
 
           // Weekly Details
           if (_frequencyType == FrequencyType.weeklyDays || _frequencyType == FrequencyType.weeklyTimes) ...[
@@ -834,6 +970,101 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
                 ),
               );
             }),
+          ],
+          const SizedBox(height: 18),
+
+          // Measurable Target / Goal Switch
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              l10n.translate('type_measurable'),
+              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+            ),
+            value: _isMeasurable,
+            onChanged: (v) => setState(() => _isMeasurable = v),
+          ),
+          if (_isMeasurable) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _targetValueController,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: l10n.translate('target_value'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextFormField(
+                    controller: _unitController,
+                    decoration: InputDecoration(
+                      labelText: l10n.translate('target_unit'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
+
+          // Reminder Alert Switch & Time + Standard vs Full Screen Alarm
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              l10n.translate('reminder_alert_title'),
+              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+            ),
+            value: _hasAlert,
+            onChanged: (v) async {
+              setState(() => _hasAlert = v);
+              if (v) {
+                if (!mounted) return;
+                await PermissionService.instance.requestWithExplanationIfNeeded(
+                  context,
+                  MizanPermission.notifications,
+                );
+                if (!mounted) return;
+                await PermissionService.instance.requestWithExplanationIfNeeded(
+                  context,
+                  MizanPermission.exactAlarms,
+                );
+              }
+            },
+          ),
+          if (_hasAlert) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.access_time_rounded, size: 16),
+                    label: Text(_alertTime.format(context)),
+                    onPressed: _pickAlertTime,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ChoiceChip(
+                    label: Text(
+                      _isFullScreenAlarm
+                          ? l10n.translate('alert_alarm')
+                          : l10n.translate('alert_notification'),
+                    ),
+                    selected: _isFullScreenAlarm,
+                    onSelected: (s) => setState(() => _isFullScreenAlarm = s),
+                  ),
+                ),
+              ],
+            ),
+            if (_isFullScreenAlarm) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _previewFullScreenAlert,
+                icon: const Icon(Icons.visibility_rounded, size: 16),
+                label: Text(l10n.translate('preview_fullscreen_alert')),
+              ),
+            ],
           ],
           const SizedBox(height: 28),
 

@@ -4,6 +4,7 @@ import '../models/habit.dart';
 import '../services/sound/sound_service.dart';
 import '../services/storage_service.dart';
 import '../theme/colors.dart';
+import '../theme/tokens.dart';
 import '../widgets/phone_frame.dart';
 
 class MoreCustomizationScreen extends StatefulWidget {
@@ -386,6 +387,18 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                 ),
               ),
             ],
+            const SizedBox(height: 22),
+            _SectionHeader(title: l10n.translate('widget_preview_title')),
+            const SizedBox(height: 4),
+            Text(
+              l10n.translate('widget_preview_subtitle'),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 10),
+            _HomeWidgetPreviewCard(storageService: widget.storageService),
             const SizedBox(height: 24),
           ],
         ),
@@ -393,6 +406,154 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
     );
 
     return PhoneFrame(child: content);
+  }
+}
+
+class _HomeWidgetPreviewCard extends StatefulWidget {
+  final StorageService storageService;
+
+  const _HomeWidgetPreviewCard({required this.storageService});
+
+  @override
+  State<_HomeWidgetPreviewCard> createState() => _HomeWidgetPreviewCardState();
+}
+
+class _HomeWidgetPreviewCardState extends State<_HomeWidgetPreviewCard> {
+  HabitPeriod? _selectedPeriod;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final today = DateTime.now();
+    final habits = widget.storageService
+        .loadHabits()
+        .where((h) => h.isScheduledFor(today))
+        .where((h) => _selectedPeriod == null || h.periods.contains(_selectedPeriod))
+        .toList();
+
+    Widget periodCircle(HabitPeriod period, Color color, IconData icon) {
+      final active = _selectedPeriod == period;
+      return InkWell(
+        onTap: () {
+          setState(() {
+            _selectedPeriod = active ? null : period;
+          });
+        },
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: color,
+            boxShadow: [
+              BoxShadow(
+                color: color.withValues(alpha: active ? 0.65 : 0.35),
+                blurRadius: active ? 10 : 6,
+                spreadRadius: active ? 2 : 0,
+              ),
+            ],
+            border: active
+                ? Border.all(color: scheme.onPrimary, width: 2)
+                : null,
+          ),
+          child: Icon(icon, size: 16, color: scheme.onPrimary),
+        ),
+      );
+    }
+
+    return Center(
+      child: Container(
+        width: 220,
+        height: 190,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: scheme.outline),
+        ),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                periodCircle(HabitPeriod.morning, MizanColors.starGold, Icons.wb_sunny_rounded),
+                const SizedBox(width: 6),
+                periodCircle(HabitPeriod.afternoon, MizanTokens.info, Icons.wb_twilight_rounded),
+                const SizedBox(width: 6),
+                periodCircle(HabitPeriod.evening, MizanColors.primaryLavender, Icons.nights_stay_rounded),
+                const Spacer(),
+                IconButton(
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  onPressed: () => setState(() {}),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: scheme.outlineVariant),
+                ),
+                child: habits.isEmpty
+                    ? Center(
+                        child: Text(
+                          'لا توجد عادات',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: habits.length,
+                        itemBuilder: (ctx, idx) {
+                          final h = habits[idx];
+                          final done = h.isCompletedOn(today);
+                          return InkWell(
+                            onTap: () async {
+                              await widget.storageService.toggleHabitForDate(h.id, today);
+                              if (mounted) setState(() {});
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    done
+                                        ? Icons.check_circle_rounded
+                                        : Icons.radio_button_unchecked_rounded,
+                                    size: 16,
+                                    color: done ? scheme.secondary : scheme.primary,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      h.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        decoration: done ? TextDecoration.lineThrough : null,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

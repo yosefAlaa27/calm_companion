@@ -1,10 +1,13 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/focus_category.dart';
 import '../models/focus_session.dart';
 import '../models/focus_settings.dart';
 import '../models/habit.dart';
+import '../theme/tokens.dart';
 import 'notification_service.dart';
 
 typedef HabitReminderScheduler = Future<void> Function(Habit habit);
@@ -13,6 +16,7 @@ typedef HabitReminderCanceller = Future<void> Function(String habitId);
 class StorageService extends ChangeNotifier {
   static const String _keyHabits = 'mizan_habits_v4';
   static const String _keyThemeMode = 'mizan_theme_mode';
+  static const String _keyPaletteId = 'mizan_palette_id';
   static const String _keyLocale = 'mizan_locale';
   static const String _keyUserName = 'mizan_user_name';
   static const String _keyStartOfWeek = 'mizan_start_of_week';
@@ -30,7 +34,10 @@ class StorageService extends ChangeNotifier {
   static const String _keyFocusCategories = 'mizan_focus_categories_v1';
   static const String _keyFocusSessions = 'mizan_focus_sessions_v2';
   static const String _keyFocusRunningState = 'mizan_focus_running_state_v1';
+  static const String _keyFocusInterruptions = 'mizan_focus_interruptions_v1';
 
+  static const String keyActivePrefix = 'active_prefix';
+  static const String _keySnoozeMinutes = 'mizan_snooze_minutes';
   static const String _keyQuotesEnabled = 'mizan_quotes_enabled';
   static const String _keyCustomQuote = 'mizan_custom_quote';
   static const String _keySelectedQuoteIndex = 'mizan_selected_quote_index';
@@ -47,7 +54,9 @@ class StorageService extends ChangeNotifier {
   })  : _scheduleReminder =
             scheduleReminder ?? NotificationService.instance.scheduleHabitReminder,
         _cancelReminder =
-            cancelReminder ?? NotificationService.instance.cancelHabitReminder;
+            cancelReminder ?? NotificationService.instance.cancelHabitReminder {
+    _prefs.setString(keyActivePrefix, _prefix);
+  }
 
   static Future<StorageService> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -72,6 +81,12 @@ class StorageService extends ChangeNotifier {
     } else {
       await _prefs.setString(_keyCurrentUid, uid);
     }
+    await _prefs.setString(keyActivePrefix, _prefix);
+    notifyListeners();
+  }
+
+  Future<void> reloadFromPrefs() async {
+    await _prefs.reload();
     notifyListeners();
   }
 
@@ -97,6 +112,7 @@ class StorageService extends ChangeNotifier {
       _keyFocusSettings,
       _keyFocusCategories,
       _keyFocusSessions,
+      _keyFocusInterruptions,
       _keyQuotesEnabled,
       _keyCustomQuote,
       _keySelectedQuoteIndex,
@@ -190,7 +206,18 @@ class StorageService extends ChangeNotifier {
     final rawList = habits.map((h) => h.toJson()).toList();
     final res = await _prefs.setString(_k(_keyHabits), jsonEncode(rawList));
     notifyListeners();
+    _syncHomeWidget();
     return res;
+  }
+
+  Future<void> _syncHomeWidget() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      const channel = MethodChannel('com.calmdaily.mizan/wellbeing');
+      await channel.invokeMethod('updateHomeWidget');
+    } catch (_) {
+      // Safe no-op in tests or when native side isn't attached
+    }
   }
 
   Future<void> saveHabit(Habit habit) async {
@@ -277,6 +304,14 @@ class StorageService extends ChangeNotifier {
 
   Future<void> saveAutoDeleteOnce(bool val) async {
     await _prefs.setBool(_k(_keyAutoDeleteOnce), val);
+    notifyListeners();
+  }
+
+  int loadSnoozeMinutes() =>
+      (_prefs.getInt(_k(_keySnoozeMinutes)) ?? 15).clamp(1, 240);
+
+  Future<void> saveSnoozeMinutes(int minutes) async {
+    await _prefs.setInt(_k(_keySnoozeMinutes), minutes.clamp(1, 240));
     notifyListeners();
   }
 
@@ -463,6 +498,27 @@ class StorageService extends ChangeNotifier {
     await _prefs.remove(_k(_keyFocusRunningState));
   }
 
+  List<Map<String, dynamic>> loadFocusInterruptions() {
+    final raw = _prefs.getString(_k(_keyFocusInterruptions));
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list.whereType<Map<String, dynamic>>().toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> recordFocusInterruption(String reason) async {
+    final list = loadFocusInterruptions();
+    list.insert(0, {
+      'reason': reason,
+      'timestampMs': DateTime.now().millisecondsSinceEpoch,
+    });
+    await _prefs.setString(_k(_keyFocusInterruptions), jsonEncode(list));
+    notifyListeners();
+  }
+
   // --- Theme Mode & Locale (Global) ---
 
   ThemeMode loadThemeMode() {
@@ -492,5 +548,14 @@ class StorageService extends ChangeNotifier {
 
   Future<void> saveLocale(Locale locale) async {
     await _prefs.setString(_keyLocale, locale.languageCode);
+  }
+
+  MizanPaletteId loadPaletteId() {
+    return MizanPaletteId.fromKey(_prefs.getString(_keyPaletteId));
+  }
+
+  Future<void> savePaletteId(MizanPaletteId id) async {
+    await _prefs.setString(_keyPaletteId, id.name);
+    notifyListeners();
   }
 }

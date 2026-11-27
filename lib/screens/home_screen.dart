@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
@@ -10,6 +11,7 @@ import '../services/sound/sound_service.dart';
 import '../services/storage_service.dart';
 import '../theme/colors.dart';
 import '../widgets/confetti_overlay.dart';
+import '../widgets/mizan_logo.dart';
 import 'habit_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -37,7 +39,16 @@ class _HomeScreenState extends State<HomeScreen> {
   final Set<String> _expandedHabitIds = {};
 
   late GentleConfettiController _confettiController;
-  late Quote _currentQuote;
+  late int _currentQuoteIndex;
+
+  List<Quote> get _effectiveQuotePool {
+    final custom = (widget.storageService.loadCustomQuote() ?? '').trim();
+    if (custom.isEmpty) return Quote.pool;
+    return [
+      ...Quote.pool,
+      Quote(id: 'custom_quote', ar: custom, en: custom, kind: QuoteKind.wisdom),
+    ];
+  }
 
   @override
   void initState() {
@@ -46,18 +57,34 @@ class _HomeScreenState extends State<HomeScreen> {
     _startOfWeekDay = widget.storageService.loadStartOfWeek();
     _weekPageController = PageController(initialPage: _initialWeekPage);
     _confettiController = GentleConfettiController();
-    _currentQuote = _resolveInitialQuote();
+    _currentQuoteIndex = _resolveInitialQuoteIndex();
 
     widget.storageService.addListener(_onStorageChanged);
     _loadData();
   }
 
-  Quote _resolveInitialQuote() {
-    final idx = widget.storageService.loadSelectedQuoteIndex();
-    if (idx != null && idx >= 0 && idx < Quote.pool.length) {
-      return Quote.pool[idx];
+  int _resolveInitialQuoteIndex() {
+    final pool = _effectiveQuotePool;
+    if (pool.length <= 1) return 0;
+    final lastIdx = widget.storageService.loadSelectedQuoteIndex();
+    final rand = math.Random();
+    int nextIdx;
+    if (lastIdx != null && lastIdx >= 0 && lastIdx < pool.length) {
+      nextIdx = (lastIdx + 1 + rand.nextInt(pool.length - 1)) % pool.length;
+    } else {
+      nextIdx = rand.nextInt(pool.length);
     }
-    return Quote.getRandomQuote();
+    widget.storageService.saveSelectedQuoteIndex(nextIdx);
+    return nextIdx;
+  }
+
+  void _nextQuote() {
+    final pool = _effectiveQuotePool;
+    if (pool.isEmpty) return;
+    setState(() {
+      _currentQuoteIndex = (_currentQuoteIndex + 1) % pool.length;
+    });
+    widget.storageService.saveSelectedQuoteIndex(_currentQuoteIndex);
   }
 
   void _onStorageChanged() {
@@ -179,59 +206,6 @@ class _HomeScreenState extends State<HomeScreen> {
     return scheduled;
   }
 
-  void _rotateQuote() {
-    if ((widget.storageService.loadCustomQuote() ?? '').isNotEmpty) {
-      widget.storageService.saveCustomQuote(null);
-    }
-    setState(() {
-      final currentIdx = Quote.pool.indexOf(_currentQuote);
-      final nextIdx = (currentIdx + 1) % Quote.pool.length;
-      _currentQuote = Quote.pool[nextIdx];
-      widget.storageService.saveSelectedQuoteIndex(nextIdx);
-    });
-  }
-
-  Future<void> _editQuoteDialog() async {
-    final l10n = AppLocalizations.of(context);
-    final lang = Localizations.localeOf(context).languageCode;
-    final customQuote = widget.storageService.loadCustomQuote();
-    final ctrl = TextEditingController(
-      text: (customQuote != null && customQuote.isNotEmpty)
-          ? customQuote
-          : _currentQuote.localized(lang),
-    );
-
-    await showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.translate('edit_quote_title')),
-        content: TextField(
-          controller: ctrl,
-          maxLines: 3,
-          decoration: InputDecoration(
-            hintText: l10n.translate('custom_quote_hint'),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              await widget.storageService.saveCustomQuote(null);
-              if (ctx.mounted) Navigator.of(ctx).pop();
-            },
-            child: Text(l10n.translate('reset_default_quote')),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              await widget.storageService.saveCustomQuote(ctrl.text.trim());
-              if (ctx.mounted) Navigator.of(ctx).pop();
-            },
-            child: Text(l10n.translate('save')),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -241,10 +215,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final items = _scheduledItemsForSelectedDate;
 
     final quotesEnabled = widget.storageService.loadQuotesEnabled();
-    final customQuote = widget.storageService.loadCustomQuote();
-    final displayQuote = (customQuote != null && customQuote.isNotEmpty)
-        ? customQuote
-        : _currentQuote.localized(lang);
+    final pool = _effectiveQuotePool;
+    final safeIdx = pool.isEmpty ? 0 : (_currentQuoteIndex % pool.length);
+    final activeQuote = pool[safeIdx];
+    final displayQuote = activeQuote.formattedForDisplay(lang);
 
     return GentleConfettiOverlay(
       controller: _confettiController,
@@ -253,23 +227,7 @@ class _HomeScreenState extends State<HomeScreen> {
           toolbarHeight: 44,
           title: Row(
             children: [
-              Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: isDark
-                      ? MizanColors.primaryLavenderDark.withValues(alpha: 0.2)
-                      : MizanColors.primaryLavender.withValues(alpha: 0.15),
-                ),
-                child: Center(
-                  child: Icon(
-                    Symbols.balance,
-                    size: 16,
-                    color: isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender,
-                  ),
-                ),
-              ),
+              const MizanLogo(size: 28),
               const SizedBox(width: 8),
               Text(
                 l10n.translate('app_title'),
@@ -353,23 +311,15 @@ class _HomeScreenState extends State<HomeScreen> {
                                   padding: const EdgeInsets.symmetric(vertical: 4),
                                   decoration: BoxDecoration(
                                     color: isSelected
-                                        ? (isDark
-                                            ? MizanColors.primaryLavenderDark
-                                            : MizanColors.primaryLavender)
-                                        : (isDark ? MizanColors.cardDark : MizanColors.cardLight),
+                                        ? Theme.of(context).colorScheme.primary
+                                        : Theme.of(context).colorScheme.surfaceContainer,
                                     borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
                                       color: isSelected
-                                          ? (isDark
-                                              ? MizanColors.primaryLavenderDark
-                                              : MizanColors.primaryLavender)
+                                          ? Theme.of(context).colorScheme.primary
                                           : (isToday
-                                              ? (isDark
-                                                  ? MizanColors.oliveSageDark
-                                                  : MizanColors.oliveSagePrimary)
-                                              : (isDark
-                                                  ? MizanColors.borderDark
-                                                  : MizanColors.borderLight)),
+                                              ? Theme.of(context).colorScheme.secondary
+                                              : Theme.of(context).colorScheme.outline),
                                       width: isToday && !isSelected ? 1.5 : 1,
                                     ),
                                   ),
@@ -417,37 +367,35 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(height: 6),
 
-              // Dashboard Row: FIRST child (rightmost in RTL) = Focus Card (flex 3), SECOND (leftmost) = Quote Card (flex 2)
+              // Dashboard Row: Compact Focus Card (flex 2) + Classic Quote Block (flex 3)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: IntrinsicHeight(
+                child: SizedBox(
+                  height: 74,
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Expanded(
-                        flex: 3,
+                        flex: 2,
                         child: AnimatedBuilder(
                           animation: widget.focusController,
                           builder: (context, _) {
                             final fc = widget.focusController;
                             final isActive = fc.isRunning || fc.hasStarted;
+                            final scheme = Theme.of(context).colorScheme;
 
                             return InkWell(
                               onTap: widget.onJumpToFocus,
-                              borderRadius: BorderRadius.circular(16),
+                              borderRadius: BorderRadius.circular(14),
                               child: Container(
                                 key: const Key('home_focus_card'),
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
                                 decoration: BoxDecoration(
-                                  color: (isDark
-                                          ? MizanColors.primaryLavenderDark
-                                          : MizanColors.primaryLavender)
+                                  color: scheme.primary
                                       .withValues(alpha: fc.isRunning ? 0.22 : 0.12),
-                                  borderRadius: BorderRadius.circular(16),
+                                  borderRadius: BorderRadius.circular(14),
                                   border: Border.all(
-                                    color: (isDark
-                                            ? MizanColors.primaryLavenderDark
-                                            : MizanColors.primaryLavender)
+                                    color: scheme.primary
                                         .withValues(alpha: fc.isRunning ? 0.65 : 0.35),
                                     width: fc.isRunning ? 1.5 : 1,
                                   ),
@@ -455,44 +403,43 @@ class _HomeScreenState extends State<HomeScreen> {
                                 child: Row(
                                   children: [
                                     Container(
-                                      padding: const EdgeInsets.all(7),
+                                      padding: const EdgeInsets.all(5),
                                       decoration: BoxDecoration(
                                         shape: BoxShape.circle,
                                         color: fc.isInOvertime
                                             ? MizanColors.clayTerracotta
                                             : (fc.isRunning
-                                                ? MizanColors.oliveSagePrimary
-                                                : (isDark
-                                                    ? MizanColors.primaryLavenderDark
-                                                    : MizanColors.primaryLavender)),
+                                                ? scheme.secondary
+                                                : scheme.primary),
                                       ),
                                       child: Icon(
                                         fc.isRunning ? Symbols.timer : Symbols.play_arrow,
-                                        size: 17,
-                                        color: Colors.white,
+                                        size: 14,
+                                        color: scheme.onPrimary,
                                       ),
                                     ),
-                                    const SizedBox(width: 9),
+                                    const SizedBox(width: 6),
                                     Expanded(
                                       child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         mainAxisAlignment: MainAxisAlignment.center,
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Text(
-                                            isActive
-                                                ? fc.formattedTime
-                                                : l10n.translate('start_focus'),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: GoogleFonts.cairo(
-                                              fontSize: isActive ? 15 : 13,
-                                              fontWeight: FontWeight.w700,
-                                              color: fc.isInOvertime
-                                                  ? MizanColors.clayTerracotta
-                                                  : (isDark
-                                                      ? MizanColors.primaryLavenderDark
-                                                      : MizanColors.primaryLavender),
+                                          FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: AlignmentDirectional.centerStart,
+                                            child: Text(
+                                              isActive
+                                                  ? fc.formattedTime
+                                                  : l10n.translate('start_focus'),
+                                              maxLines: 1,
+                                              style: GoogleFonts.cairo(
+                                                fontSize: isActive ? 14 : 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: fc.isInOvertime
+                                                    ? MizanColors.clayTerracotta
+                                                    : scheme.primary,
+                                              ),
                                             ),
                                           ),
                                           Text(
@@ -502,10 +449,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
-                                              fontSize: 10.5,
-                                              color: isDark
-                                                  ? MizanColors.textSecondaryDark
-                                                  : MizanColors.textSecondaryLight,
+                                              fontSize: 9.5,
+                                              color: scheme.onSurfaceVariant,
                                             ),
                                           ),
                                         ],
@@ -521,45 +466,79 @@ class _HomeScreenState extends State<HomeScreen> {
                       if (quotesEnabled) ...[
                         const SizedBox(width: 8),
                         Expanded(
-                          flex: 2,
+                          flex: 3,
                           child: InkWell(
-                            onTap: _rotateQuote,
-                            onLongPress: _editQuoteDialog,
-                            borderRadius: BorderRadius.circular(16),
+                            onTap: _nextQuote,
+                            borderRadius: BorderRadius.circular(14),
                             child: Container(
                               key: const Key('home_quote_card'),
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                               decoration: BoxDecoration(
-                                color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
-                                borderRadius: BorderRadius.circular(16),
+                                color: Theme.of(context).colorScheme.surfaceContainer,
+                                borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
-                                  color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
+                                  color: Theme.of(context).colorScheme.outline,
                                 ),
                               ),
                               child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                                crossAxisAlignment: CrossAxisAlignment.center,
                                 children: [
                                   Text(
                                     '“',
-                                    style: GoogleFonts.elMessiri(
-                                      fontSize: 16,
+                                    style: GoogleFonts.amiri(
+                                      fontSize: 18,
                                       height: 1.0,
                                       fontWeight: FontWeight.w700,
-                                      color: isDark ? MizanColors.starGoldDark : MizanColors.starGold,
+                                      color: Theme.of(context).colorScheme.primary,
                                     ),
                                   ),
                                   const SizedBox(width: 4),
                                   Expanded(
-                                    child: Text(
-                                      displayQuote,
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        height: 1.35,
-                                        fontStyle: FontStyle.italic,
-                                        color: isDark
-                                            ? MizanColors.textSecondaryDark
-                                            : MizanColors.textSecondaryLight,
+                                    child: AnimatedSwitcher(
+                                      duration: const Duration(milliseconds: 220),
+                                      child: Column(
+                                        key: ValueKey('${activeQuote.id}_$safeIdx'),
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            displayQuote,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              fontFamily: isArabic ? 'Amiri' : null,
+                                              fontSize: 11.5,
+                                              height: 1.3,
+                                              fontStyle: isArabic ? FontStyle.normal : FontStyle.italic,
+                                              color: Theme.of(context).colorScheme.onSurface,
+                                            ),
+                                          ),
+                                          if (activeQuote.author != null &&
+                                              activeQuote.author!.isNotEmpty)
+                                            Text(
+                                              activeQuote.author!,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 9.5,
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                            ),
+                                        ],
                                       ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '”',
+                                    style: GoogleFonts.amiri(
+                                      fontSize: 18,
+                                      height: 1.0,
+                                      fontWeight: FontWeight.w700,
+                                      color: Theme.of(context).colorScheme.primary,
                                     ),
                                   ),
                                 ],

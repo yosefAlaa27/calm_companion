@@ -1,0 +1,5 @@
+Amiri Font License
+==================
+The Amiri font files (Amiri-Regular.ttf, Amiri-Bold.ttf) are licensed under the SIL Open Font License, Version 1.1.
+Source: https://github.com/google/fonts/tree/main/ofl/amiri
+Copyright (c) Khaled Hosny <khaledhosny@eglug.org>

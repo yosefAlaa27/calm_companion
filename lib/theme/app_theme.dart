@@ -1,79 +1,100 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'colors.dart';
+import 'tokens.dart';
 
 class AppTheme {
-  static ThemeData get lightTheme {
-    final baseTextTheme = GoogleFonts.cairoTextTheme();
+  static ThemeData get lightTheme =>
+      themeFor(MizanPaletteId.mizan, Brightness.light);
+
+  static ThemeData get darkTheme =>
+      themeFor(MizanPaletteId.mizan, Brightness.dark);
+
+  static ThemeData themeFor(
+    MizanPaletteId paletteId,
+    Brightness brightness,
+  ) {
+    final palette = MizanTokens.paletteFor(paletteId);
+    final c = palette.colorsFor(brightness);
+    final isDark = brightness == Brightness.dark;
+    final baseTextTheme = isDark
+        ? GoogleFonts.cairoTextTheme(ThemeData.dark().textTheme)
+        : GoogleFonts.cairoTextTheme();
     final headingFont = GoogleFonts.elMessiri();
+    final onPrimary = isDark ? c.bg : Colors.white;
 
     return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.light,
-      scaffoldBackgroundColor: MizanColors.lightBg,
-      colorScheme: const ColorScheme.light(
-        primary: MizanColors.primaryLavender,
-        onPrimary: Colors.white,
-        secondary: MizanColors.oliveSagePrimary,
-        onSecondary: Colors.white,
-        surface: MizanColors.lightBg,
-        onSurface: MizanColors.textPrimaryLight,
-        outline: MizanColors.borderLight,
+      brightness: brightness,
+      scaffoldBackgroundColor: c.bg,
+      colorScheme: ColorScheme(
+        brightness: brightness,
+        primary: c.primary,
+        onPrimary: onPrimary,
+        secondary: c.accent,
+        onSecondary: onPrimary,
+        error: MizanTokens.danger,
+        onError: Colors.white,
+        surface: c.bg,
+        onSurface: c.textPrimary,
+        surfaceContainerLowest: c.card,
+        surfaceContainerLow: c.surface,
+        surfaceContainer: c.card,
+        surfaceContainerHigh: c.surface,
+        surfaceContainerHighest: c.surface,
+        onSurfaceVariant: c.textSecondary,
+        outline: c.border,
+        outlineVariant: c.border,
       ),
       textTheme: baseTextTheme.copyWith(
         displayLarge: headingFont.copyWith(
-          color: MizanColors.textPrimaryLight,
+          color: c.textPrimary,
           fontWeight: FontWeight.w700,
         ),
         displayMedium: headingFont.copyWith(
-          color: MizanColors.textPrimaryLight,
+          color: c.textPrimary,
           fontWeight: FontWeight.w700,
         ),
         displaySmall: headingFont.copyWith(
-          color: MizanColors.textPrimaryLight,
+          color: c.textPrimary,
           fontWeight: FontWeight.w600,
         ),
         headlineMedium: headingFont.copyWith(
-          color: MizanColors.textPrimaryLight,
+          color: c.textPrimary,
           fontWeight: FontWeight.w600,
         ),
         titleLarge: headingFont.copyWith(
-          color: MizanColors.textPrimaryLight,
+          color: c.textPrimary,
           fontWeight: FontWeight.w600,
           fontSize: 19,
         ),
-        bodyLarge: baseTextTheme.bodyLarge?.copyWith(
-          color: MizanColors.textPrimaryLight,
-        ),
-        bodyMedium: baseTextTheme.bodyMedium?.copyWith(
-          color: MizanColors.textSecondaryLight,
-        ),
+        bodyLarge: baseTextTheme.bodyLarge?.copyWith(color: c.textPrimary),
+        bodyMedium: baseTextTheme.bodyMedium?.copyWith(color: c.textSecondary),
       ),
       cardTheme: CardThemeData(
-        color: MizanColors.cardLight,
+        color: c.card,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: MizanColors.borderLight, width: 1),
+          side: BorderSide(color: c.border, width: 1),
         ),
         margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       ),
       appBarTheme: AppBarTheme(
-        backgroundColor: MizanColors.lightBg,
-        foregroundColor: MizanColors.textPrimaryLight,
+        backgroundColor: c.bg,
+        foregroundColor: c.textPrimary,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: headingFont.copyWith(
-          color: MizanColors.textPrimaryLight,
+          color: c.textPrimary,
           fontSize: 22,
           fontWeight: FontWeight.w700,
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: MizanColors.primaryLavender,
-          foregroundColor: Colors.white,
+          backgroundColor: c.primary,
+          foregroundColor: onPrimary,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
           shape: RoundedRectangleBorder(
@@ -87,222 +108,131 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: MizanColors.textPrimaryLight,
-          side: const BorderSide(color: MizanColors.borderLight, width: 1.2),
+          foregroundColor: c.textPrimary,
+          side: BorderSide(color: c.border, width: 1.2),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(15),
           ),
-          textStyle: GoogleFonts.cairo(
-            fontWeight: FontWeight.w600,
-          ),
+          textStyle: GoogleFonts.cairo(fontWeight: FontWeight.w600),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: MizanColors.primaryLavender,
+          foregroundColor: c.primary,
           textStyle: GoogleFonts.cairo(fontWeight: FontWeight.w600),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: MizanColors.cardLight,
+        fillColor: c.card,
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(15),
-          borderSide: const BorderSide(color: MizanColors.borderLight),
+          borderSide: BorderSide(color: c.border),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(15),
-          borderSide: const BorderSide(color: MizanColors.borderLight),
+          borderSide: BorderSide(color: c.border),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(15),
-          borderSide: const BorderSide(color: MizanColors.primaryLavender, width: 1.6),
+          borderSide: BorderSide(color: c.primary, width: 1.6),
         ),
-        labelStyle: TextStyle(color: MizanColors.textSecondaryLight),
-        hintStyle: TextStyle(color: MizanColors.textMutedLight),
+        labelStyle: TextStyle(color: c.textSecondary),
+        hintStyle: TextStyle(color: c.textMuted),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: MizanColors.lightSurface,
-        selectedColor: MizanColors.lavenderLight,
-        disabledColor: MizanColors.borderLight,
+        backgroundColor: c.surface,
+        selectedColor: c.primary.withValues(alpha: 0.2),
+        disabledColor: c.border,
         labelStyle: GoogleFonts.cairo(
-          color: MizanColors.textPrimaryLight,
+          color: c.textPrimary,
           fontWeight: FontWeight.w500,
         ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(13),
-          side: const BorderSide(color: MizanColors.borderLight),
+          side: BorderSide(color: c.border),
         ),
       ),
-      floatingActionButtonTheme: const FloatingActionButtonThemeData(
-        backgroundColor: MizanColors.primaryLavender,
-        foregroundColor: Colors.white,
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: c.primary,
+        foregroundColor: onPrimary,
         elevation: 3,
-        shape: CircleBorder(),
+        shape: const CircleBorder(),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: MizanColors.cardLight,
+        backgroundColor: c.card,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(22),
         ),
       ),
-      dividerTheme: const DividerThemeData(
-        color: MizanColors.borderLight,
+      dividerTheme: DividerThemeData(
+        color: c.border,
         thickness: 1,
       ),
-    );
-  }
-
-  static ThemeData get darkTheme {
-    final baseTextTheme = GoogleFonts.cairoTextTheme(ThemeData.dark().textTheme);
-    final headingFont = GoogleFonts.elMessiri();
-
-    return ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: MizanColors.darkBg,
-      colorScheme: const ColorScheme.dark(
-        primary: MizanColors.primaryLavenderDark,
-        onPrimary: MizanColors.darkBg,
-        secondary: MizanColors.oliveSageDark,
-        onSecondary: MizanColors.darkBg,
-        surface: MizanColors.darkBg,
-        onSurface: MizanColors.textPrimaryDark,
-        outline: MizanColors.borderDark,
-      ),
-      textTheme: baseTextTheme.copyWith(
-        displayLarge: headingFont.copyWith(
-          color: MizanColors.textPrimaryDark,
-          fontWeight: FontWeight.w700,
-        ),
-        displayMedium: headingFont.copyWith(
-          color: MizanColors.textPrimaryDark,
-          fontWeight: FontWeight.w700,
-        ),
-        displaySmall: headingFont.copyWith(
-          color: MizanColors.textPrimaryDark,
-          fontWeight: FontWeight.w600,
-        ),
-        headlineMedium: headingFont.copyWith(
-          color: MizanColors.textPrimaryDark,
-          fontWeight: FontWeight.w600,
-        ),
-        titleLarge: headingFont.copyWith(
-          color: MizanColors.textPrimaryDark,
-          fontWeight: FontWeight.w600,
-          fontSize: 19,
-        ),
-        bodyLarge: baseTextTheme.bodyLarge?.copyWith(
-          color: MizanColors.textPrimaryDark,
-        ),
-        bodyMedium: baseTextTheme.bodyMedium?.copyWith(
-          color: MizanColors.textSecondaryDark,
-        ),
-      ),
-      cardTheme: CardThemeData(
-        color: MizanColors.cardDark,
+      bottomAppBarTheme: BottomAppBarThemeData(
+        color: c.card,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: MizanColors.borderDark, width: 1),
-        ),
-        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       ),
-      appBarTheme: AppBarTheme(
-        backgroundColor: MizanColors.darkBg,
-        foregroundColor: MizanColors.textPrimaryDark,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        centerTitle: false,
-        titleTextStyle: headingFont.copyWith(
-          color: MizanColors.textPrimaryDark,
-          fontSize: 22,
-          fontWeight: FontWeight.w700,
-        ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: c.card,
+        indicatorColor: c.primary.withValues(alpha: 0.16),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return IconThemeData(color: c.primary);
+          }
+          return IconThemeData(color: c.textMuted);
+        }),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          return GoogleFonts.cairo(
+            fontSize: 11,
+            fontWeight: states.contains(WidgetState.selected)
+                ? FontWeight.w700
+                : FontWeight.w500,
+            color: states.contains(WidgetState.selected)
+                ? c.primary
+                : c.textMuted,
+          );
+        }),
       ),
-      elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: MizanColors.primaryLavenderDark,
-          foregroundColor: MizanColors.darkBg,
-          elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: c.primary,
+          foregroundColor: onPrimary,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(15),
           ),
-          textStyle: GoogleFonts.cairo(
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          foregroundColor: MizanColors.textPrimaryDark,
-          side: const BorderSide(color: MizanColors.borderDark, width: 1.2),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(15),
-          ),
-          textStyle: GoogleFonts.cairo(
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-      textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          foregroundColor: MizanColors.primaryLavenderDark,
           textStyle: GoogleFonts.cairo(fontWeight: FontWeight.w600),
         ),
       ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: MizanColors.cardDark,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15),
-          borderSide: const BorderSide(color: MizanColors.borderDark),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15),
-          borderSide: const BorderSide(color: MizanColors.borderDark),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15),
-          borderSide: const BorderSide(color: MizanColors.primaryLavenderDark, width: 1.6),
-        ),
-        labelStyle: TextStyle(color: MizanColors.textSecondaryDark),
-        hintStyle: TextStyle(color: MizanColors.textMutedDark),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: c.primary,
+        linearTrackColor: c.border,
+        circularTrackColor: c.border,
       ),
-      chipTheme: ChipThemeData(
-        backgroundColor: MizanColors.darkSurface,
-        selectedColor: MizanColors.primaryLavenderDark.withValues(alpha: 0.25),
-        disabledColor: MizanColors.borderDark,
-        labelStyle: GoogleFonts.cairo(
-          color: MizanColors.textPrimaryDark,
-          fontWeight: FontWeight.w500,
-        ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return c.primary;
+          return c.textMuted;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return c.primary.withValues(alpha: 0.35);
+          }
+          return c.surface;
+        }),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: c.card,
+        contentTextStyle: GoogleFonts.cairo(color: c.textPrimary),
+        actionTextColor: c.primary,
+        behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(13),
-          side: const BorderSide(color: MizanColors.borderDark),
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: c.border),
         ),
-      ),
-      floatingActionButtonTheme: const FloatingActionButtonThemeData(
-        backgroundColor: MizanColors.primaryLavenderDark,
-        foregroundColor: MizanColors.darkBg,
-        elevation: 3,
-        shape: CircleBorder(),
-      ),
-      dialogTheme: DialogThemeData(
-        backgroundColor: MizanColors.cardDark,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-        ),
-      ),
-      dividerTheme: const DividerThemeData(
-        color: MizanColors.borderDark,
-        thickness: 1,
       ),
     );
   }

@@ -13,10 +13,39 @@ class WellbeingService {
   static const String _keyFocusLocks = 'mizan_app_focus_locks_v2';
   static const String _keyProtectionModes = 'mizan_app_protection_modes';
   static const String _keyPauseSeconds = 'mizan_app_pause_seconds_v1';
+  static const String _keyExcludedPackages = 'mizan_excluded_packages_v1';
 
   final SharedPreferences _prefs;
 
   WellbeingService(this._prefs);
+
+  String get _userPrefix => _prefs.getString('active_prefix') ?? 'guest_';
+
+  Set<String> loadExcludedPackages() {
+    final list = _prefs.getStringList('$_userPrefix$_keyExcludedPackages');
+    return list != null ? list.toSet() : {};
+  }
+
+  bool isPackageExcluded(String packageName) =>
+      loadExcludedPackages().contains(packageName);
+
+  Future<void> excludePackage(String packageName) async {
+    final set = loadExcludedPackages();
+    set.add(packageName);
+    await _prefs.setStringList(
+      '$_userPrefix$_keyExcludedPackages',
+      set.toList(),
+    );
+  }
+
+  Future<void> restorePackage(String packageName) async {
+    final set = loadExcludedPackages();
+    set.remove(packageName);
+    await _prefs.setStringList(
+      '$_userPrefix$_keyExcludedPackages',
+      set.toList(),
+    );
+  }
 
   static Future<WellbeingService> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -107,7 +136,7 @@ class WellbeingService {
     String appName,
     ProtectionMode mode,
   ) async {
-    if (!isAndroidNative) return;
+    if (!isAndroidNative || isPackageExcluded(packageName)) return;
     try {
       await _channel.invokeMethod('triggerShieldOverlay', {
         'packageName': packageName,
@@ -268,6 +297,7 @@ class WellbeingService {
     final savedLocks = _loadSavedLocks();
     final savedModes = _loadProtectionModes();
     final savedPauses = _loadPauseSeconds();
+    final excluded = loadExcludedPackages();
 
     if (isAndroidNative) {
       try {
@@ -278,24 +308,42 @@ class WellbeingService {
         if (raw is Map) {
           final rawApps = (raw['apps'] as List<dynamic>?) ?? [];
           final rawChart = (raw['chartPoints'] as List<dynamic>?) ?? [];
-          final apps = rawApps.map((item) {
+          final allApps = rawApps.map((item) {
             final map = Map<String, dynamic>.from(item as Map);
             final pkg = map['packageName'] as String? ?? 'unknown';
             final name = map['appName'] as String? ?? pkg;
             final used = (map['usedMinutes'] as num?)?.toInt() ?? 0;
+            final rawIcon = map['iconBytes'];
+            Uint8List? iconBytes;
+            if (rawIcon is Uint8List) {
+              iconBytes = rawIcon;
+            } else if (rawIcon is List) {
+              iconBytes = Uint8List.fromList(rawIcon.cast<int>());
+            }
             return AppUsageInfo(
               packageName: pkg,
               appName: name,
               icon: Icons.apps_rounded,
+              iconBytes: iconBytes,
               usedMinutesToday: used,
               dailyLimitMinutes: savedLimits[pkg] ?? 0,
               pauseSeconds: savedPauses[pkg] ?? 5,
               isFocusLocked: savedLocks.contains(pkg),
               protectionMode: ProtectionMode.fromString(savedModes[pkg]),
             );
-          }).toList();
+          }).toList()
+            ..sort((a, b) => b.usedMinutesToday.compareTo(a.usedMinutesToday));
+
+          final countedApps =
+              allApps.where((a) => !excluded.contains(a.packageName)).toList();
+          final excludedApps =
+              allApps.where((a) => excluded.contains(a.packageName)).toList();
           final chartPoints = rawChart.map((e) => (e as num).toInt()).toList();
-          return UsageRangeResult(apps: apps, chartPoints: chartPoints);
+          return UsageRangeResult(
+            apps: countedApps,
+            excludedApps: excludedApps,
+            chartPoints: chartPoints,
+          );
         }
       } catch (e) {
         debugPrint('Wellbeing getUsageForRange fallback: $e');
@@ -303,7 +351,7 @@ class WellbeingService {
     }
 
     // Web / non-Android: return empty when not Android native (no fake production data)
-    return const UsageRangeResult(apps: [], chartPoints: []);
+    return const UsageRangeResult(apps: [], excludedApps: [], chartPoints: []);
   }
 
   Future<List<double>> getUsageBuckets(String range, int offset) async {
@@ -326,7 +374,11 @@ class WellbeingService {
           isResumed: m['isResumed'] as bool? ?? false,
         );
       }).toList();
-      return buildBuckets(events, range);
+      return buildBuckets(
+        events,
+        range,
+        excludedPackages: loadExcludedPackages(),
+      );
     } catch (e) {
       debugPrint('getUsageBuckets error: $e');
       return List<double>.filled(48, 0.0);
@@ -338,6 +390,7 @@ class WellbeingService {
     final savedLocks = _loadSavedLocks();
     final savedModes = _loadProtectionModes();
     final savedPauses = _loadPauseSeconds();
+    final excluded = loadExcludedPackages();
 
     if (isAndroidNative) {
       try {
@@ -348,23 +401,33 @@ class WellbeingService {
             final map = Map<String, dynamic>.from(item as Map);
             final pkg = map['packageName'] as String? ?? 'unknown';
             final name = map['appName'] as String? ?? pkg;
+            final rawIcon = map['iconBytes'];
+            Uint8List? iconBytes;
+            if (rawIcon is Uint8List) {
+              iconBytes = rawIcon;
+            } else if (rawIcon is List) {
+              iconBytes = Uint8List.fromList(rawIcon.cast<int>());
+            }
             return AppUsageInfo(
               packageName: pkg,
               appName: name,
               icon: Icons.apps_rounded,
+              iconBytes: iconBytes,
               usedMinutesToday: 0,
               dailyLimitMinutes: savedLimits[pkg] ?? 0,
               pauseSeconds: savedPauses[pkg] ?? 5,
               isFocusLocked: savedLocks.contains(pkg),
               protectionMode: ProtectionMode.fromString(savedModes[pkg]),
             );
-          }).toList();
+          }).where((a) => !excluded.contains(a.packageName)).toList();
         }
       } catch (e) {
         debugPrint('getInstalledApps error: $e');
       }
     }
 
-    return _webFallbackApps();
+    return _webFallbackApps()
+        .where((a) => !excluded.contains(a.packageName))
+        .toList();
   }
 }

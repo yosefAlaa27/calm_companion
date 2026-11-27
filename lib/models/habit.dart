@@ -209,6 +209,8 @@ class Habit {
     this.frequencyType = FrequencyType.daily,
     this.timesPerWeek = 3,
     this.timesPerMonth = 0,
+    this.repeatInterval = 2,
+    this.startDate,
     List<int>? specificWeekdays,
     int? colorValue,
     int? iconCodePoint,
@@ -278,40 +280,7 @@ class Habit {
   bool get isCompletedToday => isCompletedOn(DateTime.now());
 
   bool isScheduledFor(DateTime date, {int startOfWeek = 1}) {
-    if (frequencyType == FrequencyType.once) {
-      return formatDateKey(targetDate) == formatDateKey(date);
-    }
-    switch (frequencyType) {
-      case FrequencyType.daily:
-        return true;
-      case FrequencyType.weeklyTimes:
-        // If completed on date itself, keep it visible in history
-        if (isCompletedOn(date)) return true;
-
-        // Calculate start of the week for date
-        int diff = date.weekday - startOfWeek;
-        if (diff < 0) diff += 7;
-        final weekStart = DateTime(date.year, date.month, date.day).subtract(Duration(days: diff));
-
-        int weeklyCompletions = 0;
-        for (int i = 0; i < 7; i++) {
-          final day = weekStart.add(Duration(days: i));
-          if (isCompletedOn(day)) {
-            weeklyCompletions++;
-          }
-        }
-        // CRITICAL WEEKLY QUOTA RULE: if completed X times within that week, hide from remaining days
-        if (weeklyCompletions >= timesPerWeek) {
-          return false;
-        }
-        return true;
-
-      case FrequencyType.weeklyDays:
-        return specificWeekdays.contains(date.weekday);
-
-      case FrequencyType.once:
-        return false;
-    }
+    return isHabitDue(this, date, startOfWeek: startOfWeek);
   }
 
   Habit toggleForDate(DateTime date) {
@@ -435,6 +404,8 @@ class Habit {
     FrequencyType? frequencyType,
     int? timesPerWeek,
     int? timesPerMonth,
+    int? repeatInterval,
+    DateTime? startDate,
     List<int>? specificWeekdays,
     int? colorValue,
     int? iconCodePoint,
@@ -458,6 +429,8 @@ class Habit {
       frequencyType: frequencyType ?? this.frequencyType,
       timesPerWeek: timesPerWeek ?? this.timesPerWeek,
       timesPerMonth: timesPerMonth ?? this.timesPerMonth,
+      repeatInterval: repeatInterval ?? this.repeatInterval,
+      startDate: startDate ?? this.startDate,
       specificWeekdays: specificWeekdays ?? this.specificWeekdays,
       colorValue: colorValue ?? this.colorValue,
       iconCodePoint: iconCodePoint ?? this.iconCodePoint,
@@ -484,6 +457,8 @@ class Habit {
       'frequencyType': frequencyType.name,
       'timesPerWeek': timesPerWeek,
       'timesPerMonth': timesPerMonth,
+      'repeatInterval': repeatInterval,
+      if (startDate != null) 'startDate': startDate!.toIso8601String(),
       'specificWeekdays': specificWeekdays,
       'colorValue': colorValue,
       'iconCodePoint': iconCodePoint,
@@ -536,6 +511,10 @@ class Habit {
       frequencyType: freq,
       timesPerWeek: json['timesPerWeek'] as int? ?? 3,
       timesPerMonth: json['timesPerMonth'] as int? ?? 0,
+      repeatInterval: ((json['repeatInterval'] as num?)?.toInt() ?? 2).clamp(2, 365),
+      startDate: json['startDate'] != null
+          ? DateTime.tryParse(json['startDate'] as String)
+          : null,
       specificWeekdays: (json['specificWeekdays'] as List<dynamic>?)
               ?.map((e) => (e as num).toInt())
               .toList() ??

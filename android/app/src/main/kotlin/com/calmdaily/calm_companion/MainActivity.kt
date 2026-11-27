@@ -97,6 +97,10 @@ class MainActivity : FlutterActivity() {
                     "getForegroundApp" -> {
                         result.success(getCurrentForegroundPackage())
                     }
+                    "updateHomeWidget" -> {
+                        MizanWidgetProvider.updateAllWidgets(this)
+                        result.success(true)
+                    }
                     "setAppLimit" -> {
                         val pkg = call.argument<String>("packageName")
                         val mins = call.argument<Int>("limitMinutes") ?: 0

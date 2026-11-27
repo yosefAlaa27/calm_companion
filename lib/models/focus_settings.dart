@@ -1,3 +1,16 @@
+enum FocusStrictMode {
+  flexible,
+  stayInApp,
+  faceDown;
+
+  static FocusStrictMode fromKey(String? key) {
+    for (final m in FocusStrictMode.values) {
+      if (m.name == key) return m;
+    }
+    return FocusStrictMode.flexible;
+  }
+}
+
 class FocusSettings {
   final int focusMin;
   final int shortBreakMin;
@@ -5,6 +18,8 @@ class FocusSettings {
   final int sessionsBeforeLongBreak;
   final bool autoTransition;
   final bool soundsEnabled;
+  final FocusStrictMode strictMode;
+  final bool keepScreenOnInFlexible;
 
   const FocusSettings({
     this.focusMin = 25,
@@ -13,6 +28,8 @@ class FocusSettings {
     this.sessionsBeforeLongBreak = 4,
     this.autoTransition = false, // Default OFF (overtime mode)
     this.soundsEnabled = true,
+    this.strictMode = FocusStrictMode.flexible,
+    this.keepScreenOnInFlexible = true,
   });
 
   FocusSettings copyWith({
@@ -22,14 +39,20 @@ class FocusSettings {
     int? sessionsBeforeLongBreak,
     bool? autoTransition,
     bool? soundsEnabled,
+    FocusStrictMode? strictMode,
+    bool? keepScreenOnInFlexible,
   }) {
     return FocusSettings(
       focusMin: focusMin ?? this.focusMin,
       shortBreakMin: shortBreakMin ?? this.shortBreakMin,
       longBreakMin: longBreakMin ?? this.longBreakMin,
-      sessionsBeforeLongBreak: sessionsBeforeLongBreak ?? this.sessionsBeforeLongBreak,
+      sessionsBeforeLongBreak:
+          sessionsBeforeLongBreak ?? this.sessionsBeforeLongBreak,
       autoTransition: autoTransition ?? this.autoTransition,
       soundsEnabled: soundsEnabled ?? this.soundsEnabled,
+      strictMode: strictMode ?? this.strictMode,
+      keepScreenOnInFlexible:
+          keepScreenOnInFlexible ?? this.keepScreenOnInFlexible,
     );
   }
 
@@ -40,14 +63,19 @@ class FocusSettings {
         'sessionsBeforeLongBreak': sessionsBeforeLongBreak,
         'autoTransition': autoTransition,
         'soundsEnabled': soundsEnabled,
+        'strictMode': strictMode.name,
+        'keepScreenOnInFlexible': keepScreenOnInFlexible,
       };
 
   factory FocusSettings.fromJson(Map<String, dynamic> json) => FocusSettings(
         focusMin: (json['focusMin'] as num?)?.toInt() ?? 25,
         shortBreakMin: (json['shortBreakMin'] as num?)?.toInt() ?? 5,
         longBreakMin: (json['longBreakMin'] as num?)?.toInt() ?? 15,
-        sessionsBeforeLongBreak: (json['sessionsBeforeLongBreak'] as num?)?.toInt() ?? 4,
+        sessionsBeforeLongBreak:
+            (json['sessionsBeforeLongBreak'] as num?)?.toInt() ?? 4,
         autoTransition: json['autoTransition'] as bool? ?? false,
         soundsEnabled: json['soundsEnabled'] as bool? ?? true,
+        strictMode: FocusStrictMode.fromKey(json['strictMode'] as String?),
+        keepScreenOnInFlexible: json['keepScreenOnInFlexible'] as bool? ?? true,
       );
 }

@@ -1,0 +1,214 @@
+import 'package:flutter/material.dart';
+import '../l10n/app_localizations.dart';
+import '../services/permission_service.dart';
+import '../theme/tokens.dart';
+
+class PermissionsScreen extends StatefulWidget {
+  final PermissionService? permissionService;
+
+  const PermissionsScreen({
+    super.key,
+    this.permissionService,
+  });
+
+  @override
+  State<PermissionsScreen> createState() => _PermissionsScreenState();
+}
+
+class _PermissionsScreenState extends State<PermissionsScreen>
+    with WidgetsBindingObserver {
+  late final PermissionService _service;
+  Map<MizanPermission, bool> _status = {
+    MizanPermission.notifications: false,
+    MizanPermission.exactAlarms: false,
+    MizanPermission.usageAccess: false,
+  };
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _service = widget.permissionService ?? PermissionService.instance;
+    WidgetsBinding.instance.addObserver(this);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refresh();
+    }
+  }
+
+  Future<void> _refresh() async {
+    final res = await _service.checkAll();
+    if (mounted) {
+      setState(() {
+        _status = res;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _grant(MizanPermission perm) async {
+    await _service.request(perm);
+    await _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(l10n.translate('permissions_title')),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (!_service.isSupported)
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        children: [
+                          Icon(Icons.info_outline_rounded, color: scheme.primary),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              l10n.translate('perm_web_note'),
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                _PermissionTile(
+                  icon: Icons.notifications_active_outlined,
+                  title: l10n.translate('perm_notifications_title'),
+                  subtitle: l10n.translate('perm_notifications_desc'),
+                  granted: _status[MizanPermission.notifications] ?? false,
+                  enabled: _service.isSupported,
+                  onGrant: () => _grant(MizanPermission.notifications),
+                ),
+                const SizedBox(height: 10),
+                _PermissionTile(
+                  icon: Icons.alarm_rounded,
+                  title: l10n.translate('perm_exact_alarms_title'),
+                  subtitle: l10n.translate('perm_exact_alarms_desc'),
+                  granted: _status[MizanPermission.exactAlarms] ?? false,
+                  enabled: _service.isSupported,
+                  onGrant: () => _grant(MizanPermission.exactAlarms),
+                ),
+                const SizedBox(height: 10),
+                _PermissionTile(
+                  icon: Icons.bar_chart_rounded,
+                  title: l10n.translate('perm_usage_access_title'),
+                  subtitle: l10n.translate('perm_usage_access_desc'),
+                  granted: _status[MizanPermission.usageAccess] ?? false,
+                  enabled: _service.isSupported,
+                  onGrant: () => _grant(MizanPermission.usageAccess),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+class _PermissionTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool granted;
+  final bool enabled;
+  final VoidCallback onGrant;
+
+  const _PermissionTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.granted,
+    required this.enabled,
+    required this.onGrant,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final statusColor = granted ? MizanTokens.secondary : MizanTokens.warning;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    granted
+                        ? l10n.translate('perm_granted')
+                        : l10n.translate('perm_not_granted'),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: statusColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              subtitle,
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context).textTheme.bodyMedium?.color,
+              ),
+            ),
+            if (!granted) ...[
+              const SizedBox(height: 10),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: ElevatedButton(
+                  onPressed: enabled ? onGrant : null,
+                  child: Text(l10n.translate('perm_grant_btn')),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

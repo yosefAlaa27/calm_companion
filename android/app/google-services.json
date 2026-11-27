@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "541760155515",
+    "project_id": "mizan360-a48d1",
+    "storage_bucket": "mizan360-a48d1.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:541760155515:android:99a207d213fadaf272d7de",
+        "android_client_info": {
+          "package_name": "com.calmdaily.calm_companion"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "541760155515-cb28lvgdvbpjt49f3qhbo2p815662g2g.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.calmdaily.calm_companion",
+            "certificate_hash": "fa47e183b9017556ddfc5c49188f5b33af21cd4c"
+          }
+        },
+        {
+          "client_id": "541760155515-1nff4srr1ec914i61u09e7ic6dm294qm.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC0yML8ciBUSIdaKlG7JqOO0wP8j891cZw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "541760155515-1nff4srr1ec914i61u09e7ic6dm294qm.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

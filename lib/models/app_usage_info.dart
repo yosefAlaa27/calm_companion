@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 enum ProtectionMode {
@@ -16,6 +17,7 @@ class AppUsageInfo {
   final String packageName;
   final String appName;
   final IconData icon;
+  final Uint8List? iconBytes;
   final int usedMinutesToday;
   final int dailyLimitMinutes; // 0 means no limit
   final int pauseSeconds;      // Configurable N seconds for Mindful Pause
@@ -27,6 +29,7 @@ class AppUsageInfo {
     required this.packageName,
     required this.appName,
     required this.icon,
+    this.iconBytes,
     required this.usedMinutesToday,
     this.dailyLimitMinutes = 0,
     this.pauseSeconds = 5,
@@ -49,6 +52,7 @@ class AppUsageInfo {
     String? packageName,
     String? appName,
     IconData? icon,
+    Uint8List? iconBytes,
     int? usedMinutesToday,
     int? dailyLimitMinutes,
     int? pauseSeconds,
@@ -60,6 +64,7 @@ class AppUsageInfo {
       packageName: packageName ?? this.packageName,
       appName: appName ?? this.appName,
       icon: icon ?? this.icon,
+      iconBytes: iconBytes ?? this.iconBytes,
       usedMinutesToday: usedMinutesToday ?? this.usedMinutesToday,
       dailyLimitMinutes: dailyLimitMinutes ?? this.dailyLimitMinutes,
       pauseSeconds: pauseSeconds ?? this.pauseSeconds,
@@ -72,10 +77,12 @@ class AppUsageInfo {
 
 class UsageRangeResult {
   final List<AppUsageInfo> apps;
+  final List<AppUsageInfo> excludedApps;
   final List<int> chartPoints;
 
   const UsageRangeResult({
     required this.apps,
+    this.excludedApps = const [],
     required this.chartPoints,
   });
 }

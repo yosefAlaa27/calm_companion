@@ -20,6 +20,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late TabController _tabController;
   List<AppUsageInfo> _usageApps = [];
+  List<AppUsageInfo> _excludedApps = [];
   List<AppUsageInfo> _installedApps = [];
   List<double> _chartBuckets = List<double>.filled(48, 0.0);
   bool _isLoading = true;
@@ -69,6 +70,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
         _hasFullScreenPerm = hasFull;
         _isBatteryIgnored = isBattery;
         _usageApps = rangeRes.apps;
+        _excludedApps = rangeRes.excludedApps;
         _chartBuckets = buckets;
         _installedApps = installed;
         _isLoading = false;
@@ -82,9 +84,134 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     if (mounted) {
       setState(() {
         _usageApps = rangeRes.apps;
+        _excludedApps = rangeRes.excludedApps;
         _chartBuckets = buckets;
       });
     }
+  }
+
+  Widget _buildAppAvatar(AppUsageInfo app, bool isDark) {
+    return CircleAvatar(
+      backgroundColor: isDark ? MizanColors.darkSurface : MizanColors.lightSurface,
+      child: app.iconBytes != null
+          ? ClipOval(
+              child: Image.memory(
+                app.iconBytes!,
+                width: 28,
+                height: 28,
+                fit: BoxFit.cover,
+              ),
+            )
+          : Icon(
+              app.icon,
+              size: 19,
+              color: isDark
+                  ? MizanColors.primaryLavenderDark
+                  : MizanColors.primaryLavender,
+            ),
+    );
+  }
+
+  Future<void> _showUsageAppSheet(AppUsageInfo app) async {
+    final l10n = AppLocalizations.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: isDark ? MizanColors.cardDark : MizanColors.cardLight,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => Padding(
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                _buildAppAvatar(app, isDark),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        app.appName,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        _formatMinutes(app.usedMinutesToday),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: isDark
+                              ? MizanColors.textSecondaryDark
+                              : MizanColors.textSecondaryLight,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.visibility_off_outlined, size: 18),
+                label: Text(l10n.translate('exclude_from_count')),
+                onPressed: () {
+                  Navigator.of(sheetCtx).pop();
+                  _confirmExcludeApp(app);
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmExcludeApp(AppUsageInfo app) async {
+    final l10n = AppLocalizations.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.translate('exclude_from_count')),
+        content: Text(
+          '${l10n.translate('exclude_confirm_prefix')}${app.appName}${l10n.translate('exclude_confirm_suffix')}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l10n.translate('cancel')),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(l10n.translate('confirm')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    await widget.wellbeingService.excludePackage(app.packageName);
+    await _loadAll();
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('${l10n.translate('excluded_snackbar_prefix')}${app.appName}'),
+        action: SnackBarAction(
+          label: l10n.translate('undo_action'),
+          onPressed: () async {
+            await widget.wellbeingService.restorePackage(app.packageName);
+            await _loadAll();
+          },
+        ),
+      ),
+    );
   }
 
   String _formatMinutes(int minutes) {
@@ -787,14 +914,8 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                 : '0';
             return Card(
               child: ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: isDark ? MizanColors.darkSurface : MizanColors.lightSurface,
-                  child: Icon(
-                    app.icon,
-                    size: 19,
-                    color: isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender,
-                  ),
-                ),
+                onTap: () => _showUsageAppSheet(app),
+                leading: _buildAppAvatar(app, isDark),
                 title: Text(
                   app.appName,
                   maxLines: 1,
@@ -827,6 +948,43 @@ class _WellbeingScreenState extends State<WellbeingScreen>
               ),
             );
           }),
+          if (_excludedApps.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              child: Text(
+                l10n.translate('excluded_apps_section'),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: isDark
+                      ? MizanColors.textSecondaryDark
+                      : MizanColors.textSecondaryLight,
+                ),
+              ),
+            ),
+            ..._excludedApps.map((app) {
+              return Card(
+                child: ListTile(
+                  leading: _buildAppAvatar(app, isDark),
+                  title: Text(
+                    app.appName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(_formatMinutes(app.usedMinutesToday)),
+                  trailing: TextButton(
+                    onPressed: () async {
+                      await widget.wellbeingService.restorePackage(app.packageName);
+                      await _loadAll();
+                    },
+                    child: Text(l10n.translate('restore_count_btn')),
+                  ),
+                ),
+              );
+            }),
+          ],
         ],
         const SizedBox(height: 20),
       ],

@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:layoutDirection="rtl"
+    android:orientation="vertical"
+    android:padding="10dp">
+
+    <!-- Top bar: 3 glowing period circles + Refresh button -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="8dp">
+
+        <ImageView
+            android:id="@+id/btn_period_morning"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:background="@drawable/glow_morning"
+            android:contentDescription="صباحاً"
+            android:padding="5dp"
+            android:src="@android:drawable/ic_menu_day"
+            android:tint="#FFFFFFFF" />
+
+        <ImageView
+            android:id="@+id/btn_period_afternoon"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/glow_afternoon"
+            android:contentDescription="ظهراً"
+            android:padding="5dp"
+            android:src="@android:drawable/ic_menu_compass"
+            android:tint="#FFFFFFFF" />
+
+        <ImageView
+            android:id="@+id/btn_period_evening"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/glow_evening"
+            android:contentDescription="مساءً"
+            android:padding="5dp"
+            android:src="@android:drawable/ic_lock_idle_alarm"
+            android:tint="#FFFFFFFF" />
+
+        <TextView
+            android:id="@+id/widget_period_label"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="ميزان 360"
+            android:textColor="#FFEFF3F8"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btn_widget_refresh"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
+            android:gravity="center"
+            android:text="↻"
+            android:textColor="#FFAEC0D4"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Scrollable habits box -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_list_bg"
+        android:padding="6dp">
+
+        <ListView
+            android:id="@+id/widget_habits_list"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:divider="@android:color/transparent"
+            android:dividerHeight="4dp"
+            android:scrollbars="none" />
+
+        <TextView
+            android:id="@+id/widget_empty_text"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="لا توجد عادات في هذه الفترة"
+            android:textColor="#FFAEC0D4"
+            android:textSize="11sp"
+            android:visibility="gone" />
+    </FrameLayout>
+
+</LinearLayout>
