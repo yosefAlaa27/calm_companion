@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
+import '../models/habit.dart';
 import '../services/sound/sound_service.dart';
 import '../services/storage_service.dart';
 import '../theme/colors.dart';
@@ -21,8 +22,9 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
   late bool _extraJoy;
   late bool _completionSound;
   late bool _allDoneSound;
-  late String _completedDisplayMode; // 'bottom', 'hide', 'inline'
-  late String _sortMode; // 'period', 'color', 'title'
+  late String _completedDisplayMode; // 'bottom', 'inline', 'custom'
+  late String _sortMode; // 'period', 'custom'
+  late List<Habit> _orderedHabits;
 
   @override
   void initState() {
@@ -36,12 +38,37 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
     _allDoneSound = widget.storageService.loadAllDoneSound();
     _completedDisplayMode = widget.storageService.loadCompletedHabitsDisplayMode();
     _sortMode = widget.storageService.loadHabitSortMode();
+
+    final habits = widget.storageService.loadHabits();
+    final customOrder = widget.storageService.loadCustomHabitOrder();
+    habits.sort((a, b) {
+      final ia = customOrder.indexOf(a.id);
+      final ib = customOrder.indexOf(b.id);
+      if (ia != -1 && ib != -1) return ia.compareTo(ib);
+      if (ia != -1) return -1;
+      if (ib != -1) return 1;
+      return a.earliestPeriod.priority.compareTo(b.earliestPeriod.priority);
+    });
+    _orderedHabits = habits;
+  }
+
+  Future<void> _onReorderHabit(int oldIndex, int newIndex) async {
+    if (newIndex > oldIndex) newIndex--;
+    setState(() {
+      final item = _orderedHabits.removeAt(oldIndex);
+      _orderedHabits.insert(newIndex, item);
+    });
+    await widget.storageService.saveCustomHabitOrder(
+      _orderedHabits.map((h) => h.id).toList(),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final showCustomOrderList =
+        _completedDisplayMode == 'custom' || _sortMode == 'custom';
 
     final content = Scaffold(
       appBar: AppBar(
@@ -55,7 +82,7 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
         child: ListView(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           children: [
-            // 1. Joy & Sounds Section (فرحة وأصوات)
+            // 1. Joy & Sounds Section
             _SectionHeader(title: l10n.translate('joy_sounds_section')),
             const SizedBox(height: 8),
 
@@ -69,7 +96,6 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
               ),
               child: Column(
                 children: [
-                  // Extra Joy Confetti Toggle
                   SwitchListTile(
                     secondary: Container(
                       padding: const EdgeInsets.all(8),
@@ -98,12 +124,7 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                       await widget.storageService.saveExtraJoy(val);
                     },
                   ),
-                  Divider(
-                    height: 1,
-                    color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
-                  ),
-
-                  // Completion Sound
+                  Divider(height: 1, color: isDark ? MizanColors.borderDark : MizanColors.borderLight),
                   SwitchListTile(
                     secondary: Container(
                       padding: const EdgeInsets.all(8),
@@ -135,12 +156,7 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                       }
                     },
                   ),
-                  Divider(
-                    height: 1,
-                    color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
-                  ),
-
-                  // All-Done Sound
+                  Divider(height: 1, color: isDark ? MizanColors.borderDark : MizanColors.borderLight),
                   SwitchListTile(
                     secondary: Container(
                       padding: const EdgeInsets.all(8),
@@ -177,7 +193,7 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
             ),
             const SizedBox(height: 22),
 
-            // 2. Completed Habits Display Mode (كيفية إظهار العادات المنجزة)
+            // 2. Completed Habits Display Mode (Bottom, Inline, Custom)
             _SectionHeader(title: l10n.translate('completed_habits_display_title')),
             const SizedBox(height: 8),
 
@@ -213,10 +229,7 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                       }
                     },
                   ),
-                  Divider(
-                    height: 1,
-                    color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
-                  ),
+                  Divider(height: 1, color: isDark ? MizanColors.borderDark : MizanColors.borderLight),
                   RadioListTile<String>(
                     title: Text(
                       l10n.translate('completed_display_inline'),
@@ -239,23 +252,20 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                       }
                     },
                   ),
-                  Divider(
-                    height: 1,
-                    color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
-                  ),
+                  Divider(height: 1, color: isDark ? MizanColors.borderDark : MizanColors.borderLight),
                   RadioListTile<String>(
                     title: Text(
-                      l10n.translate('completed_display_hide'),
+                      l10n.translate('sort_by_custom'),
                       style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
                     ),
                     subtitle: Text(
-                      l10n.translate('completed_display_hide_desc'),
+                      l10n.translate('completed_display_custom_desc'),
                       style: TextStyle(
                         fontSize: 11.5,
                         color: isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight,
                       ),
                     ),
-                    value: 'hide',
+                    value: 'custom',
                     groupValue: _completedDisplayMode,
                     activeColor: MizanColors.primaryLavender,
                     onChanged: (val) async {
@@ -270,7 +280,7 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
             ),
             const SizedBox(height: 22),
 
-            // 3. Sort Habits By (ترتيب العادات حسب)
+            // 3. Sort Habits By (By time of day, Custom)
             _SectionHeader(title: l10n.translate('sort_habits_title')),
             const SizedBox(height: 8),
 
@@ -306,49 +316,20 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                       }
                     },
                   ),
-                  Divider(
-                    height: 1,
-                    color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
-                  ),
+                  Divider(height: 1, color: isDark ? MizanColors.borderDark : MizanColors.borderLight),
                   RadioListTile<String>(
                     title: Text(
-                      l10n.translate('sort_by_color'),
+                      l10n.translate('sort_by_custom'),
                       style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
                     ),
                     subtitle: Text(
-                      l10n.translate('sort_by_color_desc'),
+                      l10n.translate('sort_by_custom_desc'),
                       style: TextStyle(
                         fontSize: 11.5,
                         color: isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight,
                       ),
                     ),
-                    value: 'color',
-                    groupValue: _sortMode,
-                    activeColor: MizanColors.primaryLavender,
-                    onChanged: (val) async {
-                      if (val != null) {
-                        setState(() => _sortMode = val);
-                        await widget.storageService.saveHabitSortMode(val);
-                      }
-                    },
-                  ),
-                  Divider(
-                    height: 1,
-                    color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
-                  ),
-                  RadioListTile<String>(
-                    title: Text(
-                      l10n.translate('sort_by_title'),
-                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      l10n.translate('sort_by_title_desc'),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight,
-                      ),
-                    ),
-                    value: 'title',
+                    value: 'custom',
                     groupValue: _sortMode,
                     activeColor: MizanColors.primaryLavender,
                     onChanged: (val) async {
@@ -361,6 +342,50 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                 ],
               ),
             ),
+
+            // 4. Custom Order Editor (ReorderableListView with explicit ≡ drag handle)
+            if (showCustomOrderList && _orderedHabits.isNotEmpty) ...[
+              const SizedBox(height: 22),
+              _SectionHeader(title: l10n.translate('custom_order_section')),
+              const SizedBox(height: 8),
+              Container(
+                decoration: BoxDecoration(
+                  color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
+                  ),
+                ),
+                child: ReorderableListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  buildDefaultDragHandles: false,
+                  itemCount: _orderedHabits.length,
+                  onReorder: _onReorderHabit,
+                  itemBuilder: (context, idx) {
+                    final h = _orderedHabits[idx];
+                    return ListTile(
+                      key: ValueKey(h.id),
+                      dense: true,
+                      leading: Icon(h.icon, size: 18, color: Color(h.colorValue)),
+                      title: Text(
+                        h.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                      trailing: ReorderableDragStartListener(
+                        index: idx,
+                        child: const Padding(
+                          padding: EdgeInsets.all(6),
+                          child: Icon(Icons.drag_handle_rounded, size: 22),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
           ],
         ),

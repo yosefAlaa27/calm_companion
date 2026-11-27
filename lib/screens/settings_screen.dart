@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../l10n/app_localizations.dart';
+import '../models/quote.dart';
+import '../services/auth_service.dart';
 import '../services/storage_service.dart';
 import '../theme/colors.dart';
 import 'more_customization_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final StorageService storageService;
+  final AuthRepository authRepository;
   final ValueNotifier<ThemeMode> themeModeNotifier;
   final ValueNotifier<Locale> localeNotifier;
   final VoidCallback onSettingsChanged;
@@ -14,6 +16,7 @@ class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     required this.storageService,
+    required this.authRepository,
     required this.themeModeNotifier,
     required this.localeNotifier,
     required this.onSettingsChanged,
@@ -27,7 +30,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _nameController;
   late int _startOfWeek;
   late bool _autoDeleteOnce;
-  String? _googleEmail;
+  late bool _quotesEnabled;
+  AuthUser? _authUser;
 
   @override
   void initState() {
@@ -35,7 +39,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _nameController = TextEditingController(text: widget.storageService.loadUserName());
     _startOfWeek = widget.storageService.loadStartOfWeek();
     _autoDeleteOnce = widget.storageService.loadAutoDeleteOnce();
-    _googleEmail = widget.storageService.loadGoogleAccountEmail();
+    _quotesEnabled = widget.storageService.loadQuotesEnabled();
+    _authUser = widget.authRepository.currentUser;
   }
 
   @override
@@ -59,35 +64,127 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  void _toggleGoogleAccount() async {
-    final l10n = AppLocalizations.of(context);
-    if (_googleEmail != null) {
-      // Disconnect
-      await widget.storageService.saveGoogleAccountEmail(null);
-      setState(() => _googleEmail = null);
+  Future<void> _handleSignIn({bool switchAcc = false}) async {
+    final user = switchAcc
+        ? await widget.authRepository.switchAccount()
+        : await widget.authRepository.signInWithGoogle();
+    if (user == null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(l10n.translate('google_disconnected_toast')),
-            behavior: SnackBarBehavior.floating,
+            content: Text(AppLocalizations.of(context).translate('google_signin_failed')),
+            backgroundColor: MizanColors.clayTerracotta,
           ),
         );
       }
-    } else {
-      // Simulate Google Sign-In connection
-      final email = '${_nameController.text.trim().toLowerCase().replaceAll(' ', '.')}@gmail.com';
-      await widget.storageService.saveGoogleAccountEmail(email);
-      setState(() => _googleEmail = email);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.translate('google_connected_toast', params: {'email': email})),
-            backgroundColor: MizanColors.primaryLavender,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+      return;
+    }
+
+    if (widget.storageService.hasGuestData() && mounted) {
+      final migrate = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('نقل بياناتك الحالية إلى هذا الحساب؟'),
+          content: const Text('يمكنك نسخ عاداتك وإعداداتك الحالية إلى هذا الحساب أو البدء ببيانات منفصلة.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('لا، إبقاءها منفصلة'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('نعم، انقل البيانات'),
+            ),
+          ],
+        ),
+      );
+      if (migrate == true) {
+        await widget.storageService.migrateGuestDataToUser(user.uid);
       }
     }
+
+    await widget.storageService.setCurrentUserUid(user.uid);
+    if (mounted) {
+      setState(() => _authUser = user);
+      widget.onSettingsChanged();
+    }
+  }
+
+  Future<void> _handleSignOut() async {
+    await widget.authRepository.signOut();
+    await widget.storageService.setCurrentUserUid(null);
+    if (mounted) {
+      setState(() => _authUser = null);
+      widget.onSettingsChanged();
+    }
+  }
+
+  void _openQuotePickerDialog() {
+    final l10n = AppLocalizations.of(context);
+    final lang = Localizations.localeOf(context).languageCode;
+    final customCtrl = TextEditingController(
+      text: widget.storageService.loadCustomQuote() ?? '',
+    );
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.translate('choose_or_edit_quote')),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: customCtrl,
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    labelText: l10n.translate('custom_quote_label'),
+                    hintText: l10n.translate('custom_quote_hint'),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  l10n.translate('preset_quotes_title'),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                ...Quote.pool.asMap().entries.map((entry) {
+                  return ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      entry.value.localized(lang),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    onTap: () async {
+                      await widget.storageService.saveCustomQuote(null);
+                      await widget.storageService.saveSelectedQuoteIndex(entry.key);
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+                  );
+                }),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(l10n.translate('cancel')),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              await widget.storageService.saveCustomQuote(customCtrl.text.trim());
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            child: Text(l10n.translate('save')),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -151,37 +248,109 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 20),
 
-          // Google Account Section (Firebase Auth Ready)
-          _SectionHeader(title: l10n.translate('account_sync_title')),
+          // Account Section (الحساب)
+          const _SectionHeader(title: 'الحساب'),
           const SizedBox(height: 8),
           Card(
-            child: ListTile(
-              leading: Icon(
-                Icons.account_circle_outlined,
-                color: isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender,
-              ),
-              title: Text(
-                _googleEmail ?? l10n.translate('google_not_connected'),
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-              ),
-              subtitle: Text(
-                _googleEmail != null
-                    ? l10n.translate('google_connected_desc')
-                    : l10n.translate('google_connect_desc'),
-                style: TextStyle(
-                  fontSize: 11,
-                  color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
-                ),
-              ),
-              trailing: OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                ),
-                onPressed: _toggleGoogleAccount,
-                child: Text(
-                  _googleEmail != null ? l10n.translate('disconnect') : l10n.translate('connect'),
-                  style: const TextStyle(fontSize: 12),
-                ),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!widget.authRepository.isConfigured) ...[
+                    const Text(
+                      'تسجيل الدخول غير مُهيّأ بعد',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      widget.authRepository.configurationError ??
+                          'ملف google-services.json غير مضاف بعد.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
+                      ),
+                    ),
+                  ] else if (_authUser != null) ...[
+                    Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 20,
+                          backgroundImage: _authUser!.photoUrl != null
+                              ? NetworkImage(_authUser!.photoUrl!)
+                              : null,
+                          child: _authUser!.photoUrl == null
+                              ? const Icon(Icons.person_rounded)
+                              : null,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _authUser!.displayName ?? 'مستخدم جوجل',
+                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                              ),
+                              if (_authUser!.email != null)
+                                Text(
+                                  _authUser!.email!,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: isDark
+                                        ? MizanColors.textMutedDark
+                                        : MizanColors.textMutedLight,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => _handleSignIn(switchAcc: true),
+                            child: const Text('تبديل الحساب'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _handleSignOut,
+                            child: const Text('تسجيل الخروج'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ] else ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: () => _handleSignIn(),
+                            child: const Text('تسجيل الدخول بحساب جوجل'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          onPressed: _handleSignOut,
+                          child: const Text('المتابعة كضيف'),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  Text(
+                    'البيانات محفوظة على هذا الجهاز',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -275,6 +444,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 );
               },
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // Quotes Settings Section
+          _SectionHeader(title: l10n.translate('quotes_section_title')),
+          const SizedBox(height: 8),
+          Card(
+            child: Column(
+              children: [
+                SwitchListTile(
+                  secondary: const Icon(Icons.format_quote_rounded),
+                  title: Text(
+                    l10n.translate('quotes_enabled_title'),
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  value: _quotesEnabled,
+                  activeColor: MizanColors.primaryLavender,
+                  onChanged: (val) async {
+                    setState(() => _quotesEnabled = val);
+                    await widget.storageService.saveQuotesEnabled(val);
+                  },
+                ),
+                if (_quotesEnabled) ...[
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.edit_outlined),
+                    title: Text(
+                      l10n.translate('choose_or_edit_quote'),
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    ),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                    onTap: _openQuotePickerDialog,
+                  ),
+                ],
+              ],
             ),
           ),
           const SizedBox(height: 20),
@@ -373,48 +578,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               );
             },
-          ),
-          const SizedBox(height: 24),
-
-          // Brand & Philosophy Card
-          Card(
-            color: isDark ? MizanColors.darkSurface : MizanColors.lightSurface,
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.balance_rounded,
-                        size: 20,
-                        color: isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'ميزان 360 • Mizan 360',
-                        style: GoogleFonts.elMessiri(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: isDark ? MizanColors.textPrimaryDark : MizanColors.textPrimaryLight,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    l10n.translate('brand_description'),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      height: 1.45,
-                      color: isDark ? MizanColors.textMutedDark : MizanColors.textSecondaryLight,
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ),
           const SizedBox(height: 24),
         ],

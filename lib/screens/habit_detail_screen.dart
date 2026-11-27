@@ -589,7 +589,7 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
                             ],
                           ),
                         ),
-                        const Icon(Icons.search_rounded, size: 18),
+                        const Icon(Icons.grid_view_rounded, size: 18),
                       ],
                     ),
                   ),
@@ -643,11 +643,6 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
                 label: Text(l10n.translate('freq_weekly')),
                 selected: _frequencyType == FrequencyType.weeklyDays || _frequencyType == FrequencyType.weeklyTimes,
                 onSelected: (s) => setState(() => _frequencyType = FrequencyType.weeklyDays),
-              ),
-              ChoiceChip(
-                label: Text(l10n.translate('freq_monthly')),
-                selected: _frequencyType == FrequencyType.monthly,
-                onSelected: (s) => setState(() => _frequencyType = FrequencyType.monthly),
               ),
               ChoiceChip(
                 label: Text(l10n.translate('freq_once')),

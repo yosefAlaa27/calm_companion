@@ -1,109 +1,175 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/focus_category.dart';
+import '../models/focus_session.dart';
+import '../models/focus_settings.dart';
 import '../models/habit.dart';
 import 'notification_service.dart';
+
+typedef HabitReminderScheduler = Future<void> Function(Habit habit);
+typedef HabitReminderCanceller = Future<void> Function(String habitId);
 
 class StorageService extends ChangeNotifier {
   static const String _keyHabits = 'mizan_habits_v4';
   static const String _keyThemeMode = 'mizan_theme_mode';
   static const String _keyLocale = 'mizan_locale';
   static const String _keyUserName = 'mizan_user_name';
-  static const String _keyStartOfWeek = 'mizan_start_of_week'; // 6: Sat, 7: Sun, 1: Mon
+  static const String _keyStartOfWeek = 'mizan_start_of_week';
   static const String _keyAutoDeleteOnce = 'mizan_auto_delete_once';
   static const String _keyGoogleEmail = 'mizan_google_email';
+  static const String _keyCurrentUid = 'mizan_current_uid';
 
-  // Customization Settings (Screenshot 3 - تخصيص أكثر)
-  static const String _keyCompletedDisplayMode = 'mizan_completed_display_mode'; // 'bottom', 'hide', 'inline'
-  static const String _keyHabitSortMode = 'mizan_habit_sort_mode'; // 'period', 'color', 'title'
-  static const String _keyExtraJoy = 'mizan_extra_joy'; // Confetti
+  static const String _keyCompletedDisplayMode = 'mizan_completed_display_mode';
+  static const String _keyHabitSortMode = 'mizan_habit_sort_mode';
+  static const String _keyExtraJoy = 'mizan_extra_joy';
   static const String _keyCompletionSound = 'mizan_completion_sound';
   static const String _keyAllDoneSound = 'mizan_all_done_sound';
 
-  // Pomodoro Preferences
-  static const String _keyFocusMins = 'mizan_pomo_focus';
-  static const String _keyShortBreakMins = 'mizan_pomo_short_break';
-  static const String _keyLongBreakMins = 'mizan_pomo_long_break';
+  static const String _keyFocusSettings = 'mizan_focus_settings_v1';
+  static const String _keyFocusCategories = 'mizan_focus_categories_v1';
+  static const String _keyFocusSessions = 'mizan_focus_sessions_v2';
+  static const String _keyFocusRunningState = 'mizan_focus_running_state_v1';
+
+  static const String _keyQuotesEnabled = 'mizan_quotes_enabled';
+  static const String _keyCustomQuote = 'mizan_custom_quote';
+  static const String _keySelectedQuoteIndex = 'mizan_selected_quote_index';
+  static const String _keyCustomHabitOrder = 'mizan_custom_habit_order';
 
   final SharedPreferences _prefs;
+  final HabitReminderScheduler _scheduleReminder;
+  final HabitReminderCanceller _cancelReminder;
 
-  StorageService(this._prefs);
+  StorageService(
+    this._prefs, {
+    HabitReminderScheduler? scheduleReminder,
+    HabitReminderCanceller? cancelReminder,
+  })  : _scheduleReminder =
+            scheduleReminder ?? NotificationService.instance.scheduleHabitReminder,
+        _cancelReminder =
+            cancelReminder ?? NotificationService.instance.cancelHabitReminder;
 
   static Future<StorageService> init() async {
     final prefs = await SharedPreferences.getInstance();
     return StorageService(prefs);
   }
 
+  // --- Per-User Data Isolation (u_<uid>_ vs guest_) ---
+
+  String? get currentUid => _prefs.getString(_keyCurrentUid);
+
+  String get _prefix {
+    final uid = currentUid;
+    if (uid == null || uid.isEmpty) return 'guest_';
+    return 'u_${uid}_';
+  }
+
+  String _k(String baseKey) => '$_prefix$baseKey';
+
+  Future<void> setCurrentUserUid(String? uid) async {
+    if (uid == null || uid.isEmpty) {
+      await _prefs.remove(_keyCurrentUid);
+    } else {
+      await _prefs.setString(_keyCurrentUid, uid);
+    }
+    notifyListeners();
+  }
+
+  bool hasGuestData() {
+    final guestHabits = _prefs.getString('guest_$_keyHabits');
+    final guestSessions = _prefs.getString('guest_$_keyFocusSessions');
+    return (guestHabits != null && guestHabits.isNotEmpty) ||
+        (guestSessions != null && guestSessions.isNotEmpty);
+  }
+
+  Future<void> migrateGuestDataToUser(String uid) async {
+    final targetPrefix = 'u_${uid}_';
+    final keysToMigrate = [
+      _keyHabits,
+      _keyUserName,
+      _keyStartOfWeek,
+      _keyAutoDeleteOnce,
+      _keyCompletedDisplayMode,
+      _keyHabitSortMode,
+      _keyExtraJoy,
+      _keyCompletionSound,
+      _keyAllDoneSound,
+      _keyFocusSettings,
+      _keyFocusCategories,
+      _keyFocusSessions,
+      _keyQuotesEnabled,
+      _keyCustomQuote,
+      _keySelectedQuoteIndex,
+      _keyCustomHabitOrder,
+    ];
+
+    for (final base in keysToMigrate) {
+      final guestKey = 'guest_$base';
+      final userKey = '$targetPrefix$base';
+      if (!_prefs.containsKey(guestKey)) continue;
+      final val = _prefs.get(guestKey);
+      if (val is String) {
+        await _prefs.setString(userKey, val);
+      } else if (val is int) {
+        await _prefs.setInt(userKey, val);
+      } else if (val is bool) {
+        await _prefs.setBool(userKey, val);
+      } else if (val is List<String>) {
+        await _prefs.setStringList(userKey, val);
+      }
+    }
+    notifyListeners();
+  }
+
   // --- Habits CRUD ---
 
   List<Habit> loadHabits() {
-    final rawJson = _prefs.getString(_keyHabits);
+    final rawJson = _prefs.getString(_k(_keyHabits));
     if (rawJson == null || rawJson.isEmpty) {
+      // Seed defaults only for first-time guest or empty user if never initialized
+      final seededKey = _k('mizan_seeded_v1');
+      if (_prefs.getBool(seededKey) == true) return [];
+
       final now = DateTime.now();
       final yesterday = Habit.formatDateKey(now.subtract(const Duration(days: 1)));
-      final twoDaysAgo = Habit.formatDateKey(now.subtract(const Duration(days: 2)));
-      final threeDaysAgo = Habit.formatDateKey(now.subtract(const Duration(days: 3)));
-
       final initialHabits = [
         Habit(
           id: 'h_hygiene',
-          title: 'Morning Hygiene & Wellness',
+          title: 'أذكار الصباح والنظافة الشخصية',
           periods: [HabitPeriod.morning],
           frequencyType: FrequencyType.daily,
-          colorValue: 0xFF4C6653, // Deep Olive
-          iconCodePoint: Icons.clean_hands_rounded.codePoint,
-          subSteps: [
-            SubStep(id: 's1', title: 'Brush & Floss Teeth', completedDates: [yesterday]),
-            SubStep(id: 's2', title: 'Warm Water Face Wash', completedDates: [yesterday, twoDaysAgo]),
-            SubStep(id: 's3', title: '5-Minute Stretch & Breathe', completedDates: [yesterday]),
-          ],
-          completedDates: [yesterday, twoDaysAgo],
+          colorValue: 0xFF1E8E5A,
+          iconCodePoint: Icons.spa_rounded.codePoint,
+          completedDates: [yesterday],
         ),
         Habit(
           id: 'h_water',
-          title: 'Pure Hydration',
+          title: 'شرب الماء بانتظام',
           periods: [HabitPeriod.morning, HabitPeriod.afternoon],
           frequencyType: FrequencyType.daily,
-          colorValue: 0xFF3B7A84, // Twilight Teal
+          colorValue: 0xFF0E8A9D,
           iconCodePoint: Icons.water_drop_rounded.codePoint,
           isMeasurable: true,
           targetValue: 8,
-          unit: 'glasses',
-          dailyProgress: {
-            Habit.todayKey: 5,
-            yesterday: 8,
-            twoDaysAgo: 7,
-          },
+          unit: 'أكواب',
+          dailyProgress: {Habit.todayKey: 4, yesterday: 8},
           completedDates: [yesterday],
         ),
         Habit(
           id: 'h_reading',
-          title: 'Wisdom & Literature Pages',
-          periods: [HabitPeriod.afternoon, HabitPeriod.evening],
-          frequencyType: FrequencyType.weeklyDays,
-          specificWeekdays: [1, 2, 3, 4, 5, 6, 7],
-          colorValue: 0xFF6F69AF, // StayFree Lavender
+          title: 'قراءة ورد يومي من الكتاب',
+          periods: [HabitPeriod.evening],
+          frequencyType: FrequencyType.daily,
+          colorValue: 0xFF5B4BDB,
           iconCodePoint: Icons.menu_book_rounded.codePoint,
           isMeasurable: true,
           targetValue: 20,
-          unit: 'pages',
-          dailyProgress: {
-            Habit.todayKey: 15,
-            yesterday: 20,
-          },
-          completedDates: [yesterday, threeDaysAgo],
-        ),
-        Habit(
-          id: 'h_audit',
-          title: 'Audit Weekly Productivity',
-          targetDate: now,
-          periods: [HabitPeriod.evening],
-          frequencyType: FrequencyType.once, // Once item
-          colorValue: 0xFFC36644, // Clay
-          iconCodePoint: Icons.task_alt_rounded.codePoint,
-          completedDates: [],
+          unit: 'صفحة',
+          dailyProgress: {Habit.todayKey: 10, yesterday: 20},
+          completedDates: [yesterday],
         ),
       ];
+      _prefs.setBool(seededKey, true);
       saveAllHabits(initialHabits);
       return initialHabits;
     }
@@ -120,8 +186,9 @@ class StorageService extends ChangeNotifier {
   }
 
   Future<bool> saveAllHabits(List<Habit> habits) async {
+    await _prefs.setBool(_k('mizan_seeded_v1'), true);
     final rawList = habits.map((h) => h.toJson()).toList();
-    final res = await _prefs.setString(_keyHabits, jsonEncode(rawList));
+    final res = await _prefs.setString(_k(_keyHabits), jsonEncode(rawList));
     notifyListeners();
     return res;
   }
@@ -135,14 +202,14 @@ class StorageService extends ChangeNotifier {
       list.add(habit);
     }
     await saveAllHabits(list);
-    await NotificationService.instance.scheduleHabitReminder(habit);
+    await _scheduleReminder(habit);
   }
 
   Future<void> deleteHabit(String id) async {
     final list = loadHabits();
     list.removeWhere((h) => h.id == id);
     await saveAllHabits(list);
-    await NotificationService.instance.cancelHabitReminder(id);
+    await _cancelReminder(id);
   }
 
   Future<Habit?> toggleHabitForDate(String id, DateTime date) async {
@@ -152,7 +219,6 @@ class StorageService extends ChangeNotifier {
       final habit = list[index];
       final updated = habit.toggleForDate(date);
 
-      // Check auto-delete once items
       if (updated.isOnce && updated.isCompletedOn(date) && loadAutoDeleteOnce()) {
         list.removeAt(index);
       } else {
@@ -193,36 +259,28 @@ class StorageService extends ChangeNotifier {
 
   // --- Profile & Preferences ---
 
-  String loadUserName() {
-    return _prefs.getString(_keyUserName) ?? 'Tariq';
-  }
+  String loadUserName() => _prefs.getString(_k(_keyUserName)) ?? 'طارق';
 
   Future<void> saveUserName(String name) async {
-    await _prefs.setString(_keyUserName, name);
+    await _prefs.setString(_k(_keyUserName), name);
     notifyListeners();
   }
 
-  int loadStartOfWeek() {
-    return _prefs.getInt(_keyStartOfWeek) ?? 6; // Default Saturday (6) or Monday (1)
-  }
+  int loadStartOfWeek() => _prefs.getInt(_k(_keyStartOfWeek)) ?? 6;
 
   Future<void> saveStartOfWeek(int day) async {
-    await _prefs.setInt(_keyStartOfWeek, day);
+    await _prefs.setInt(_k(_keyStartOfWeek), day);
     notifyListeners();
   }
 
-  bool loadAutoDeleteOnce() {
-    return _prefs.getBool(_keyAutoDeleteOnce) ?? false;
-  }
+  bool loadAutoDeleteOnce() => _prefs.getBool(_k(_keyAutoDeleteOnce)) ?? false;
 
   Future<void> saveAutoDeleteOnce(bool val) async {
-    await _prefs.setBool(_keyAutoDeleteOnce, val);
+    await _prefs.setBool(_k(_keyAutoDeleteOnce), val);
     notifyListeners();
   }
 
-  String? loadGoogleAccountEmail() {
-    return _prefs.getString(_keyGoogleEmail);
-  }
+  String? loadGoogleAccountEmail() => _prefs.getString(_keyGoogleEmail);
 
   Future<void> saveGoogleAccountEmail(String? email) async {
     if (email == null) {
@@ -233,56 +291,179 @@ class StorageService extends ChangeNotifier {
     notifyListeners();
   }
 
-  // --- More Customization (تخصيص أكثر) Settings ---
+  // --- More Customization ---
 
-  // 1. Extra Joy (Confetti visual effects)
-  bool loadExtraJoy() => _prefs.getBool(_keyExtraJoy) ?? true;
+  bool loadExtraJoy() => _prefs.getBool(_k(_keyExtraJoy)) ?? true;
   Future<void> saveExtraJoy(bool val) async {
-    await _prefs.setBool(_keyExtraJoy, val);
+    await _prefs.setBool(_k(_keyExtraJoy), val);
     notifyListeners();
   }
 
-  // 2. Completion Sound
-  bool loadCompletionSound() => _prefs.getBool(_keyCompletionSound) ?? true;
+  bool loadCompletionSound() => _prefs.getBool(_k(_keyCompletionSound)) ?? true;
   Future<void> saveCompletionSound(bool val) async {
-    await _prefs.setBool(_keyCompletionSound, val);
+    await _prefs.setBool(_k(_keyCompletionSound), val);
     notifyListeners();
   }
 
-  // 3. All-Done Sound
-  bool loadAllDoneSound() => _prefs.getBool(_keyAllDoneSound) ?? true;
+  bool loadAllDoneSound() => _prefs.getBool(_k(_keyAllDoneSound)) ?? true;
   Future<void> saveAllDoneSound(bool val) async {
-    await _prefs.setBool(_keyAllDoneSound, val);
+    await _prefs.setBool(_k(_keyAllDoneSound), val);
     notifyListeners();
   }
 
-  // 4. Completed Habits Display Mode: 'bottom' (default), 'hide', 'inline'
-  String loadCompletedHabitsDisplayMode() =>
-      _prefs.getString(_keyCompletedDisplayMode) ?? 'bottom';
+  String loadCompletedHabitsDisplayMode() {
+    final val = _prefs.getString(_k(_keyCompletedDisplayMode)) ?? 'bottom';
+    if (val == 'hide') return 'bottom';
+    return val;
+  }
+
   Future<void> saveCompletedHabitsDisplayMode(String mode) async {
-    await _prefs.setString(_keyCompletedDisplayMode, mode);
+    await _prefs.setString(_k(_keyCompletedDisplayMode), mode);
     notifyListeners();
   }
 
-  // 5. Sort Habits By: 'period' (default), 'color', 'title'
-  String loadHabitSortMode() => _prefs.getString(_keyHabitSortMode) ?? 'period';
+  String loadHabitSortMode() {
+    final val = _prefs.getString(_k(_keyHabitSortMode)) ?? 'period';
+    if (val == 'color' || val == 'title') return 'period';
+    return val;
+  }
+
   Future<void> saveHabitSortMode(String mode) async {
-    await _prefs.setString(_keyHabitSortMode, mode);
+    await _prefs.setString(_k(_keyHabitSortMode), mode);
     notifyListeners();
   }
 
-  // --- Pomodoro Settings ---
+  List<String> loadCustomHabitOrder() =>
+      _prefs.getStringList(_k(_keyCustomHabitOrder)) ?? [];
 
-  int loadFocusMinutes() => _prefs.getInt(_keyFocusMins) ?? 25;
-  Future<void> saveFocusMinutes(int mins) => _prefs.setInt(_keyFocusMins, mins);
+  Future<void> saveCustomHabitOrder(List<String> ids) async {
+    await _prefs.setStringList(_k(_keyCustomHabitOrder), ids);
+    notifyListeners();
+  }
 
-  int loadShortBreakMinutes() => _prefs.getInt(_keyShortBreakMins) ?? 5;
-  Future<void> saveShortBreakMinutes(int mins) => _prefs.setInt(_keyShortBreakMins, mins);
+  // --- Quotes ---
 
-  int loadLongBreakMinutes() => _prefs.getInt(_keyLongBreakMins) ?? 15;
-  Future<void> saveLongBreakMinutes(int mins) => _prefs.setInt(_keyLongBreakMins, mins);
+  bool loadQuotesEnabled() => _prefs.getBool(_k(_keyQuotesEnabled)) ?? true;
+  Future<void> saveQuotesEnabled(bool val) async {
+    await _prefs.setBool(_k(_keyQuotesEnabled), val);
+    notifyListeners();
+  }
 
-  // --- Theme Mode ---
+  String? loadCustomQuote() => _prefs.getString(_k(_keyCustomQuote));
+  Future<void> saveCustomQuote(String? text) async {
+    if (text == null || text.trim().isEmpty) {
+      await _prefs.remove(_k(_keyCustomQuote));
+    } else {
+      await _prefs.setString(_k(_keyCustomQuote), text.trim());
+    }
+    notifyListeners();
+  }
+
+  int? loadSelectedQuoteIndex() => _prefs.getInt(_k(_keySelectedQuoteIndex));
+  Future<void> saveSelectedQuoteIndex(int? index) async {
+    if (index == null) {
+      await _prefs.remove(_k(_keySelectedQuoteIndex));
+    } else {
+      await _prefs.setInt(_k(_keySelectedQuoteIndex), index);
+    }
+    notifyListeners();
+  }
+
+  // --- Focus Settings, Categories, Sessions & Running State ---
+
+  FocusSettings loadFocusSettings() {
+    final raw = _prefs.getString(_k(_keyFocusSettings));
+    if (raw == null || raw.isEmpty) return const FocusSettings();
+    try {
+      return FocusSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return const FocusSettings();
+    }
+  }
+
+  Future<void> saveFocusSettings(FocusSettings settings) async {
+    await _prefs.setString(_k(_keyFocusSettings), jsonEncode(settings.toJson()));
+    notifyListeners();
+  }
+
+  List<FocusCategory> loadFocusCategories() {
+    final raw = _prefs.getString(_k(_keyFocusCategories));
+    if (raw == null || raw.isEmpty) {
+      final defaults = FocusCategory.defaults;
+      _prefs.setString(
+        _k(_keyFocusCategories),
+        jsonEncode(defaults.map((c) => c.toJson()).toList()),
+      );
+      return defaults;
+    }
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .map((e) => FocusCategory.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } catch (_) {
+      return FocusCategory.defaults;
+    }
+  }
+
+  Future<void> saveFocusCategories(List<FocusCategory> categories) async {
+    await _prefs.setString(
+      _k(_keyFocusCategories),
+      jsonEncode(categories.map((c) => c.toJson()).toList()),
+    );
+    notifyListeners();
+  }
+
+  String resolveCategoryName(String categoryId) {
+    final cats = loadFocusCategories();
+    for (final c in cats) {
+      if (c.id == categoryId) return c.name;
+    }
+    return 'محذوفة';
+  }
+
+  List<FocusSession> loadFocusSessions() {
+    final raw = _prefs.getString(_k(_keyFocusSessions));
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .map((e) => FocusSession.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> addFocusSession(FocusSession session) async {
+    final sessions = loadFocusSessions();
+    sessions.insert(0, session);
+    await _prefs.setString(
+      _k(_keyFocusSessions),
+      jsonEncode(sessions.map((s) => s.toJson()).toList()),
+    );
+    notifyListeners();
+  }
+
+  Map<String, dynamic>? loadFocusRunningState() {
+    final raw = _prefs.getString(_k(_keyFocusRunningState));
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveFocusRunningState(Map<String, dynamic> state) async {
+    await _prefs.setString(_k(_keyFocusRunningState), jsonEncode(state));
+  }
+
+  Future<void> clearFocusRunningState() async {
+    await _prefs.remove(_k(_keyFocusRunningState));
+  }
+
+  // --- Theme Mode & Locale (Global) ---
 
   ThemeMode loadThemeMode() {
     final val = _prefs.getString(_keyThemeMode);
@@ -303,12 +484,10 @@ class StorageService extends ChangeNotifier {
     await _prefs.setString(_keyThemeMode, val);
   }
 
-  // --- Locale ---
-
   Locale loadLocale() {
     final code = _prefs.getString(_keyLocale);
-    if (code == 'ar') return const Locale('ar');
-    return const Locale('en');
+    if (code == 'en') return const Locale('en');
+    return const Locale('ar');
   }
 
   Future<void> saveLocale(Locale locale) async {

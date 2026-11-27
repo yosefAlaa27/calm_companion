@@ -1,5 +1,6 @@
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -30,6 +31,15 @@ class NotificationService {
 
     try {
       tz.initializeTimeZones();
+      try {
+        const channel = MethodChannel('com.calmdaily.mizan/wellbeing');
+        final tzName = await channel.invokeMethod<String>('getLocalTimezone');
+        if (tzName != null && tzName.isNotEmpty) {
+          tz.setLocalLocation(tz.getLocation(tzName));
+        }
+      } catch (e) {
+        debugPrint('Timezone lookup fallback: $e');
+      }
 
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
       const initSettings = InitializationSettings(android: androidInit);
@@ -123,14 +133,13 @@ class NotificationService {
     final details = _buildDetails(habit);
     final title = habit.title;
     final body = habit.isFullScreenAlarm
-        ? 'ميزان 360 • حان وقت هذه العادة المهمة'
-        : 'ميزان 360 • تذكير لطيف بعادتك';
+        ? 'Mizan 360 • حان وقت هذه العادة المهمة'
+        : 'Mizan 360 • تذكير لطيف بعادتك';
 
     try {
       switch (habit.frequencyType) {
         case FrequencyType.daily:
         case FrequencyType.weeklyTimes:
-        case FrequencyType.monthly:
           await _plugin.zonedSchedule(
             id: baseId,
             title: title,
@@ -183,6 +192,34 @@ class NotificationService {
       }
     } catch (e) {
       debugPrint('Notification schedule error: $e');
+    }
+  }
+
+  Future<void> showTimerCompleteNotification({
+    required String title,
+    required String body,
+  }) async {
+    if (!isSupportedAndroid) return;
+    if (!_initialized) await init();
+
+    const androidDetails = AndroidNotificationDetails(
+      _channelStandardId,
+      _channelStandardName,
+      channelDescription: _channelStandardDesc,
+      importance: Importance.max,
+      priority: Priority.high,
+      playSound: true,
+      enableVibration: true,
+    );
+    try {
+      await _plugin.show(
+        id: 9001,
+        title: title,
+        body: body,
+        notificationDetails: const NotificationDetails(android: androidDetails),
+      );
+    } catch (e) {
+      debugPrint('Timer notification error: $e');
     }
   }
 }

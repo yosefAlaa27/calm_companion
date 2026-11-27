@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import '../l10n/app_localizations.dart';
 import '../models/habit.dart';
+import '../services/auth_service.dart';
+import '../services/focus_controller.dart';
 import '../services/storage_service.dart';
 import '../services/wellbeing_service.dart';
 import '../theme/colors.dart';
@@ -14,6 +17,8 @@ import 'wellbeing_screen.dart';
 class MainNavigationShell extends StatefulWidget {
   final StorageService storageService;
   final WellbeingService wellbeingService;
+  final AuthRepository authRepository;
+  final FocusController focusController;
   final ValueNotifier<ThemeMode> themeModeNotifier;
   final ValueNotifier<Locale> localeNotifier;
 
@@ -21,6 +26,8 @@ class MainNavigationShell extends StatefulWidget {
     super.key,
     required this.storageService,
     required this.wellbeingService,
+    required this.authRepository,
+    required this.focusController,
     required this.themeModeNotifier,
     required this.localeNotifier,
   });
@@ -55,12 +62,17 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
       HomeScreen(
         key: _homeKey,
         storageService: widget.storageService,
+        focusController: widget.focusController,
         onJumpToFocus: () => setState(() => _currentIndex = 1),
       ),
-      FocusTimerScreen(storageService: widget.storageService),
+      FocusTimerScreen(
+        storageService: widget.storageService,
+        focusController: widget.focusController,
+      ),
       WellbeingScreen(wellbeingService: widget.wellbeingService),
       SettingsScreen(
         storageService: widget.storageService,
+        authRepository: widget.authRepository,
         themeModeNotifier: widget.themeModeNotifier,
         localeNotifier: widget.localeNotifier,
         onSettingsChanged: () => setState(() {}),
@@ -82,7 +94,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
             : MizanColors.primaryLavender,
         foregroundColor: Colors.white,
         tooltip: l10n.translate('add_item'),
-        child: const Icon(Icons.add_rounded, size: 30),
+        child: const Icon(Symbols.add, size: 30),
       ),
       // Sleek Bottom Bar with 2 items left, 2 items right, and center dock notch
       bottomNavigationBar: BottomAppBar(
@@ -97,45 +109,51 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
             // Left Group: Today & Focus
             Expanded(
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
-                  _NavButton(
-                    icon: Icons.calendar_today_rounded,
-                    label: l10n.translate('nav_today'),
-                    isSelected: _currentIndex == 0,
-                    onTap: () => setState(() => _currentIndex = 0),
+                  Expanded(
+                    child: _NavButton(
+                      icon: Icons.calendar_today_rounded,
+                      label: l10n.translate('nav_today'),
+                      isSelected: _currentIndex == 0,
+                      onTap: () => setState(() => _currentIndex = 0),
+                    ),
                   ),
-                  _NavButton(
-                    icon: Icons.timer_outlined,
-                    selectedIcon: Icons.timer_rounded,
-                    label: l10n.translate('nav_focus'),
-                    isSelected: _currentIndex == 1,
-                    onTap: () => setState(() => _currentIndex = 1),
+                  Expanded(
+                    child: _NavButton(
+                      icon: Icons.timer_outlined,
+                      selectedIcon: Icons.timer_rounded,
+                      label: l10n.translate('nav_focus'),
+                      isSelected: _currentIndex == 1,
+                      onTap: () => setState(() => _currentIndex = 1),
+                    ),
                   ),
                 ],
               ),
             ),
 
             // Middle spacing for docked FAB
-            const SizedBox(width: 56),
+            const SizedBox(width: 48),
 
             // Right Group: Wellbeing & Settings
             Expanded(
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
-                  _NavButton(
-                    icon: Icons.shield_outlined,
-                    selectedIcon: Icons.shield_rounded,
-                    label: l10n.translate('nav_wellbeing'),
-                    isSelected: _currentIndex == 2,
-                    onTap: () => setState(() => _currentIndex = 2),
+                  Expanded(
+                    child: _NavButton(
+                      icon: Icons.shield_outlined,
+                      selectedIcon: Icons.shield_rounded,
+                      label: l10n.translate('nav_wellbeing'),
+                      isSelected: _currentIndex == 2,
+                      onTap: () => setState(() => _currentIndex = 2),
+                    ),
                   ),
-                  _NavButton(
-                    icon: Icons.tune_rounded,
-                    label: l10n.translate('nav_settings'),
-                    isSelected: _currentIndex == 3,
-                    onTap: () => setState(() => _currentIndex = 3),
+                  Expanded(
+                    child: _NavButton(
+                      icon: Icons.tune_rounded,
+                      label: l10n.translate('nav_settings'),
+                      isSelected: _currentIndex == 3,
+                      onTap: () => setState(() => _currentIndex = 3),
+                    ),
                   ),
                 ],
               ),

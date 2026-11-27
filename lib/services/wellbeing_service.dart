@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/app_usage_info.dart';
+import 'wellbeing_buckets.dart';
 
 class WellbeingService {
   static const MethodChannel _channel =
@@ -11,6 +12,7 @@ class WellbeingService {
   static const String _keyAppLimits = 'mizan_app_limits_v2';
   static const String _keyFocusLocks = 'mizan_app_focus_locks_v2';
   static const String _keyProtectionModes = 'mizan_app_protection_modes';
+  static const String _keyPauseSeconds = 'mizan_app_pause_seconds_v1';
 
   final SharedPreferences _prefs;
 
@@ -21,7 +23,8 @@ class WellbeingService {
     return WellbeingService(prefs);
   }
 
-  bool get isAndroidNative => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get isAndroidNative =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   Future<bool> hasUsagePermission() async {
     if (!isAndroidNative) return true;
@@ -61,6 +64,44 @@ class WellbeingService {
     }
   }
 
+  Future<bool> hasFullScreenIntentPermission() async {
+    if (!isAndroidNative) return true;
+    try {
+      return await _channel.invokeMethod<bool>('hasFullScreenIntentPermission') ?? true;
+    } catch (e) {
+      debugPrint('hasFullScreenIntentPermission error: $e');
+      return true;
+    }
+  }
+
+  Future<void> requestFullScreenIntentPermission() async {
+    if (!isAndroidNative) return;
+    try {
+      await _channel.invokeMethod('requestFullScreenIntentPermission');
+    } catch (e) {
+      debugPrint('requestFullScreenIntentPermission error: $e');
+    }
+  }
+
+  Future<bool> isIgnoringBatteryOptimizations() async {
+    if (!isAndroidNative) return true;
+    try {
+      return await _channel.invokeMethod<bool>('isIgnoringBatteryOptimizations') ?? true;
+    } catch (e) {
+      debugPrint('isIgnoringBatteryOptimizations error: $e');
+      return true;
+    }
+  }
+
+  Future<void> requestIgnoreBatteryOptimizations() async {
+    if (!isAndroidNative) return;
+    try {
+      await _channel.invokeMethod('requestIgnoreBatteryOptimizations');
+    } catch (e) {
+      debugPrint('requestIgnoreBatteryOptimizations error: $e');
+    }
+  }
+
   Future<void> triggerShieldOverlay(
     String packageName,
     String appName,
@@ -78,16 +119,19 @@ class WellbeingService {
     }
   }
 
-  Map<String, int> _loadSavedLimits() {
-    final raw = _prefs.getString(_keyAppLimits);
+  Map<String, int> _loadSavedIntMap(String key) {
+    final raw = _prefs.getString(key);
     if (raw == null) return {};
     try {
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      return decoded.map((k, v) => MapEntry(k, v as int));
+      return decoded.map((k, v) => MapEntry(k, (v as num).toInt()));
     } catch (_) {
       return {};
     }
   }
+
+  Map<String, int> _loadSavedLimits() => _loadSavedIntMap(_keyAppLimits);
+  Map<String, int> _loadPauseSeconds() => _loadSavedIntMap(_keyPauseSeconds);
 
   Future<void> saveLimit(String packageName, int limitMinutes) async {
     final limits = _loadSavedLimits();
@@ -108,6 +152,12 @@ class WellbeingService {
         debugPrint('MethodChannel: $e');
       }
     }
+  }
+
+  Future<void> savePauseSeconds(String packageName, int seconds) async {
+    final map = _loadPauseSeconds();
+    map[packageName] = seconds.clamp(1, 120);
+    await _prefs.setString(_keyPauseSeconds, jsonEncode(map));
   }
 
   Set<String> _loadSavedLocks() {
@@ -153,31 +203,32 @@ class WellbeingService {
     await _prefs.setString(_keyProtectionModes, jsonEncode(modes));
   }
 
-  Future<List<AppUsageInfo>> getAppsUsage() async {
+  List<AppUsageInfo> _webFallbackApps() {
     final savedLimits = _loadSavedLimits();
     final savedLocks = _loadSavedLocks();
     final savedModes = _loadProtectionModes();
+    final savedPauses = _loadPauseSeconds();
 
-    final defaultList = [
+    return [
       AppUsageInfo(
         packageName: 'com.twitter.android',
         appName: 'Twitter (X)',
         icon: Icons.tag_rounded,
-        usedMinutesToday: 177, // 2h 57m matching screenshot
+        usedMinutesToday: 177,
         dailyLimitMinutes: savedLimits['com.twitter.android'] ?? 120,
+        pauseSeconds: savedPauses['com.twitter.android'] ?? 5,
         isFocusLocked: savedLocks.contains('com.twitter.android'),
         protectionMode: ProtectionMode.fromString(savedModes['com.twitter.android']),
-        category: 'Social Media',
       ),
       AppUsageInfo(
         packageName: 'com.google.android.youtube',
         appName: 'YouTube',
         icon: Icons.smart_display_rounded,
-        usedMinutesToday: 114, // 1h 54m
+        usedMinutesToday: 114,
         dailyLimitMinutes: savedLimits['com.google.android.youtube'] ?? 90,
+        pauseSeconds: savedPauses['com.google.android.youtube'] ?? 5,
         isFocusLocked: savedLocks.contains('com.google.android.youtube'),
         protectionMode: ProtectionMode.fromString(savedModes['com.google.android.youtube']),
-        category: 'Entertainment',
       ),
       AppUsageInfo(
         packageName: 'com.instagram.android',
@@ -185,9 +236,9 @@ class WellbeingService {
         icon: Icons.camera_alt_outlined,
         usedMinutesToday: 58,
         dailyLimitMinutes: savedLimits['com.instagram.android'] ?? 45,
+        pauseSeconds: savedPauses['com.instagram.android'] ?? 5,
         isFocusLocked: savedLocks.contains('com.instagram.android'),
         protectionMode: ProtectionMode.fromString(savedModes['com.instagram.android']),
-        category: 'Social Media',
       ),
       AppUsageInfo(
         packageName: 'com.whatsapp',
@@ -195,9 +246,9 @@ class WellbeingService {
         icon: Icons.chat_bubble_outline_rounded,
         usedMinutesToday: 38,
         dailyLimitMinutes: savedLimits['com.whatsapp'] ?? 0,
+        pauseSeconds: savedPauses['com.whatsapp'] ?? 5,
         isFocusLocked: savedLocks.contains('com.whatsapp'),
         protectionMode: ProtectionMode.fromString(savedModes['com.whatsapp']),
-        category: 'Communication',
       ),
       AppUsageInfo(
         packageName: 'com.google.android.gm',
@@ -205,39 +256,115 @@ class WellbeingService {
         icon: Icons.mail_outline_rounded,
         usedMinutesToday: 18,
         dailyLimitMinutes: savedLimits['com.google.android.gm'] ?? 0,
+        pauseSeconds: savedPauses['com.google.android.gm'] ?? 5,
         isFocusLocked: savedLocks.contains('com.google.android.gm'),
         protectionMode: ProtectionMode.fromString(savedModes['com.google.android.gm']),
-        category: 'Productivity',
       ),
     ];
+  }
+
+  Future<UsageRangeResult> getUsageForRange(String range, int offset) async {
+    final savedLimits = _loadSavedLimits();
+    final savedLocks = _loadSavedLocks();
+    final savedModes = _loadProtectionModes();
+    final savedPauses = _loadPauseSeconds();
 
     if (isAndroidNative) {
       try {
-        final List<dynamic>? nativeStats =
-            await _channel.invokeMethod<List<dynamic>>('getUsageStats');
-        if (nativeStats != null && nativeStats.isNotEmpty) {
-          return nativeStats.map((item) {
+        final dynamic raw = await _channel.invokeMethod('getUsageStats', {
+          'range': range,
+          'offset': offset,
+        });
+        if (raw is Map) {
+          final rawApps = (raw['apps'] as List<dynamic>?) ?? [];
+          final rawChart = (raw['chartPoints'] as List<dynamic>?) ?? [];
+          final apps = rawApps.map((item) {
             final map = Map<String, dynamic>.from(item as Map);
             final pkg = map['packageName'] as String? ?? 'unknown';
             final name = map['appName'] as String? ?? pkg;
-            final used = map['usedMinutes'] as int? ?? 0;
+            final used = (map['usedMinutes'] as num?)?.toInt() ?? 0;
             return AppUsageInfo(
               packageName: pkg,
               appName: name,
               icon: Icons.apps_rounded,
               usedMinutesToday: used,
               dailyLimitMinutes: savedLimits[pkg] ?? 0,
+              pauseSeconds: savedPauses[pkg] ?? 5,
               isFocusLocked: savedLocks.contains(pkg),
               protectionMode: ProtectionMode.fromString(savedModes[pkg]),
-              category: 'Installed App',
+            );
+          }).toList();
+          final chartPoints = rawChart.map((e) => (e as num).toInt()).toList();
+          return UsageRangeResult(apps: apps, chartPoints: chartPoints);
+        }
+      } catch (e) {
+        debugPrint('Wellbeing getUsageForRange fallback: $e');
+      }
+    }
+
+    // Web / non-Android: return empty when not Android native (no fake production data)
+    return const UsageRangeResult(apps: [], chartPoints: []);
+  }
+
+  Future<List<double>> getUsageBuckets(String range, int offset) async {
+    if (!isAndroidNative) {
+      return List<double>.filled(48, 0.0);
+    }
+    try {
+      final List<dynamic>? raw = await _channel.invokeMethod<List<dynamic>>(
+        'getUsageEvents',
+        {'range': range, 'offset': offset},
+      );
+      if (raw == null) return List<double>.filled(48, 0.0);
+      final events = raw.map((item) {
+        final m = Map<String, dynamic>.from(item as Map);
+        return UsageEventRecord(
+          packageName: m['packageName'] as String? ?? '',
+          timestamp: DateTime.fromMillisecondsSinceEpoch(
+            (m['timestampMs'] as num?)?.toInt() ?? 0,
+          ),
+          isResumed: m['isResumed'] as bool? ?? false,
+        );
+      }).toList();
+      return buildBuckets(events, range);
+    } catch (e) {
+      debugPrint('getUsageBuckets error: $e');
+      return List<double>.filled(48, 0.0);
+    }
+  }
+
+  Future<List<AppUsageInfo>> getInstalledApps() async {
+    final savedLimits = _loadSavedLimits();
+    final savedLocks = _loadSavedLocks();
+    final savedModes = _loadProtectionModes();
+    final savedPauses = _loadPauseSeconds();
+
+    if (isAndroidNative) {
+      try {
+        final List<dynamic>? rawList =
+            await _channel.invokeMethod<List<dynamic>>('getInstalledApps');
+        if (rawList != null) {
+          return rawList.map((item) {
+            final map = Map<String, dynamic>.from(item as Map);
+            final pkg = map['packageName'] as String? ?? 'unknown';
+            final name = map['appName'] as String? ?? pkg;
+            return AppUsageInfo(
+              packageName: pkg,
+              appName: name,
+              icon: Icons.apps_rounded,
+              usedMinutesToday: 0,
+              dailyLimitMinutes: savedLimits[pkg] ?? 0,
+              pauseSeconds: savedPauses[pkg] ?? 5,
+              isFocusLocked: savedLocks.contains(pkg),
+              protectionMode: ProtectionMode.fromString(savedModes[pkg]),
             );
           }).toList();
         }
       } catch (e) {
-        debugPrint('Wellbeing native fallback: $e');
+        debugPrint('getInstalledApps error: $e');
       }
     }
 
-    return defaultList;
+    return _webFallbackApps();
   }
 }

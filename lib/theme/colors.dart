@@ -10,14 +10,14 @@ class MizanColors {
   static const Color cardLight = Color(0xFFFFFFFF);
   static const Color borderLight = Color(0xFFE5E8ED);
 
-  // Accents Light
-  static const Color primaryLavender = Color(0xFF6F69AF);
-  static const Color lavenderLight = Color(0xFFEDEBF7);
-  static const Color oliveSagePrimary = Color(0xFF4C6653);
-  static const Color oliveSageLight = Color(0xFFE1EAE3);
-  static const Color clayTerracotta = Color(0xFFC36644);
-  static const Color clayLight = Color(0xFFF7ECE7);
-  static const Color starGold = Color(0xFFB5873E);
+  // Accents Light (Vivid & Saturated, Non-Neon)
+  static const Color primaryLavender = Color(0xFF5B4BDB);
+  static const Color lavenderLight = Color(0xFFEAE7FB);
+  static const Color oliveSagePrimary = Color(0xFF1E8E5A);
+  static const Color oliveSageLight = Color(0xFFDDF3E8);
+  static const Color clayTerracotta = Color(0xFFD94F30);
+  static const Color clayLight = Color(0xFFFCE8E3);
+  static const Color starGold = Color(0xFFD48806);
 
   // Text Light
   static const Color textPrimaryLight = Color(0xFF1B2126);
@@ -30,11 +30,11 @@ class MizanColors {
   static const Color cardDark = Color(0xFF1B2330);
   static const Color borderDark = Color(0xFF283446);
 
-  // Accents Dark
-  static const Color primaryLavenderDark = Color(0xFFA19BD8);
-  static const Color oliveSageDark = Color(0xFF82A68D);
-  static const Color clayTerracottaDark = Color(0xFFDA7E5D);
-  static const Color starGoldDark = Color(0xFFE3BD75);
+  // Accents Dark (Rich & Readable)
+  static const Color primaryLavenderDark = Color(0xFF8C82F0);
+  static const Color oliveSageDark = Color(0xFF4DC48B);
+  static const Color clayTerracottaDark = Color(0xFFEB7357);
+  static const Color starGoldDark = Color(0xFFF0B43A);
 
   // Text Dark
   static const Color textPrimaryDark = Color(0xFFEFF3F8);
@@ -60,32 +60,32 @@ class MizanColors {
 
   // Habit Custom Colors Palette
   static const List<Color> habitColorPalette = [
-    Color(0xFF4C6653), // Deep Olive
-    Color(0xFF6F69AF), // StayFree Lavender
-    Color(0xFFC36644), // Clay Terracotta
-    Color(0xFF3B7A84), // Twilight Teal
-    Color(0xFFB5873E), // Desert Amber
-    Color(0xFFA6586F), // Rose Stone
-    Color(0xFF3A698A), // Navy Horizon
+    Color(0xFF1E8E5A), // Emerald Green
+    Color(0xFF5B4BDB), // Royal Violet
+    Color(0xFFD94F30), // Terracotta Flame
+    Color(0xFF0E8A9D), // Deep Turquoise
+    Color(0xFFD48806), // Rich Saffron Gold
+    Color(0xFFC92A6D), // Ruby Rose
+    Color(0xFF1A6ED8), // Cobalt Blue
   ];
 
-  // 16-Color Harmonious Palette for Mizan 360 Customization
+  // 16-Color Vivid & Saturated Palette (High Contrast, Non-Neon)
   static const List<Color> habitPalette16 = [
-    Color(0xFF6F69AF), // StayFree Lavender
-    Color(0xFF4C6653), // Olive Sage
-    Color(0xFFC36644), // Clay Terracotta
-    Color(0xFF3B7A84), // Twilight Teal
-    Color(0xFFB5873E), // Desert Amber
-    Color(0xFFA6586F), // Rose Earth
-    Color(0xFF3A698A), // Calm Azure
-    Color(0xFF4A5899), // Dusk Indigo
-    Color(0xFF2E5B44), // Forest Pine
-    Color(0xFFD46857), // Coral Blossom
-    Color(0xFF5A677B), // Muted Slate
-    Color(0xFF7E4E7C), // Royal Plum
-    Color(0xFF2F7E64), // Emerald Palm
-    Color(0xFF9E7B35), // Warm Ochre
-    Color(0xFF444C57), // Charcoal Stone
-    Color(0xFF8B5E83), // Dusty Mauve
+    Color(0xFF5B4BDB), // 1. Royal Violet
+    Color(0xFF1E8E5A), // 2. Emerald Green
+    Color(0xFFD94F30), // 3. Terracotta Flame
+    Color(0xFF0E8A9D), // 4. Deep Turquoise
+    Color(0xFFD48806), // 5. Rich Saffron Gold
+    Color(0xFFC92A6D), // 6. Ruby Rose
+    Color(0xFF1A6ED8), // 7. Cobalt Blue
+    Color(0xFF3F51B5), // 8. Deep Indigo
+    Color(0xFF0B6E4F), // 9. Forest Jade
+    Color(0xFFE04848), // 10. Warm Crimson
+    Color(0xFF00796B), // 11. Persian Teal
+    Color(0xFF8E24AA), // 12. Imperial Plum
+    Color(0xFF2E7D32), // 13. Olive Emerald
+    Color(0xFFB85D00), // 14. Burnt Amber
+    Color(0xFF283593), // 15. Midnight Sapphire
+    Color(0xFFAD1457), // 16. Deep Magenta
   ];
 }

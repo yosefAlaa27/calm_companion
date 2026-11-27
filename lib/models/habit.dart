@@ -34,15 +34,103 @@ enum FrequencyType {
   daily,
   weeklyDays,
   weeklyTimes,
-  monthly,
+  everyXDays,
   once; // Acts as one-time task
 
   static FrequencyType fromKey(String key) {
+    if (key == 'monthly') return FrequencyType.daily;
     for (final f in FrequencyType.values) {
       if (f.name == key) return f;
     }
     return FrequencyType.daily;
   }
+}
+
+/// Returns a UTC midnight DateTime for date-only arithmetic (immune to DST).
+DateTime dateOnlyUtc(DateTime d) => DateTime.utc(d.year, d.month, d.day);
+
+/// Pure domain function determining whether [habit] is due on [date].
+bool isHabitDue(Habit habit, DateTime date, {int startOfWeek = 1}) {
+  switch (habit.frequencyType) {
+    case FrequencyType.once:
+      return Habit.formatDateKey(habit.targetDate) == Habit.formatDateKey(date);
+
+    case FrequencyType.daily:
+      return true;
+
+    case FrequencyType.weeklyTimes:
+      if (habit.isCompletedOn(date)) return true;
+      int diff = date.weekday - startOfWeek;
+      if (diff < 0) diff += 7;
+      final weekStart =
+          DateTime(date.year, date.month, date.day).subtract(Duration(days: diff));
+
+      int weeklyCompletions = 0;
+      for (int i = 0; i < 7; i++) {
+        final day = weekStart.add(Duration(days: i));
+        if (habit.isCompletedOn(day)) {
+          weeklyCompletions++;
+        }
+      }
+      if (weeklyCompletions >= habit.timesPerWeek) {
+        return false;
+      }
+      return true;
+
+    case FrequencyType.weeklyDays:
+      return habit.specificWeekdays.contains(date.weekday);
+
+    case FrequencyType.everyXDays:
+      final anchor = habit.startDate ?? habit.targetDate;
+      final start = dateOnlyUtc(anchor);
+      final target = dateOnlyUtc(date);
+      final diffDays = target.difference(start).inDays;
+      if (diffDays < 0) return false;
+      final interval = habit.repeatInterval.clamp(2, 365);
+      return diffDays % interval == 0;
+  }
+}
+
+/// Calculates the current consecutive streak of due days completed up to [asOf].
+/// Non-due days neither increment nor break the streak.
+int calculateHabitStreak(
+  Habit habit, {
+  DateTime? asOf,
+  int startOfWeek = 1,
+}) {
+  final today = dateOnlyUtc(asOf ?? DateTime.now());
+  if (habit.frequencyType == FrequencyType.once) {
+    return habit.isCompletedOn(today) ? 1 : 0;
+  }
+
+  final earliestAnchor = habit.frequencyType == FrequencyType.everyXDays
+      ? dateOnlyUtc(habit.startDate ?? habit.targetDate)
+      : dateOnlyUtc(habit.createdAt).subtract(const Duration(days: 365));
+
+  int streak = 0;
+  for (int offset = 0; offset < 3650; offset++) {
+    final day = today.subtract(Duration(days: offset));
+    if (habit.frequencyType == FrequencyType.everyXDays &&
+        day.isBefore(earliestAnchor)) {
+      break;
+    }
+
+    final due = isHabitDue(habit, day, startOfWeek: startOfWeek);
+    if (!due) {
+      continue;
+    }
+
+    if (habit.isCompletedOn(day)) {
+      streak++;
+    } else {
+      // If today is due and not yet completed, allow checking yesterday before breaking.
+      if (offset == 0) {
+        continue;
+      }
+      break;
+    }
+  }
+  return streak;
 }
 
 class SubStep {
@@ -93,9 +181,11 @@ class Habit {
   final String title;
   final DateTime targetDate; // For 'once' items or start date
   final List<HabitPeriod> periods; // Morning, Afternoon, Evening
-  final FrequencyType frequencyType; // Daily, Weekly Days, Weekly Times, Monthly, Once
+  final FrequencyType frequencyType; // Daily, Weekly Days, Weekly Times, Every X Days, Once
   final int timesPerWeek; // e.g. 3 times
   final int timesPerMonth; // e.g. 10 times (or 0 for specific day)
+  final int repeatInterval; // 2..365 for FrequencyType.everyXDays
+  final DateTime? startDate; // Anchor date for FrequencyType.everyXDays
   final List<int> specificWeekdays; // 1 (Mon) to 7 (Sun), or 6 (Sat)
   final int colorValue; // Custom color integer
   final int iconCodePoint; // Icon data
@@ -218,22 +308,6 @@ class Habit {
 
       case FrequencyType.weeklyDays:
         return specificWeekdays.contains(date.weekday);
-
-      case FrequencyType.monthly:
-        if (timesPerMonth > 0) {
-          if (isCompletedOn(date)) return true;
-          int monthlyCompletions = 0;
-          for (int d = 1; d <= 31; d++) {
-            try {
-              final day = DateTime(date.year, date.month, d);
-              if (day.month != date.month) break;
-              if (isCompletedOn(day)) monthlyCompletions++;
-            } catch (_) {}
-          }
-          if (monthlyCompletions >= timesPerMonth) return false;
-          return true;
-        }
-        return date.day == targetDate.day;
 
       case FrequencyType.once:
         return false;

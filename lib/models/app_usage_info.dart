@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
 enum ProtectionMode {
-  mindfulPause, // ScreenZen style: 5s calm breathing
-  strictBlock;  // Stay Focused style: hard lock
+  mindfulPause, // Wait N seconds every time app is opened
+  strictBlock,  // Block once daily limit is reached
+  both;         // Mindful Pause before limit, Strict Lock after limit
 
   static ProtectionMode fromString(String? val) {
     if (val == 'strictBlock') return ProtectionMode.strictBlock;
+    if (val == 'both') return ProtectionMode.both;
     return ProtectionMode.mindfulPause;
   }
 }
@@ -16,6 +18,7 @@ class AppUsageInfo {
   final IconData icon;
   final int usedMinutesToday;
   final int dailyLimitMinutes; // 0 means no limit
+  final int pauseSeconds;      // Configurable N seconds for Mindful Pause
   final bool isFocusLocked;
   final ProtectionMode protectionMode;
   final String category;
@@ -26,6 +29,7 @@ class AppUsageInfo {
     required this.icon,
     required this.usedMinutesToday,
     this.dailyLimitMinutes = 0,
+    this.pauseSeconds = 5,
     this.isFocusLocked = false,
     this.protectionMode = ProtectionMode.mindfulPause,
     this.category = 'General',
@@ -47,6 +51,7 @@ class AppUsageInfo {
     IconData? icon,
     int? usedMinutesToday,
     int? dailyLimitMinutes,
+    int? pauseSeconds,
     bool? isFocusLocked,
     ProtectionMode? protectionMode,
     String? category,
@@ -57,9 +62,20 @@ class AppUsageInfo {
       icon: icon ?? this.icon,
       usedMinutesToday: usedMinutesToday ?? this.usedMinutesToday,
       dailyLimitMinutes: dailyLimitMinutes ?? this.dailyLimitMinutes,
+      pauseSeconds: pauseSeconds ?? this.pauseSeconds,
       isFocusLocked: isFocusLocked ?? this.isFocusLocked,
       protectionMode: protectionMode ?? this.protectionMode,
       category: category ?? this.category,
     );
   }
+}
+
+class UsageRangeResult {
+  final List<AppUsageInfo> apps;
+  final List<int> chartPoints;
+
+  const UsageRangeResult({
+    required this.apps,
+    required this.chartPoints,
+  });
 }

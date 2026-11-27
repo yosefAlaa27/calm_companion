@@ -1,0 +1,62 @@
+# Mizan 360 – Existing Feature Checklist
+
+This checklist records every existing feature in the codebase prior to the Master Update, so nothing is accidentally removed or broken.
+
+- [x] **App Shell & Navigation (`lib/screens/main_navigation_shell.dart`)**:
+  - 4 bottom navigation tabs: Today (`اليوم`), Focus (`التركيز`), Digital Wellbeing (`الرفاهية`), Settings (`الإعدادات`).
+  - Centered docked `+` FAB to create a new habit (`HabitFormScreen`).
+  - `PhoneFrame` wrapper for web preview (`430px` mobile frame).
+- [x] **Arabic RTL Default & Localization (`lib/l10n/app_localizations.dart`)**:
+  - Arabic (`ar`, RTL) as default locale with English (`en`, LTR) toggle in Settings.
+- [x] **Theme & Palette (`lib/theme/colors.dart`, `lib/theme/app_theme.dart`)**:
+  - Light mode, Dark mode, System theme mode persisted in `shared_preferences`.
+  - 16-color vivid saturated habit palette (`habitPalette16`).
+- [x] **Home / Today Screen (`lib/screens/home_screen.dart`)**:
+  - Greeting header with user name & completion counter badge.
+  - Day switching & swipeable 7-day week strip (to be restored compactly).
+  - Focus card + Motivational Quote card (tap to rotate, long-press to edit).
+  - Habit cards with circular completion toggle, icon, title, sub-steps expansion, measurable `+/-` progress counter, and tap-to-open detail/edit.
+  - Gentle confetti celebration overlay (`GentleConfettiOverlay`) on habit completion.
+- [x] **Habit Management (`lib/models/habit.dart`, `habit_form_screen.dart`, `habit_detail_screen.dart`)**:
+  - Create, edit, delete habits.
+  - 16-color picker (`HabitColorPickerDialog`), 50+ icon picker with search & categories (`HabitIconPickerDialog`).
+  - Time-of-day periods: Morning, Afternoon, Evening.
+  - Frequencies: Daily, Specific Days, Times per Week (auto-hide when weekly quota met), Once.
+  - Sub-steps (`SubStep`), measurable daily targets, scheduled reminder time, subtle notification vs full-screen alert preview (`FullScreenAlertDialog`).
+  - Habit Analytics tab (monthly rate, total completions, calendar grid).
+- [x] **Notifications (`lib/services/notification_service.dart`, `AndroidManifest.xml`)**:
+  - Local notifications & full-screen alarms via `flutter_local_notifications` + `timezone` (with device local timezone channel & boot receiver).
+- [x] **Focus Timer (`lib/services/focus_service.dart`, `focus_timer_screen.dart`)**:
+  - 4-session Pomodoro cycle (Focus 1–4, Short Break 1–3, Long Break).
+  - Custom durations (Focus, Short Break, Long Break).
+  - Strict 5-second exit grace period (Android lifecycle + Web visibility listener).
+  - Focus history & calendar by date + activity rename.
+- [x] **Digital Wellbeing (`lib/services/wellbeing_service.dart`, `wellbeing_screen.dart`, `MainActivity.kt`)**:
+  - Screen Time tab (Day/Week/Month, date navigation, usage chart, app list).
+  - Limits tab (all installed apps, custom Hours+Minutes limit, Mindful Pause N seconds, Strict Lock, Both, Instant Focus Lock, preview shields).
+  - Android permissions setup card (Usage Access, Display Over Other Apps, Full-Screen Intent, Battery Optimization).
+- [x] **Settings & More Customization (`lib/screens/settings_screen.dart`, `more_customization_screen.dart`)**:
+  - Display name, Account / Google Sign-In, Start of Week, Auto-delete One-Time items, Quotes On/Off & custom quote, Theme, Language.
+  - More Customization: Extra Joy confetti, Completion Sound, All-Done Sound, Completed Habits Display Mode, Sort Habits Mode & Custom Order.
+- [x] **Sounds (`lib/services/sound/sound_service.dart`)**:
+  - Bundled WAV audio playback via `audioplayers`.
+
+## Update 2 Features
+- [ ] **Phase 1 — Habit Reminders, Interactive Actions & Every-X-Days**:
+  - Edit reminder time preloads saved hour/minute, cancels all old pending notifications, schedules new deterministic IDs immediately.
+  - Interactive Android notification actions (`habit_done`, `habit_later` with configurable `snoozeMinutes` default 15).
+  - Background isolate handler (`@pragma('vm:entry-point')`) using `active_prefix` in `SharedPreferences` + pure `applyNotificationAction`.
+  - `FrequencyType.everyXDays` (2–365 days) anchored on `startDate`, pure `isHabitDue(habit, date)` using UTC date arithmetic, rolling 14-occurrence notification scheduling & top-up.
+- [ ] **Phase 2 — Focus Strictness Modes**:
+  - `strictMode` (`flexible`, `stayInApp`, `faceDown`) persisted per user, applied to focus phases only (never breaks), in `FocusController`.
+  - `wakelock_plus` support, `WidgetsBindingObserver` 5s grace period with persisted `leftAt`, `AccelerometerSource` (`z < -8.5`) with 1s/300ms debounce, 5s lift warning + vibration/beep, web simulate toggle, interruptions counter.
+- [ ] **Phase 3 — Home Quote Card Redesign**:
+  - Quote flex 3 : Focus flex 2 (Focus still first/rightmost in RTL), compact Focus card with `FittedBox`.
+  - Smart font sizing (16–30 sp, bold > 20 sp, bottom sheet/scroll fallback), centered 2-line poetry hemistichs, bundled Arabic poetry font, 5 new quotes.
+- [ ] **Phase 4 — Appearance Palettes & MizanLogo**:
+  - 6 named palettes (light + dark) in `tokens.dart` with >= 4.5:1 contrast, no hard-coded colors in screens.
+  - `MizanLogo` `CustomPainter` + export script + `flutter_launcher_icons` + localized `ميزان 360` launcher label.
+- [ ] **Phase 5 — Permissions Management**:
+  - Minimal manifest permissions, request-when-needed Arabic explanation dialogs, Settings -> "الأذونات" status screen with refresh on resume, graceful degradation & web guards.
+- [ ] **Phase 6 — Digital Wellbeing App Exclusion**:
+  - Per-app list with icons/labels via `PackageManager` + `<queries>`, exclude confirmation + SnackBar undo, "التطبيقات المستبعدة" restore section, `buildBuckets(events, range, excludedPackages)` filtering all stats/limits/shields.

@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import '../l10n/app_localizations.dart';
 import '../models/habit.dart';
 import '../models/quote.dart';
-import '../services/focus_service.dart';
+import '../services/focus_controller.dart';
 import '../services/sound/sound_service.dart';
 import '../services/storage_service.dart';
 import '../theme/colors.dart';
@@ -13,11 +14,13 @@ import 'habit_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final StorageService storageService;
+  final FocusController focusController;
   final VoidCallback onJumpToFocus;
 
   const HomeScreen({
     super.key,
     required this.storageService,
+    required this.focusController,
     required this.onJumpToFocus,
   });
 
@@ -30,10 +33,9 @@ class _HomeScreenState extends State<HomeScreen> {
   late DateTime _selectedDate;
   late PageController _weekPageController;
   final int _initialWeekPage = 1000;
-  late int _startOfWeekDay; // 1: Mon, 6: Sat, 7: Sun
+  late int _startOfWeekDay;
   final Set<String> _expandedHabitIds = {};
 
-  late FocusService _focusService;
   late GentleConfettiController _confettiController;
   late Quote _currentQuote;
 
@@ -44,12 +46,18 @@ class _HomeScreenState extends State<HomeScreen> {
     _startOfWeekDay = widget.storageService.loadStartOfWeek();
     _weekPageController = PageController(initialPage: _initialWeekPage);
     _confettiController = GentleConfettiController();
-    _focusService = FocusService.getInstance(widget.storageService);
-    _currentQuote = Quote.getRandomQuote();
+    _currentQuote = _resolveInitialQuote();
 
-    // Listen to StorageService so ANY add/edit/delete/check updates this screen immediately
     widget.storageService.addListener(_onStorageChanged);
     _loadData();
+  }
+
+  Quote _resolveInitialQuote() {
+    final idx = widget.storageService.loadSelectedQuoteIndex();
+    if (idx != null && idx >= 0 && idx < Quote.pool.length) {
+      return Quote.pool[idx];
+    }
+    return Quote.getRandomQuote();
   }
 
   void _onStorageChanged() {
@@ -74,6 +82,15 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  DateTime _getStartOfWeekForPage(int page) {
+    final weekOffset = page - _initialWeekPage;
+    final now = DateTime.now();
+    final int daysSinceStart = (now.weekday - _startOfWeekDay + 7) % 7;
+    final DateTime currentWeekStart =
+        DateTime(now.year, now.month, now.day).subtract(Duration(days: daysSinceStart));
+    return currentWeekStart.add(Duration(days: weekOffset * 7));
+  }
+
   String _getGreeting(AppLocalizations l10n) {
     final hour = DateTime.now().hour;
     final userName = widget.storageService.loadUserName();
@@ -82,7 +99,7 @@ class _HomeScreenState extends State<HomeScreen> {
         : (hour < 18
             ? l10n.translate('greeting_afternoon')
             : l10n.translate('greeting_evening'));
-    return '$greeting, $userName';
+    return '$greeting، $userName';
   }
 
   Future<void> _openHabitDetail(Habit habit) async {
@@ -103,7 +120,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final updated = await widget.storageService.toggleHabitForDate(habit.id, _selectedDate);
 
     if (updated != null && updated.isCompletedOn(_selectedDate)) {
-      // Completed habit celebration!
       if (widget.storageService.loadExtraJoy()) {
         _confettiController.celebrate();
       }
@@ -111,7 +127,6 @@ class _HomeScreenState extends State<HomeScreen> {
         SoundService().playHabitCompletionSound();
       }
 
-      // Check if all scheduled habits for this day are completed
       final items = _scheduledItemsForSelectedDate;
       final allDone = items.isNotEmpty && items.every((h) => h.isCompletedOn(_selectedDate));
       if (allDone && widget.storageService.loadAllDoneSound()) {
@@ -129,63 +144,92 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   List<Habit> get _scheduledItemsForSelectedDate {
-    final scheduled = _habits.where((h) => h.isScheduledFor(_selectedDate, startOfWeek: _startOfWeekDay)).toList();
+    final scheduled = _habits
+        .where((h) => h.isScheduledFor(_selectedDate, startOfWeek: _startOfWeekDay))
+        .toList();
 
-    final displayMode = widget.storageService.loadCompletedHabitsDisplayMode(); // 'bottom', 'hide', 'inline'
-    final sortMode = widget.storageService.loadHabitSortMode(); // 'period', 'color', 'title'
+    final displayMode = widget.storageService.loadCompletedHabitsDisplayMode();
+    final sortMode = widget.storageService.loadHabitSortMode();
+    final customOrder = widget.storageService.loadCustomHabitOrder();
 
-    if (displayMode == 'hide') {
-      scheduled.removeWhere((h) => h.isCompletedOn(_selectedDate));
-    }
-
-    int compareSort(Habit a, Habit b) {
-      if (sortMode == 'color') {
-        final colorComp = a.colorValue.compareTo(b.colorValue);
-        if (colorComp != 0) return colorComp;
-      } else if (sortMode == 'title') {
-        final titleComp = a.title.compareTo(b.title);
-        if (titleComp != 0) return titleComp;
-      } else {
-        // 'period' default
-        final periodComp = a.earliestPeriod.priority.compareTo(b.earliestPeriod.priority);
-        if (periodComp != 0) return periodComp;
+    int compareByCustomOrPeriod(Habit a, Habit b) {
+      if (sortMode == 'custom' || displayMode == 'custom') {
+        final idxA = customOrder.indexOf(a.id);
+        final idxB = customOrder.indexOf(b.id);
+        if (idxA != -1 && idxB != -1) return idxA.compareTo(idxB);
+        if (idxA != -1) return -1;
+        if (idxB != -1) return 1;
       }
+      final periodComp = a.earliestPeriod.priority.compareTo(b.earliestPeriod.priority);
+      if (periodComp != 0) return periodComp;
       return a.title.compareTo(b.title);
     }
 
-    if (displayMode == 'inline') {
-      scheduled.sort(compareSort);
+    if (displayMode == 'inline' || displayMode == 'custom') {
+      scheduled.sort(compareByCustomOrPeriod);
     } else {
-      // 'bottom' (default): Uncompleted items first, completed items sink to bottom
       scheduled.sort((a, b) {
         final aDone = a.isCompletedOn(_selectedDate);
         final bDone = b.isCompletedOn(_selectedDate);
-
-        if (aDone != bDone) {
-          return aDone ? 1 : -1;
-        }
-        return compareSort(a, b);
+        if (aDone != bDone) return aDone ? 1 : -1;
+        return compareByCustomOrPeriod(a, b);
       });
     }
 
     return scheduled;
   }
 
-  DateTime _getStartOfWeekForPage(int page) {
-    final weekOffset = page - _initialWeekPage;
-    final now = DateTime.now();
-
-    final int daysSinceStart = (now.weekday - _startOfWeekDay + 7) % 7;
-    final DateTime currentWeekStart = DateTime(now.year, now.month, now.day).subtract(Duration(days: daysSinceStart));
-
-    return currentWeekStart.add(Duration(days: weekOffset * 7));
+  void _rotateQuote() {
+    if ((widget.storageService.loadCustomQuote() ?? '').isNotEmpty) {
+      widget.storageService.saveCustomQuote(null);
+    }
+    setState(() {
+      final currentIdx = Quote.pool.indexOf(_currentQuote);
+      final nextIdx = (currentIdx + 1) % Quote.pool.length;
+      _currentQuote = Quote.pool[nextIdx];
+      widget.storageService.saveSelectedQuoteIndex(nextIdx);
+    });
   }
 
-  void _onFocusBannerTap() {
-    if (!_focusService.isRunning) {
-      _focusService.startTimer();
-    }
-    widget.onJumpToFocus();
+  Future<void> _editQuoteDialog() async {
+    final l10n = AppLocalizations.of(context);
+    final lang = Localizations.localeOf(context).languageCode;
+    final customQuote = widget.storageService.loadCustomQuote();
+    final ctrl = TextEditingController(
+      text: (customQuote != null && customQuote.isNotEmpty)
+          ? customQuote
+          : _currentQuote.localized(lang),
+    );
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.translate('edit_quote_title')),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 3,
+          decoration: InputDecoration(
+            hintText: l10n.translate('custom_quote_hint'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await widget.storageService.saveCustomQuote(null);
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            child: Text(l10n.translate('reset_default_quote')),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              await widget.storageService.saveCustomQuote(ctrl.text.trim());
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            child: Text(l10n.translate('save')),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -194,19 +238,24 @@ class _HomeScreenState extends State<HomeScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final lang = Localizations.localeOf(context).languageCode;
     final isArabic = lang == 'ar';
-    final dateFormatted = DateFormat.yMMMMd(isArabic ? 'ar' : 'en').format(_selectedDate);
-
     final items = _scheduledItemsForSelectedDate;
+
+    final quotesEnabled = widget.storageService.loadQuotesEnabled();
+    final customQuote = widget.storageService.loadCustomQuote();
+    final displayQuote = (customQuote != null && customQuote.isNotEmpty)
+        ? customQuote
+        : _currentQuote.localized(lang);
 
     return GentleConfettiOverlay(
       controller: _confettiController,
       child: Scaffold(
         appBar: AppBar(
+          toolbarHeight: 44,
           title: Row(
             children: [
               Container(
-                width: 32,
-                height: 32,
+                width: 28,
+                height: 28,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: isDark
@@ -215,8 +264,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 child: Center(
                   child: Icon(
-                    Icons.balance_rounded,
-                    size: 18,
+                    Symbols.balance,
+                    size: 16,
                     color: isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender,
                   ),
                 ),
@@ -224,14 +273,14 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(width: 8),
               Text(
                 l10n.translate('app_title'),
-                style: GoogleFonts.elMessiri(fontSize: 19, fontWeight: FontWeight.w700),
+                style: GoogleFonts.elMessiri(fontSize: 18, fontWeight: FontWeight.w700),
               ),
             ],
           ),
           actions: [
             Container(
-              margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              margin: const EdgeInsetsDirectional.only(end: 14, top: 6, bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
               decoration: BoxDecoration(
                 color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
                 borderRadius: BorderRadius.circular(14),
@@ -242,7 +291,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.bolt_rounded, size: 16, color: MizanColors.starGold),
+                  const Icon(Symbols.bolt, size: 15, color: MizanColors.starGold),
                   const SizedBox(width: 4),
                   Text(
                     '${items.where((h) => h.isCompletedOn(_selectedDate)).length}/${items.length}',
@@ -257,38 +306,24 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Top Greeting & Date
+              // Compact Greeting
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      dateFormatted,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      _getGreeting(l10n),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.elMessiri(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                        color: isDark ? MizanColors.textPrimaryDark : MizanColors.textPrimaryLight,
-                      ),
-                    ),
-                  ],
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 4),
+                child: Text(
+                  _getGreeting(l10n),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.elMessiri(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                    color: isDark ? MizanColors.textPrimaryDark : MizanColors.textPrimaryLight,
+                  ),
                 ),
               ),
 
-              // Top Swipeable 7-Day Week Strip
+              // Compact 7-Day Swipeable Week Strip near the top
               SizedBox(
-                height: 70,
+                height: 58,
                 child: PageView.builder(
                   controller: _weekPageController,
                   itemBuilder: (context, pageIndex) {
@@ -296,9 +331,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     final weekDays = List.generate(7, (i) => weekStart.add(Duration(days: i)));
 
                     return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: weekDays.map((date) {
                           final isSelected = date.year == _selectedDate.year &&
                               date.month == _selectedDate.month &&
@@ -306,25 +340,24 @@ class _HomeScreenState extends State<HomeScreen> {
                           final isToday = date.year == DateTime.now().year &&
                               date.month == DateTime.now().month &&
                               date.day == DateTime.now().day;
-                          final dayLetter = DateFormat('E').format(date).substring(0, 3);
-                          final dayNum = '${date.day}';
+                          final dayShort = DateFormat('E', isArabic ? 'ar' : 'en').format(date);
 
                           return Expanded(
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 2.5),
+                              padding: const EdgeInsets.symmetric(horizontal: 2),
                               child: InkWell(
                                 onTap: () => setState(() => _selectedDate = date),
-                                borderRadius: BorderRadius.circular(15),
+                                borderRadius: BorderRadius.circular(12),
                                 child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 180),
-                                  padding: const EdgeInsets.symmetric(vertical: 6),
+                                  duration: const Duration(milliseconds: 160),
+                                  padding: const EdgeInsets.symmetric(vertical: 4),
                                   decoration: BoxDecoration(
                                     color: isSelected
                                         ? (isDark
                                             ? MizanColors.primaryLavenderDark
                                             : MizanColors.primaryLavender)
                                         : (isDark ? MizanColors.cardDark : MizanColors.cardLight),
-                                    borderRadius: BorderRadius.circular(15),
+                                    borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
                                       color: isSelected
                                           ? (isDark
@@ -344,9 +377,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
                                       Text(
-                                        dayLetter,
+                                        dayShort,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
-                                          fontSize: 10.5,
+                                          fontSize: 9.5,
                                           fontWeight: FontWeight.w600,
                                           color: isSelected
                                               ? Colors.white
@@ -355,11 +390,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                                   : MizanColors.textMutedLight),
                                         ),
                                       ),
-                                      const SizedBox(height: 3),
+                                      const SizedBox(height: 1),
                                       Text(
-                                        dayNum,
+                                        '${date.day}',
                                         style: GoogleFonts.cairo(
-                                          fontSize: 15,
+                                          fontSize: 13.5,
                                           fontWeight: FontWeight.w700,
                                           color: isSelected
                                               ? Colors.white
@@ -380,155 +415,166 @@ class _HomeScreenState extends State<HomeScreen> {
                   },
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
 
-              // Today Dashboard Widgets (Active Focus Banner + Calm Islamic Quote)
+              // Dashboard Row: FIRST child (rightmost in RTL) = Focus Card (flex 3), SECOND (leftmost) = Quote Card (flex 2)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    // Active Focus Banner Card (Reliably starts timer and navigates)
-                    Expanded(
-                      child: AnimatedBuilder(
-                        animation: _focusService,
-                        builder: (context, _) {
-                          final isRunning = _focusService.isRunning;
-                          final mins = _focusService.remainingSeconds ~/ 60;
-                          final secs = (_focusService.remainingSeconds % 60).toString().padLeft(2, '0');
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: AnimatedBuilder(
+                          animation: widget.focusController,
+                          builder: (context, _) {
+                            final fc = widget.focusController;
+                            final isActive = fc.isRunning || fc.hasStarted;
 
-                          return InkWell(
-                            onTap: _onFocusBannerTap,
-                            borderRadius: BorderRadius.circular(16),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              decoration: BoxDecoration(
-                                color: (isDark
-                                        ? MizanColors.primaryLavenderDark
-                                        : MizanColors.primaryLavender)
-                                    .withValues(alpha: isRunning ? 0.22 : 0.12),
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
+                            return InkWell(
+                              onTap: widget.onJumpToFocus,
+                              borderRadius: BorderRadius.circular(16),
+                              child: Container(
+                                key: const Key('home_focus_card'),
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
                                   color: (isDark
                                           ? MizanColors.primaryLavenderDark
                                           : MizanColors.primaryLavender)
-                                      .withValues(alpha: isRunning ? 0.6 : 0.3),
-                                  width: isRunning ? 1.5 : 1,
+                                      .withValues(alpha: fc.isRunning ? 0.22 : 0.12),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: (isDark
+                                            ? MizanColors.primaryLavenderDark
+                                            : MizanColors.primaryLavender)
+                                        .withValues(alpha: fc.isRunning ? 0.65 : 0.35),
+                                    width: fc.isRunning ? 1.5 : 1,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(7),
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: fc.isInOvertime
+                                            ? MizanColors.clayTerracotta
+                                            : (fc.isRunning
+                                                ? MizanColors.oliveSagePrimary
+                                                : (isDark
+                                                    ? MizanColors.primaryLavenderDark
+                                                    : MizanColors.primaryLavender)),
+                                      ),
+                                      child: Icon(
+                                        fc.isRunning ? Symbols.timer : Symbols.play_arrow,
+                                        size: 17,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 9),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            isActive
+                                                ? fc.formattedTime
+                                                : l10n.translate('start_focus'),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: GoogleFonts.cairo(
+                                              fontSize: isActive ? 15 : 13,
+                                              fontWeight: FontWeight.w700,
+                                              color: fc.isInOvertime
+                                                  ? MizanColors.clayTerracotta
+                                                  : (isDark
+                                                      ? MizanColors.primaryLavenderDark
+                                                      : MizanColors.primaryLavender),
+                                            ),
+                                          ),
+                                          Text(
+                                            isActive
+                                                ? fc.selectedCategoryName
+                                                : '${fc.settings.focusMin} ${l10n.translate('mins_suffix')}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              color: isDark
+                                                  ? MizanColors.textSecondaryDark
+                                                  : MizanColors.textSecondaryLight,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      if (quotesEnabled) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 2,
+                          child: InkWell(
+                            onTap: _rotateQuote,
+                            onLongPress: _editQuoteDialog,
+                            borderRadius: BorderRadius.circular(16),
+                            child: Container(
+                              key: const Key('home_quote_card'),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
                                 ),
                               ),
                               child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Container(
-                                    padding: const EdgeInsets.all(6),
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: isRunning
-                                          ? MizanColors.oliveSagePrimary
-                                          : (isDark
-                                              ? MizanColors.primaryLavenderDark
-                                              : MizanColors.primaryLavender),
-                                    ),
-                                    child: Icon(
-                                      isRunning ? Icons.timer_rounded : Icons.play_arrow_rounded,
-                                      size: 16,
-                                      color: Colors.white,
+                                  Text(
+                                    '“',
+                                    style: GoogleFonts.elMessiri(
+                                      fontSize: 16,
+                                      height: 1.0,
+                                      fontWeight: FontWeight.w700,
+                                      color: isDark ? MizanColors.starGoldDark : MizanColors.starGold,
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
+                                  const SizedBox(width: 4),
                                   Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          isRunning ? '$mins:$secs' : l10n.translate('focus_banner_title'),
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: isDark
-                                                ? MizanColors.primaryLavenderDark
-                                                : MizanColors.primaryLavender,
-                                          ),
-                                        ),
-                                        Text(
-                                          isRunning
-                                              ? l10n.translate('focus_running_subtitle')
-                                              : l10n.translate('focus_banner_subtitle'),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 9.5,
-                                            color: isDark
-                                                ? MizanColors.textSecondaryDark
-                                                : MizanColors.textSecondaryLight,
-                                          ),
-                                        ),
-                                      ],
+                                    child: Text(
+                                      displayQuote,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        height: 1.35,
+                                        fontStyle: FontStyle.italic,
+                                        color: isDark
+                                            ? MizanColors.textSecondaryDark
+                                            : MizanColors.textSecondaryLight,
+                                      ),
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-
-                    // Rotating Islamic & Arabic Motivational Quote Card
-                    Expanded(
-                      child: InkWell(
-                        onTap: () {
-                          setState(() {
-                            _currentQuote = Quote.getRandomQuote();
-                          });
-                        },
-                        borderRadius: BorderRadius.circular(16),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Text(
-                                '“',
-                                style: GoogleFonts.elMessiri(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700,
-                                  color: isDark ? MizanColors.starGoldDark : MizanColors.starGold,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: Text(
-                                  _currentQuote.localized(lang),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 9.5,
-                                    height: 1.3,
-                                    fontStyle: FontStyle.italic,
-                                    color: isDark
-                                        ? MizanColors.textSecondaryDark
-                                        : MizanColors.textSecondaryLight,
-                                  ),
-                                ),
-                              ),
-                            ],
                           ),
                         ),
-                      ),
-                    ),
-                  ],
+                      ],
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
 
-              // Unified Habits List (Compact Cards with Bottom Colored Accent Strip)
+              // Habits List (No drag-reordering on Home; reordering lives in Settings -> More Customization)
               Expanded(
                 child: items.isEmpty
                     ? Center(
@@ -538,16 +584,18 @@ class _HomeScreenState extends State<HomeScreen> {
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Icon(
-                                Icons.spa_outlined,
-                                size: 42,
-                                color: isDark ? MizanColors.oliveSageDark : MizanColors.oliveSagePrimary,
+                                Symbols.spa,
+                                size: 40,
+                                color: isDark
+                                    ? MizanColors.oliveSageDark
+                                    : MizanColors.oliveSagePrimary,
                               ),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 10),
                               Text(
                                 l10n.translate('empty_state'),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
-                                  fontSize: 14,
+                                  fontSize: 13.5,
                                   height: 1.4,
                                   color: isDark
                                       ? MizanColors.textSecondaryDark
@@ -559,12 +607,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       )
                     : ListView.builder(
-                        padding: const EdgeInsets.only(bottom: 100, top: 2),
+                        padding: const EdgeInsets.only(bottom: 96, top: 2),
                         itemCount: items.length,
                         itemBuilder: (context, index) {
                           final item = items[index];
                           final isExpanded = _expandedHabitIds.contains(item.id);
-
                           return _CompactHabitCard(
                             habit: item,
                             selectedDate: _selectedDate,
@@ -615,6 +662,24 @@ class _CompactHabitCard extends StatelessWidget {
     required this.onOpenDetail,
   });
 
+  Widget _buildPeriodSlot(HabitPeriod period, IconData icon, Color habitColor, bool isDark) {
+    final isSelected = habit.periods.contains(period);
+    return SizedBox(
+      width: 20,
+      height: 18,
+      child: Center(
+        child: Opacity(
+          opacity: isSelected ? 1.0 : 0.0,
+          child: Icon(
+            icon,
+            size: 14,
+            color: isDark ? habitColor.withValues(alpha: 0.9) : habitColor,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -622,7 +687,7 @@ class _CompactHabitCard extends StatelessWidget {
     final habitColor = Color(habit.colorValue);
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+      margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
       decoration: BoxDecoration(
         color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
         borderRadius: BorderRadius.circular(18),
@@ -638,17 +703,18 @@ class _CompactHabitCard extends StatelessWidget {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 8, 10),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   // Circular Checkbox Toggle
                   InkWell(
                     onTap: onToggle,
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(18),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 200),
-                      width: 28,
-                      height: 28,
+                      width: 26,
+                      height: 26,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: isDone ? habitColor : Colors.transparent,
@@ -660,35 +726,36 @@ class _CompactHabitCard extends StatelessWidget {
                         ),
                       ),
                       child: isDone
-                          ? const Icon(Icons.check_rounded, size: 18, color: Colors.white)
+                          ? const Icon(Symbols.check, size: 16, color: Colors.white)
                           : null,
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
 
-                  // Soft Tinted Icon Box
+                  // Compact Tinted Icon Box
                   Container(
-                    width: 36,
-                    height: 36,
+                    width: 30,
+                    height: 30,
                     decoration: BoxDecoration(
                       color: habitColor.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(9),
                     ),
-                    child: Icon(habit.icon, size: 20, color: habitColor),
+                    child: Icon(habit.icon, size: 17, color: habitColor),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
 
-                  // Habit Title & Sub-steps Count
+                  // Habit Title (full, maxLines: 2, softWrap: true) + 3 fixed-width period slots
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           habit.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          maxLines: 2,
+                          softWrap: true,
                           style: GoogleFonts.cairo(
-                            fontSize: 14,
+                            fontSize: 13.5,
+                            height: 1.25,
                             fontWeight: FontWeight.w600,
                             decoration: isDone ? TextDecoration.lineThrough : null,
                             color: isDone
@@ -696,68 +763,96 @@ class _CompactHabitCard extends StatelessWidget {
                                 : (isDark ? MizanColors.textPrimaryDark : MizanColors.textPrimaryLight),
                           ),
                         ),
-                        if (habit.subSteps.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          InkWell(
-                            onTap: onToggleExpand,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  '${habit.subSteps.where((s) => s.isCompletedOn(selectedDate)).length}/${habit.subSteps.length} steps',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: habitColor,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                        const SizedBox(height: 3),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Exactly 3 fixed-width slots in order: sunrise (morning), sun (afternoon), moon (evening)
+                            _buildPeriodSlot(HabitPeriod.morning, Symbols.wb_twilight, habitColor, isDark),
+                            const SizedBox(width: 4),
+                            _buildPeriodSlot(HabitPeriod.afternoon, Symbols.wb_sunny, habitColor, isDark),
+                            const SizedBox(width: 4),
+                            _buildPeriodSlot(HabitPeriod.evening, Symbols.bedtime, habitColor, isDark),
+                            if (habit.subSteps.isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              InkWell(
+                                onTap: onToggleExpand,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      '${habit.subSteps.where((s) => s.isCompletedOn(selectedDate)).length}/${habit.subSteps.length}',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: habitColor,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    Icon(
+                                      isExpanded
+                                          ? Symbols.keyboard_arrow_up
+                                          : Symbols.keyboard_arrow_down,
+                                      size: 15,
+                                      color: habitColor,
+                                    ),
+                                  ],
                                 ),
-                                Icon(
-                                  isExpanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                                  size: 16,
-                                  color: habitColor,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                              ),
+                            ],
+                          ],
+                        ),
                       ],
                     ),
                   ),
 
-                  // Measurable Quick Progress Buttons (+ / -)
+                  // Compact Measurable Progress Counter
                   if (habit.isMeasurable) ...[
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        IconButton(
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                          icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
-                          color: isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight,
-                          onPressed: () => onProgressDelta(-1),
+                        InkWell(
+                          onTap: () => onProgressDelta(-1),
+                          borderRadius: BorderRadius.circular(12),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: Icon(
+                              Symbols.do_not_disturb_on,
+                              size: 18,
+                              color: isDark
+                                  ? MizanColors.textSecondaryDark
+                                  : MizanColors.textSecondaryLight,
+                            ),
+                          ),
                         ),
-                        Text(
-                          '${habit.progressOn(selectedDate)}/${habit.targetValue}',
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: Text(
+                            '${habit.progressOn(selectedDate)}/${habit.targetValue}',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                          ),
                         ),
-                        IconButton(
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                          icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
-                          color: habitColor,
-                          onPressed: () => onProgressDelta(1),
+                        InkWell(
+                          onTap: () => onProgressDelta(1),
+                          borderRadius: BorderRadius.circular(12),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: Icon(
+                              Symbols.add_circle,
+                              size: 18,
+                              color: habitColor,
+                            ),
+                          ),
                         ),
                       ],
                     ),
                   ],
 
-                  // Edit & Analytics Button
                   IconButton(
                     padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                     icon: Icon(
-                      Icons.more_vert_rounded,
-                      size: 20,
+                      Symbols.more_vert,
+                      size: 18,
                       color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
                     ),
                     onPressed: onOpenDetail,
@@ -766,40 +861,41 @@ class _CompactHabitCard extends StatelessWidget {
               ),
             ),
 
-            // Expandable Sub-steps List
-            if (isExpanded && habit.subSteps.isNotEmpty) ...[
+            if (isExpanded && habit.subSteps.isNotEmpty)
               Container(
                 color: isDark ? MizanColors.darkBg : MizanColors.lightBg,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                 child: Column(
                   children: habit.subSteps.map((step) {
                     final isStepDone = step.isCompletedOn(selectedDate);
                     return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      padding: const EdgeInsets.symmetric(vertical: 3),
                       child: Row(
                         children: [
                           InkWell(
                             onTap: () => onToggleSubStep(step.id),
                             borderRadius: BorderRadius.circular(10),
                             child: Container(
-                              width: 18,
-                              height: 18,
+                              width: 17,
+                              height: 17,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 color: isStepDone ? habitColor : Colors.transparent,
                                 border: Border.all(
                                   color: isStepDone
                                       ? habitColor
-                                      : (isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight),
+                                      : (isDark
+                                          ? MizanColors.textMutedDark
+                                          : MizanColors.textMutedLight),
                                   width: 1.5,
                                 ),
                               ),
                               child: isStepDone
-                                  ? const Icon(Icons.check_rounded, size: 12, color: Colors.white)
+                                  ? const Icon(Symbols.check, size: 11, color: Colors.white)
                                   : null,
                             ),
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               step.title,
@@ -807,8 +903,12 @@ class _CompactHabitCard extends StatelessWidget {
                                 fontSize: 12,
                                 decoration: isStepDone ? TextDecoration.lineThrough : null,
                                 color: isStepDone
-                                    ? (isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight)
-                                    : (isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight),
+                                    ? (isDark
+                                        ? MizanColors.textMutedDark
+                                        : MizanColors.textMutedLight)
+                                    : (isDark
+                                        ? MizanColors.textSecondaryDark
+                                        : MizanColors.textSecondaryLight),
                               ),
                             ),
                           ),
@@ -818,11 +918,9 @@ class _CompactHabitCard extends StatelessWidget {
                   }).toList(),
                 ),
               ),
-            ],
 
-            // Bottom Colored Accent Strip matching habit custom color
             Container(
-              height: 3.5,
+              height: 3,
               width: double.infinity,
               color: isDone ? habitColor.withValues(alpha: 0.35) : habitColor,
             ),
