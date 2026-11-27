@@ -14,11 +14,11 @@
       },
       "oauth_client": [
         {
-          "client_id": "541760155515-cb28lvgdvbpjt49f3qhbo2p815662g2g.apps.googleusercontent.com",
+          "client_id": "541760155515-u739af9ooeq0qt7mvk1c76n9o92074cc.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.calmdaily.calm_companion",
-            "certificate_hash": "fa47e183b9017556ddfc5c49188f5b33af21cd4c"
+            "certificate_hash": "c58c7d652d3018f1616aa6d9f82faee424b5eab2"
           }
         },
         {
