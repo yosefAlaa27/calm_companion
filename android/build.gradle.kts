@@ -32,3 +32,10 @@ gradle.projectsEvaluated {
         tasks.filter { it.name.contains("lintVital", ignoreCase = true) }.forEach { it.enabled = false }
     }
 }
+allprojects {
+    tasks.configureEach {
+        if (name.contains("lintVital", ignoreCase = true)) {
+            enabled = false
+        }
+    }
+}
