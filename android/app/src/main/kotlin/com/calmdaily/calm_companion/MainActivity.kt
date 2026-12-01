@@ -4,6 +4,7 @@ import android.app.AppOpsManager
 import android.app.NotificationManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -21,7 +22,20 @@ import java.util.TimeZone
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "com.calmdaily.mizan/wellbeing"
+        private const val FOCUS_CHANNEL = "com.calmdaily.mizan/focus"
+        private const val LAUNCHER_ICON_CHANNEL = "com.calmdaily.mizan/launcher_icon"
         private const val PREFS_NAME = "mizan_native_wellbeing"
+
+        private val ICON_ALIASES = mapOf(
+            "mizan" to "com.calmdaily.calm_companion.MainActivityAliasMizan",
+            "blue" to "com.calmdaily.calm_companion.MainActivityAliasBlue",
+            "indigo" to "com.calmdaily.calm_companion.MainActivityAliasIndigo",
+            "teal" to "com.calmdaily.calm_companion.MainActivityAliasTeal",
+            "orange" to "com.calmdaily.calm_companion.MainActivityAliasOrange",
+            "red" to "com.calmdaily.calm_companion.MainActivityAliasRed",
+            "silverGray" to "com.calmdaily.calm_companion.MainActivityAliasSilverGray",
+            "brown" to "com.calmdaily.calm_companion.MainActivityAliasBrown"
+        )
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -101,34 +115,64 @@ class MainActivity : FlutterActivity() {
                         MizanWidgetProvider.updateAllWidgets(this)
                         result.success(true)
                     }
+                    "consumePendingWidgetToggles" -> {
+                        result.success(MizanWidgetProvider.consumePendingToggles(this))
+                    }
                     "setAppLimit" -> {
                         val pkg = call.argument<String>("packageName")
                         val mins = call.argument<Int>("limitMinutes") ?: 0
+                        val appName = call.argument<String>("appName")
+                        val mindfulPause = call.argument<Boolean>("mindfulPause") ?: false
+                        val allowExtension = call.argument<Boolean>("allowExtension") ?: true
                         if (pkg != null) {
                             val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            if (mins <= 0) {
-                                prefs.edit().remove("limit_$pkg").apply()
-                            } else {
-                                prefs.edit().putInt("limit_$pkg", mins).apply()
+                            val ed = prefs.edit()
+                            if (appName != null) {
+                                ed.putString("name_$pkg", appName)
                             }
+                            if (mins <= 0) {
+                                ed.remove("limit_$pkg")
+                            } else {
+                                ed.putInt("limit_$pkg", mins)
+                            }
+                            ed.putBoolean("pause_$pkg", mindfulPause)
+                            ed.putBoolean("ext_allow_$pkg", allowExtension)
+                            ed.apply()
+                            WellbeingMonitorService.startIfNeeded(this)
                         }
                         result.success(true)
                     }
                     "setFocusLock" -> {
                         val pkg = call.argument<String>("packageName")
                         val locked = call.argument<Boolean>("locked") ?: false
+                        val appName = call.argument<String>("appName")
                         if (pkg != null) {
                             val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            prefs.edit().putBoolean("lock_$pkg", locked).apply()
+                            val ed = prefs.edit().putBoolean("lock_$pkg", locked)
+                            if (appName != null) {
+                                ed.putString("name_$pkg", appName)
+                            }
+                            ed.apply()
+                            WellbeingMonitorService.startIfNeeded(this)
                         }
                         result.success(true)
                     }
+                    "startWellbeingService" -> {
+                        WellbeingMonitorService.startIfNeeded(this)
+                        result.success(true)
+                    }
+                    "stopWellbeingService" -> {
+                        WellbeingMonitorService.stop(this)
+                        result.success(true)
+                    }
                     "triggerShieldOverlay" -> {
-                        val intent = Intent(this, MainActivity::class.java).apply {
+                        val intent = Intent(this, WellbeingOverlayActivity::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            putExtra("shield_package", call.argument<String>("packageName"))
-                            putExtra("shield_app_name", call.argument<String>("appName"))
-                            putExtra("shield_mode", call.argument<String>("mode"))
+                            putExtra(WellbeingOverlayActivity.EXTRA_PACKAGE, call.argument<String>("packageName") ?: "")
+                            putExtra(WellbeingOverlayActivity.EXTRA_APP_NAME, call.argument<String>("appName") ?: "")
+                            putExtra(WellbeingOverlayActivity.EXTRA_MODE, call.argument<String>("mode") ?: "pause")
+                            putExtra(WellbeingOverlayActivity.EXTRA_CAN_EXTEND, call.argument<Boolean>("canExtend") ?: false)
+                            putExtra(WellbeingOverlayActivity.EXTRA_IS_FOCUS_LOCK, call.argument<Boolean>("isFocusLock") ?: false)
                         }
                         startActivity(intent)
                         result.success(true)
@@ -136,6 +180,99 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, FOCUS_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "startFocusService" -> {
+                        val strictMode = call.argument<String>("strictMode") ?: "flexible"
+                        val phaseTitle = call.argument<String>("phaseTitle") ?: "جلسة تركيز جارية"
+                        FocusForegroundService.start(this, strictMode, phaseTitle)
+                        result.success(true)
+                    }
+                    "stopFocusService" -> {
+                        FocusForegroundService.stop(this)
+                        result.success(true)
+                    }
+                    "scheduleLeaveCheck" -> {
+                        val delayMs = (call.argument<Number>("delayMs")?.toLong()) ?: 5000L
+                        FocusForegroundService.scheduleLeaveAlarm(this, delayMs)
+                        result.success(true)
+                    }
+                    "cancelLeaveCheck" -> {
+                        FocusForegroundService.cancelLeaveAlarm(this)
+                        result.success(true)
+                    }
+                    "consumeNativeFocusFailure" -> {
+                        val prefs = getSharedPreferences(FocusForegroundService.PREFS_NAME, Context.MODE_PRIVATE)
+                        val failed = prefs.getBoolean(FocusForegroundService.KEY_FAILED, false)
+                        val reason = prefs.getString(FocusForegroundService.KEY_FAILED_REASON, null)
+                        if (failed) {
+                            prefs.edit()
+                                .putBoolean(FocusForegroundService.KEY_FAILED, false)
+                                .remove(FocusForegroundService.KEY_FAILED_REASON)
+                                .apply()
+                        }
+                        result.success(
+                            mapOf(
+                                "failed" to failed,
+                                "reason" to (reason ?: "")
+                            )
+                        )
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LAUNCHER_ICON_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getCurrentLauncherIcon" -> {
+                        result.success(getCurrentEnabledAliasKey())
+                    }
+                    "setLauncherIcon" -> {
+                        val themeKey = call.argument<String>("themeKey") ?: "mizan"
+                        result.success(switchLauncherAlias(themeKey))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun getCurrentEnabledAliasKey(): String {
+        val pm = packageManager
+        for ((key, className) in ICON_ALIASES) {
+            val state = pm.getComponentEnabledSetting(ComponentName(this, className))
+            if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                return key
+            }
+        }
+        return "mizan"
+    }
+
+    private fun switchLauncherAlias(themeKey: String): Boolean {
+        val targetClass = ICON_ALIASES[themeKey] ?: ICON_ALIASES["mizan"] ?: return false
+        val pm = packageManager
+        try {
+            // Enable target alias FIRST so the app never has zero enabled launcher aliases
+            pm.setComponentEnabledSetting(
+                ComponentName(this, targetClass),
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP
+            )
+            for ((_, className) in ICON_ALIASES) {
+                if (className != targetClass) {
+                    pm.setComponentEnabledSetting(
+                        ComponentName(this, className),
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                        PackageManager.DONT_KILL_APP
+                    )
+                }
+            }
+            return true
+        } catch (_: Exception) {
+            return false
+        }
     }
 
     private fun hasUsageStatsPermission(): Boolean {

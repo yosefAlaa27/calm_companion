@@ -7,7 +7,10 @@ import '../l10n/app_localizations.dart';
 enum MizanPermission {
   notifications,
   exactAlarms,
+  fullScreenIntent,
   usageAccess,
+  overlayAccess,
+  batteryOptimization,
 }
 
 abstract class PermissionGateway {
@@ -44,10 +47,22 @@ class AndroidPermissionGateway implements PermissionGateway {
           return await Permission.notification.isGranted;
         case MizanPermission.exactAlarms:
           return await Permission.scheduleExactAlarm.isGranted;
+        case MizanPermission.fullScreenIntent:
+          final res = await _wellbeingChannel
+              .invokeMethod<bool>('hasFullScreenIntentPermission');
+          return res ?? true;
         case MizanPermission.usageAccess:
           final res =
               await _wellbeingChannel.invokeMethod<bool>('hasUsagePermission');
           return res ?? false;
+        case MizanPermission.overlayAccess:
+          final res = await _wellbeingChannel
+              .invokeMethod<bool>('hasOverlayPermission');
+          return res ?? false;
+        case MizanPermission.batteryOptimization:
+          final res = await _wellbeingChannel
+              .invokeMethod<bool>('isIgnoringBatteryOptimizations');
+          return res ?? true;
       }
     } catch (e) {
       debugPrint('Permission isGranted error ($permission): $e');
@@ -69,9 +84,20 @@ class AndroidPermissionGateway implements PermissionGateway {
         case MizanPermission.exactAlarms:
           final status = await Permission.scheduleExactAlarm.request();
           return status.isGranted;
+        case MizanPermission.fullScreenIntent:
+          await _wellbeingChannel
+              .invokeMethod('requestFullScreenIntentPermission');
+          return await isGranted(MizanPermission.fullScreenIntent);
         case MizanPermission.usageAccess:
           await _wellbeingChannel.invokeMethod('requestUsagePermission');
           return await isGranted(MizanPermission.usageAccess);
+        case MizanPermission.overlayAccess:
+          await _wellbeingChannel.invokeMethod('requestOverlayPermission');
+          return await isGranted(MizanPermission.overlayAccess);
+        case MizanPermission.batteryOptimization:
+          await _wellbeingChannel
+              .invokeMethod('requestIgnoreBatteryOptimizations');
+          return await isGranted(MizanPermission.batteryOptimization);
       }
     } catch (e) {
       debugPrint('Permission request error ($permission): $e');
@@ -110,8 +136,14 @@ class PermissionService {
           await _gateway.isGranted(MizanPermission.notifications),
       MizanPermission.exactAlarms:
           await _gateway.isGranted(MizanPermission.exactAlarms),
+      MizanPermission.fullScreenIntent:
+          await _gateway.isGranted(MizanPermission.fullScreenIntent),
       MizanPermission.usageAccess:
           await _gateway.isGranted(MizanPermission.usageAccess),
+      MizanPermission.overlayAccess:
+          await _gateway.isGranted(MizanPermission.overlayAccess),
+      MizanPermission.batteryOptimization:
+          await _gateway.isGranted(MizanPermission.batteryOptimization),
     };
   }
 
@@ -137,9 +169,21 @@ class PermissionService {
           'perm_exact_alarms_title',
           'perm_exact_alarms_desc',
         ),
+      MizanPermission.fullScreenIntent => (
+          'perm_fullscreen_intent',
+          'perm_fullscreen_intent_desc',
+        ),
       MizanPermission.usageAccess => (
           'perm_usage_access_title',
           'perm_usage_access_desc',
+        ),
+      MizanPermission.overlayAccess => (
+          'perm_overlay_access',
+          'perm_overlay_access_desc',
+        ),
+      MizanPermission.batteryOptimization => (
+          'perm_battery_opt',
+          'perm_battery_opt_desc',
         ),
     };
 

@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import '../l10n/app_localizations.dart';
 import '../models/habit.dart';
+import '../models/habit_icon_catalog.dart';
 import '../services/permission_service.dart';
 import '../theme/colors.dart';
 import '../widgets/full_screen_alert_dialog.dart';
@@ -39,6 +40,8 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
   late List<int> _specificWeekdays;
   late int _colorValue;
   late int _iconCodePoint;
+  late String _iconKey;
+  int? _accentColor;
   late bool _hasAlert;
   late bool _isFullScreenAlarm;
   late TimeOfDay _alertTime;
@@ -72,6 +75,8 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
     _specificWeekdays = List.from(_currentHabit.specificWeekdays);
     _colorValue = _currentHabit.colorValue;
     _iconCodePoint = _currentHabit.iconCodePoint;
+    _iconKey = _currentHabit.iconKey;
+    _accentColor = _currentHabit.accentColor;
     _hasAlert = _currentHabit.hasAlert;
     _isFullScreenAlarm = _currentHabit.isFullScreenAlarm;
     _alertTime = TimeOfDay(hour: _currentHabit.alertHour, minute: _currentHabit.alertMinute);
@@ -82,18 +87,21 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
   Future<void> _openColorPicker() async {
     final picked = await HabitColorPickerDialog.show(context, _colorValue);
     if (picked != null) {
-      setState(() => _colorValue = picked);
+      setState(() {
+        _colorValue = picked;
+        _accentColor = picked;
+      });
     }
   }
 
   Future<void> _openIconPicker() async {
-    final picked = await HabitIconPickerDialog.show(
+    final picked = await HabitOutlineIconPickerDialog.show(
       context,
-      currentIconCodePoint: _iconCodePoint,
-      habitColorValue: _colorValue,
+      currentIconKey: _iconKey,
+      accentColor: _accentColor,
     );
     if (picked != null) {
-      setState(() => _iconCodePoint = picked);
+      setState(() => _iconKey = picked);
     }
   }
 
@@ -142,6 +150,8 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
           : _currentHabit.title,
       colorValue: _colorValue,
       iconCodePoint: _iconCodePoint,
+      iconKey: _iconKey,
+      accentColor: _accentColor,
     );
     FullScreenAlertDialog.show(
       context,
@@ -170,6 +180,8 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
       specificWeekdays: _specificWeekdays,
       colorValue: _colorValue,
       iconCodePoint: _iconCodePoint,
+      iconKey: _iconKey,
+      accentColor: _accentColor,
       hasAlert: _hasAlert,
       isFullScreenAlarm: _isFullScreenAlarm,
       alertHour: _alertTime.hour,
@@ -605,10 +617,11 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Icon(
-                            // ignore: non_const_argument_for_const_parameter
-                            IconData(_iconCodePoint, fontFamily: 'MaterialIcons'),
+                            HabitIconCatalog.iconForKey(_iconKey),
                             size: 18,
-                            color: activeColor,
+                            color: _accentColor != null
+                                ? Color(_accentColor!)
+                                : Theme.of(context).colorScheme.primary,
                           ),
                         ),
                         const SizedBox(width: 10),

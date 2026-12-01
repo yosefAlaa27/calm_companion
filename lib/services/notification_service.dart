@@ -86,6 +86,8 @@ abstract class NotificationScheduler {
   Future<void> cancel(int id);
 
   Future<List<ScheduledNotificationItem>> pendingRequests();
+
+  Future<String?> getLaunchNotificationPayload() async => null;
 }
 
 class WebNoOpNotificationScheduler implements NotificationScheduler {
@@ -122,6 +124,9 @@ class WebNoOpNotificationScheduler implements NotificationScheduler {
 
   @override
   Future<List<ScheduledNotificationItem>> pendingRequests() async => const [];
+
+  @override
+  Future<String?> getLaunchNotificationPayload() async => null;
 }
 
 class AndroidNotificationScheduler implements NotificationScheduler {
@@ -141,13 +146,19 @@ class AndroidNotificationScheduler implements NotificationScheduler {
   static const List<AndroidNotificationAction> habitActions = [
     AndroidNotificationAction(
       'habit_done',
-      'نعم، تمّت ✓',
+      'تمّت ✓',
       showsUserInterface: false,
       cancelNotification: true,
     ),
     AndroidNotificationAction(
       'habit_later',
-      'لاحقاً',
+      'بعد 15 دقيقة',
+      showsUserInterface: false,
+      cancelNotification: true,
+    ),
+    AndroidNotificationAction(
+      'habit_skip',
+      'تخطّي',
       showsUserInterface: false,
       cancelNotification: true,
     ),
@@ -253,6 +264,15 @@ class AndroidNotificationScheduler implements NotificationScheduler {
   }
 
   @override
+  Future<String?> getLaunchNotificationPayload() async {
+    final details = await _plugin.getNotificationAppLaunchDetails();
+    if (details?.didNotificationLaunchApp == true) {
+      return details?.notificationResponse?.payload;
+    }
+    return null;
+  }
+
+  @override
   Future<List<ScheduledNotificationItem>> pendingRequests() async {
     final pending = await _plugin.pendingNotificationRequests();
     return pending
@@ -285,6 +305,15 @@ class NotificationService {
 
   VoidCallback? onHabitsMutatedByNotification;
   VoidCallback? onOpenTodayRequested;
+  void Function(String habitId, String? dateKey)? onOpenFullScreenHabitAlert;
+
+  ({String habitId, String? dateKey})? _pendingFullScreenAlarm;
+
+  ({String habitId, String? dateKey})? consumePendingFullScreenAlarm() {
+    final p = _pendingFullScreenAlarm;
+    _pendingFullScreenAlarm = null;
+    return p;
+  }
 
   static NotificationScheduler _defaultScheduler() {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
@@ -321,6 +350,10 @@ class NotificationService {
         onForegroundResponse: _handleForegroundResponse,
         onBackgroundResponse: onDidReceiveBackgroundNotificationResponse,
       );
+      final launchPayload = await _scheduler.getLaunchNotificationPayload();
+      if (launchPayload != null && launchPayload.isNotEmpty) {
+        _handlePotentialFullScreenAlarmPayload(launchPayload, fromLaunch: true);
+      }
       _initialized = true;
     } catch (e) {
       debugPrint('NotificationService init error: $e');
@@ -329,7 +362,8 @@ class NotificationService {
 
   Future<void> _handleForegroundResponse(NotificationResponse response) async {
     if (response.actionId == 'habit_done' ||
-        response.actionId == 'habit_later') {
+        response.actionId == 'habit_later' ||
+        response.actionId == 'habit_skip') {
       final prefs = await SharedPreferences.getInstance();
       final res = await applyNotificationAction(
         prefs: prefs,
@@ -360,8 +394,35 @@ class NotificationService {
       return;
     }
 
+    if (_handlePotentialFullScreenAlarmPayload(response.payload)) {
+      return;
+    }
+
     // Tapping notification body opens Today tab.
     onOpenTodayRequested?.call();
+  }
+
+  bool _handlePotentialFullScreenAlarmPayload(
+    String? payload, {
+    bool fromLaunch = false,
+  }) {
+    if (payload == null || payload.isEmpty) return false;
+    try {
+      final decoded = jsonDecode(payload);
+      if (decoded is Map<String, dynamic> && decoded['isAlarm'] == true) {
+        final habitId = decoded['habitId'] as String?;
+        final dateKey = decoded['date'] as String?;
+        if (habitId != null && habitId.isNotEmpty) {
+          if (onOpenFullScreenHabitAlert != null) {
+            onOpenFullScreenHabitAlert!.call(habitId, dateKey);
+          } else if (fromLaunch) {
+            _pendingFullScreenAlarm = (habitId: habitId, dateKey: dateKey);
+          }
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
   }
 
   Future<void> cancelById(int id) async {
@@ -450,8 +511,8 @@ class NotificationService {
     if (!habit.hasAlert) return;
 
     final currentNow = now ?? DateTime.now();
-    final title = habit.title;
-    final body = 'هل أنجزت «${habit.title}»؟';
+    final title = habitNotificationTitle(habit);
+    final body = habitNotificationBody();
 
     try {
       switch (habit.frequencyType) {
@@ -470,6 +531,7 @@ class NotificationService {
             payload: jsonEncode({
               'habitId': habit.id,
               'date': Habit.formatDateKey(next),
+              'isAlarm': habit.isFullScreenAlarm,
             }),
             isAlarm: habit.isFullScreenAlarm,
             matchDateTimeComponents: DateTimeComponents.time,
@@ -493,6 +555,7 @@ class NotificationService {
               payload: jsonEncode({
                 'habitId': habit.id,
                 'date': Habit.formatDateKey(next),
+                'isAlarm': habit.isFullScreenAlarm,
               }),
               isAlarm: habit.isFullScreenAlarm,
               matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
@@ -526,6 +589,7 @@ class NotificationService {
               payload: jsonEncode({
                 'habitId': habit.id,
                 'date': Habit.formatDateKey(target),
+                'isAlarm': habit.isFullScreenAlarm,
               }),
               isAlarm: habit.isFullScreenAlarm,
               withHabitActions: true,
@@ -572,10 +636,14 @@ class NotificationService {
 
       await _scheduler.scheduleZoned(
         id: id,
-        title: habit.title,
-        body: 'هل أنجزت «${habit.title}»؟',
+        title: habitNotificationTitle(habit),
+        body: habitNotificationBody(),
         scheduledLocal: scheduledLocal,
-        payload: jsonEncode({'habitId': habit.id, 'date': dateKey}),
+        payload: jsonEncode({
+          'habitId': habit.id,
+          'date': dateKey,
+          'isAlarm': habit.isFullScreenAlarm,
+        }),
         isAlarm: habit.isFullScreenAlarm,
         withHabitActions: true,
       );

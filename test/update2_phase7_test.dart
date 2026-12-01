@@ -78,6 +78,9 @@ class FakeNotificationScheduler implements NotificationScheduler {
   @override
   Future<List<ScheduledNotificationItem>> pendingRequests() async =>
       scheduled.values.toList();
+
+  @override
+  Future<String?> getLaunchNotificationPayload() async => null;
 }
 
 class FakeAccelerometerSource implements AccelerometerSource {
@@ -514,8 +517,11 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final storage = await StorageService.init();
       expect(storage.loadPaletteId(), MizanPaletteId.mizan);
-      await storage.savePaletteId(MizanPaletteId.midnight);
-      expect(storage.loadPaletteId(), MizanPaletteId.midnight);
+      await storage.savePaletteId(MizanPaletteId.indigo);
+      expect(storage.loadPaletteId(), MizanPaletteId.indigo);
+      expect(MizanPaletteId.fromKey('midnight'), MizanPaletteId.mizan);
+      expect(MizanPaletteId.fromKey('sunset'), MizanPaletteId.mizan);
+      expect(MizanPaletteId.fromKey('rose'), MizanPaletteId.mizan);
     });
 
     test('lib/screens contains no hard-coded Color(0x', () {

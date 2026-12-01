@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/focus_category.dart';
 import '../models/focus_session.dart';
 import '../models/focus_settings.dart';
@@ -33,6 +35,8 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   static const Duration faceDownHoldDuration = Duration(seconds: 1);
   static const Duration faceUpDebounceDuration = Duration(milliseconds: 300);
   static const Duration leaveGraceDuration = Duration(seconds: 5);
+  static const MethodChannel _focusChannel =
+      MethodChannel('com.calmdaily.mizan/focus');
 
   final StorageService storageService;
   final ClockNow _now;
@@ -73,6 +77,8 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   int _warningRemainingSec = 5;
   bool _simulatedFaceDown = false;
   String? _lastResetMessage;
+  String? _failedReason;
+  int? _failedAwaySec;
 
   FocusController(
     this.storageService, {
@@ -162,6 +168,12 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
 
+      if (_isRunning && isStrictModeActive) {
+        // App was killed/swiped away while a strict-mode focus session was active
+        _resetDueToInterruption(reason: 'killed');
+        return;
+      }
+
       if (_isRunning && _startedAt != null) {
         if (_phaseType == FocusPhaseType.focus &&
             _settings.strictMode == FocusStrictMode.faceDown) {
@@ -170,11 +182,13 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
         }
         _startTicker();
         _syncWakelock();
+        _nativeStartService();
         _evaluateTick();
       }
     } else {
       _plannedSec = _plannedForPhase(_phaseType);
     }
+    _checkNativeFailureOnResumeOrLaunch();
   }
 
   @override
@@ -213,6 +227,18 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   bool get isAccelerometerSupported => _accelerometer.isSupported;
   bool get simulatedFaceDown => _simulatedFaceDown;
   String? get lastResetMessage => _lastResetMessage;
+  bool get isFailed => _failedReason != null;
+  String? get failedReason => _failedReason;
+  int? get failedAwaySec => _failedAwaySec;
+
+  void dismissFailure() {
+    if (_failedReason != null || _lastResetMessage != null) {
+      _failedReason = null;
+      _failedAwaySec = null;
+      _lastResetMessage = null;
+      notifyListeners();
+    }
+  }
 
   int get interruptionsCount =>
       storageService.loadFocusInterruptions().length;
@@ -293,9 +319,10 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
       if (_isRunning && isStrictModeActive) {
         _leftAt = _now();
         _persistRunningState();
+        _nativeScheduleLeaveCheck(leaveGraceDuration);
         _showStayInAppWarning(
           title: 'تنبيه التركيز',
-          body: 'ارجع للتطبيق خلال 5 ثوانٍ وإلا سيُعاد ضبط المؤقت',
+          body: 'ارجع للتطبيق خلال 5 ثوانٍ وإلا ستفشل الجلسة',
         );
       }
       return;
@@ -303,6 +330,8 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
 
     if (state == AppLifecycleState.resumed) {
       _cancelStayInAppWarning();
+      _nativeCancelLeaveCheck();
+      _checkNativeFailureOnResumeOrLaunch();
       if (_leftAt != null) {
         final away = _now().difference(_leftAt!);
         _leftAt = null;
@@ -323,6 +352,8 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   void start() {
     if (_isRunning) return;
     _lastResetMessage = null;
+    _failedReason = null;
+    _failedAwaySec = null;
 
     if (isFocusPhase && _settings.strictMode == FocusStrictMode.faceDown) {
       if (_faceDownState == FaceDownState.idle) {
@@ -331,6 +362,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
         _faceUpSince = null;
         _subscribeAccelerometer();
         _syncWakelock();
+        _nativeStartService();
         if (_simulatedFaceDown) {
           _processAccelerometerSample(const AccelerometerSample(0, 0, -9.8));
         }
@@ -359,6 +391,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
     }
     _startTicker();
     _syncWakelock();
+    _nativeStartService();
     _scheduleFlexibleEndIfNeeded();
     _persistRunningState();
     notifyListeners();
@@ -378,6 +411,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
       _faceDownState = FaceDownState.idle;
     }
     _cancelFocusEnd();
+    _nativeStopService();
     _syncWakelock();
     _persistRunningState();
     notifyListeners();
@@ -403,6 +437,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
     _plannedSec = _plannedForPhase(_phaseType);
     _cancelFocusEnd();
     _cancelStayInAppWarning();
+    _nativeStopService();
     _syncWakelock();
     storageService.clearFocusRunningState();
     notifyListeners();
@@ -441,13 +476,18 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
       _faceDownState = FaceDownState.idle;
     }
 
+    _failedReason = reason;
+    _failedAwaySec = awaySeconds;
     if (reason == 'left_app' && awaySeconds != null) {
       _lastResetMessage =
-          'تم إعادة ضبط المؤقت لأنك غادرت التطبيق $awaySeconds ثانية';
+          'فشلت الجلسة لأنك غادرت التطبيق $awaySeconds ثانية';
     } else if (reason == 'lifted') {
-      _lastResetMessage = 'تم إعادة ضبط المؤقت لأنك رفعت الهاتف';
+      _lastResetMessage = 'فشلت الجلسة لأنك رفعت الهاتف لأكثر من 5 ثوانٍ';
+    } else if (reason == 'killed') {
+      _lastResetMessage = 'فشلت الجلسة لأنه تم إغلاق التطبيق أثناء الوضع الصارم';
     }
 
+    _nativeStopService();
     storageService.clearFocusRunningState();
     storageService.recordFocusInterruption(reason);
     _syncWakelock();
@@ -814,5 +854,55 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
       'accumulatedPausedMs': _accumulatedPausedMs,
       'zeroAlertPlayed': _zeroAlertPlayed,
     });
+  }
+
+  bool get _isAndroidNative =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  Future<void> _nativeStartService() async {
+    if (!_isAndroidNative) return;
+    try {
+      await _focusChannel.invokeMethod('startFocusService', {
+        'strictMode': _settings.strictMode.name,
+        'phaseTitle': selectedCategoryName,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _nativeStopService() async {
+    if (!_isAndroidNative) return;
+    try {
+      await _focusChannel.invokeMethod('stopFocusService');
+    } catch (_) {}
+  }
+
+  Future<void> _nativeScheduleLeaveCheck(Duration delay) async {
+    if (!_isAndroidNative) return;
+    try {
+      await _focusChannel.invokeMethod('scheduleLeaveCheck', {
+        'delayMs': delay.inMilliseconds,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _nativeCancelLeaveCheck() async {
+    if (!_isAndroidNative) return;
+    try {
+      await _focusChannel.invokeMethod('cancelLeaveCheck');
+    } catch (_) {}
+  }
+
+  Future<void> _checkNativeFailureOnResumeOrLaunch() async {
+    if (!_isAndroidNative) return;
+    try {
+      final res =
+          await _focusChannel.invokeMapMethod<String, dynamic>('consumeNativeFocusFailure');
+      if (res != null && res['failed'] == true && _isRunning && isStrictModeActive) {
+        final reason = (res['reason'] as String?)?.isNotEmpty == true
+            ? res['reason'] as String
+            : 'left_app';
+        _resetDueToInterruption(reason: reason);
+      }
+    } catch (_) {}
   }
 }

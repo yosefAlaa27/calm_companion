@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../models/habit.dart';
+import '../models/habit_icon_catalog.dart';
 import '../services/permission_service.dart';
 import '../theme/colors.dart';
 import '../widgets/full_screen_alert_dialog.dart';
@@ -34,6 +35,8 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
   late List<int> _specificWeekdays;
   late int _colorValue;
   late int _iconCodePoint;
+  late String _iconKey;
+  int? _accentColor;
   late bool _hasAlert;
   late bool _isFullScreenAlarm;
   late TimeOfDay _alertTime;
@@ -60,6 +63,8 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
     _specificWeekdays = h != null ? List.from(h.specificWeekdays) : [1, 2, 3, 4, 5, 6, 7];
     _colorValue = h?.colorValue ?? 0xFF6F69AF;
     _iconCodePoint = h?.iconCodePoint ?? Icons.spa_rounded.codePoint;
+    _iconKey = h?.iconKey ?? HabitIconCatalog.defaultIconKey;
+    _accentColor = h?.accentColor;
     _hasAlert = h?.hasAlert ?? false;
     _isFullScreenAlarm = h?.isFullScreenAlarm ?? false;
     _alertTime = h != null
@@ -111,18 +116,21 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
   Future<void> _openColorPicker() async {
     final picked = await HabitColorPickerDialog.show(context, _colorValue);
     if (picked != null) {
-      setState(() => _colorValue = picked);
+      setState(() {
+        _colorValue = picked;
+        _accentColor = picked;
+      });
     }
   }
 
   Future<void> _openIconPicker() async {
-    final picked = await HabitIconPickerDialog.show(
+    final picked = await HabitOutlineIconPickerDialog.show(
       context,
-      currentIconCodePoint: _iconCodePoint,
-      habitColorValue: _colorValue,
+      currentIconKey: _iconKey,
+      accentColor: _accentColor,
     );
     if (picked != null) {
-      setState(() => _iconCodePoint = picked);
+      setState(() => _iconKey = picked);
     }
   }
 
@@ -134,6 +142,8 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
           : 'Mizan 360 Alert Preview',
       colorValue: _colorValue,
       iconCodePoint: _iconCodePoint,
+      iconKey: _iconKey,
+      accentColor: _accentColor,
     );
     FullScreenAlertDialog.show(
       context,
@@ -167,8 +177,11 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
       repeatInterval: parsedInterval,
       startDate: _startDate,
       specificWeekdays: _specificWeekdays,
-      colorValue: _colorValue,
+      colorValue: _accentColor ?? _colorValue,
       iconCodePoint: _iconCodePoint,
+      iconKey: _iconKey,
+      accentColor: _accentColor,
+      emoji: widget.habit?.emoji ?? '✅',
       hasAlert: _hasAlert,
       isFullScreenAlarm: _isFullScreenAlarm,
       alertHour: _alertTime.hour,
@@ -291,17 +304,19 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
                       child: Row(
                         children: [
                           Container(
-                            width: 28,
-                            height: 28,
+                            width: 30,
+                            height: 30,
+                            alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              color: activeColor.withValues(alpha: 0.18),
+                              color: activeColor.withValues(alpha: 0.16),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Icon(
-                              // ignore: non_const_argument_for_const_parameter
-                              IconData(_iconCodePoint, fontFamily: 'MaterialIcons'),
-                              size: 18,
-                              color: activeColor,
+                              HabitIconCatalog.iconForKey(_iconKey),
+                              size: 19,
+                              color: _accentColor != null
+                                  ? Color(_accentColor!)
+                                  : Theme.of(context).colorScheme.primary,
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -310,11 +325,15 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  l10n.translate('pick_icon'),
+                                  l10n.locale.languageCode == 'ar'
+                                      ? 'اختر الأيقونة'
+                                      : 'Choose Icon',
                                   style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                                 ),
                                 Text(
-                                  l10n.translate('search_50_icons'),
+                                  l10n.locale.languageCode == 'ar'
+                                      ? '50 أيقونة مصنّفة'
+                                      : '50 grouped icons',
                                   style: TextStyle(
                                     fontSize: 10.5,
                                     color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
@@ -735,15 +754,33 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
                       onPressed: _pickAlertTime,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ChoiceChip(
-                      label: Text(_isFullScreenAlarm ? l10n.translate('alert_alarm') : l10n.translate('alert_notification')),
-                      selected: _isFullScreenAlarm,
-                      onSelected: (s) => setState(() => _isFullScreenAlarm = s),
-                    ),
-                  ),
                 ],
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  l10n.locale.languageCode == 'ar'
+                      ? 'تنبيه بملء الشاشة'
+                      : 'Full-screen alert',
+                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  l10n.locale.languageCode == 'ar'
+                      ? 'يظهر كمنبّه كامل حتى عند قفل الهاتف'
+                      : 'Shows full-screen even on the lock screen',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                value: _isFullScreenAlarm,
+                onChanged: (s) async {
+                  setState(() => _isFullScreenAlarm = s);
+                  if (s && context.mounted) {
+                    await PermissionService.instance
+                        .requestWithExplanationIfNeeded(
+                      context,
+                      MizanPermission.fullScreenIntent,
+                    );
+                  }
+                },
               ),
               if (_isFullScreenAlarm) ...[
                 const SizedBox(height: 8),

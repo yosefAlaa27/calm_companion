@@ -17,12 +17,17 @@ class WellbeingService {
 
   final SharedPreferences _prefs;
 
+  /// Optional hook invoked after local wellbeing mutations so [CloudSyncService]
+  /// can push updates to Firestore without blocking the UI.
+  VoidCallback? onDataChanged;
+
   WellbeingService(this._prefs);
 
   String get _userPrefix => _prefs.getString('active_prefix') ?? 'guest_';
+  String _wk(String baseKey) => '$_userPrefix$baseKey';
 
   Set<String> loadExcludedPackages() {
-    final list = _prefs.getStringList('$_userPrefix$_keyExcludedPackages');
+    final list = _prefs.getStringList(_wk(_keyExcludedPackages));
     return list != null ? list.toSet() : {};
   }
 
@@ -33,18 +38,88 @@ class WellbeingService {
     final set = loadExcludedPackages();
     set.add(packageName);
     await _prefs.setStringList(
-      '$_userPrefix$_keyExcludedPackages',
+      _wk(_keyExcludedPackages),
       set.toList(),
     );
+    await saveLimit(packageName, 0);
+    await toggleFocusLock(packageName, false);
+    onDataChanged?.call();
   }
 
   Future<void> restorePackage(String packageName) async {
     final set = loadExcludedPackages();
     set.remove(packageName);
     await _prefs.setStringList(
-      '$_userPrefix$_keyExcludedPackages',
+      _wk(_keyExcludedPackages),
       set.toList(),
     );
+    onDataChanged?.call();
+  }
+
+  Future<void> migrateGuestToUser(String uid) async {
+    final targetPrefix = 'u_${uid}_';
+    for (final base in [
+      _keyAppLimits,
+      _keyFocusLocks,
+      _keyProtectionModes,
+      _keyPauseSeconds,
+      _keyExcludedPackages,
+    ]) {
+      final guestKey = 'guest_$base';
+      final userKey = '$targetPrefix$base';
+      if (!_prefs.containsKey(guestKey)) continue;
+      final val = _prefs.get(guestKey);
+      if (val is String) {
+        await _prefs.setString(userKey, val);
+      } else if (val is List<String>) {
+        await _prefs.setStringList(userKey, val);
+      }
+    }
+  }
+
+  Map<String, dynamic> exportUserSettings() => {
+        'appLimits': _loadSavedLimits(),
+        'focusLocks': _loadSavedLocks().toList(),
+        'protectionModes': _loadProtectionModes(),
+        'pauseSeconds': _loadPauseSeconds(),
+        'excludedPackages': loadExcludedPackages().toList(),
+      };
+
+  Future<void> importUserSettings(Map<String, dynamic> data) async {
+    if (data['appLimits'] is Map) {
+      await _prefs.setString(
+        _wk(_keyAppLimits),
+        jsonEncode(data['appLimits']),
+      );
+    }
+    if (data['focusLocks'] is List) {
+      await _prefs.setStringList(
+        _wk(_keyFocusLocks),
+        (data['focusLocks'] as List<dynamic>)
+            .map((e) => e.toString())
+            .toList(),
+      );
+    }
+    if (data['protectionModes'] is Map) {
+      await _prefs.setString(
+        _wk(_keyProtectionModes),
+        jsonEncode(data['protectionModes']),
+      );
+    }
+    if (data['pauseSeconds'] is Map) {
+      await _prefs.setString(
+        _wk(_keyPauseSeconds),
+        jsonEncode(data['pauseSeconds']),
+      );
+    }
+    if (data['excludedPackages'] is List) {
+      await _prefs.setStringList(
+        _wk(_keyExcludedPackages),
+        (data['excludedPackages'] as List<dynamic>)
+            .map((e) => e.toString())
+            .toList(),
+      );
+    }
   }
 
   static Future<WellbeingService> init() async {
@@ -159,23 +234,33 @@ class WellbeingService {
     }
   }
 
-  Map<String, int> _loadSavedLimits() => _loadSavedIntMap(_keyAppLimits);
-  Map<String, int> _loadPauseSeconds() => _loadSavedIntMap(_keyPauseSeconds);
+  Map<String, int> _loadSavedLimits() => _loadSavedIntMap(_wk(_keyAppLimits));
+  Map<String, int> _loadPauseSeconds() => _loadSavedIntMap(_wk(_keyPauseSeconds));
 
-  Future<void> saveLimit(String packageName, int limitMinutes) async {
+  Future<void> saveLimit(
+    String packageName,
+    int limitMinutes, {
+    String? appName,
+    bool mindfulPause = false,
+    bool allowExtension = true,
+  }) async {
     final limits = _loadSavedLimits();
     if (limitMinutes <= 0) {
       limits.remove(packageName);
     } else {
       limits[packageName] = limitMinutes;
     }
-    await _prefs.setString(_keyAppLimits, jsonEncode(limits));
+    await _prefs.setString(_wk(_keyAppLimits), jsonEncode(limits));
+    onDataChanged?.call();
 
     if (isAndroidNative) {
       try {
         await _channel.invokeMethod('setAppLimit', {
           'packageName': packageName,
           'limitMinutes': limitMinutes,
+          'appName': ?appName,
+          'mindfulPause': mindfulPause,
+          'allowExtension': allowExtension,
         });
       } catch (e) {
         debugPrint('MethodChannel: $e');
@@ -183,14 +268,58 @@ class WellbeingService {
     }
   }
 
+  static const String _keyAllowExtensions = 'mizan_app_allow_ext_v1';
+
+  Map<String, bool> _loadAllowExtensions() {
+    final raw = _prefs.getString(_wk(_keyAllowExtensions));
+    if (raw == null) return {};
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      return decoded.map((k, v) => MapEntry(k, v == true));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  bool isExtensionAllowed(String packageName) =>
+      _loadAllowExtensions()[packageName] ?? true;
+
+  Future<void> saveAppRule({
+    required String packageName,
+    required String appName,
+    required int limitMinutes,
+    required int pauseSeconds,
+    required bool focusLocked,
+    required ProtectionMode mode,
+    required bool allowExtension,
+  }) async {
+    final extMap = _loadAllowExtensions();
+    extMap[packageName] = allowExtension;
+    await _prefs.setString(_wk(_keyAllowExtensions), jsonEncode(extMap));
+
+    await savePauseSeconds(packageName, pauseSeconds);
+    await saveProtectionMode(packageName, mode);
+    final mindfulPause = mode == ProtectionMode.mindfulPause ||
+        mode == ProtectionMode.both;
+    await saveLimit(
+      packageName,
+      limitMinutes,
+      appName: appName,
+      mindfulPause: mindfulPause,
+      allowExtension: allowExtension,
+    );
+    await toggleFocusLock(packageName, focusLocked);
+  }
+
   Future<void> savePauseSeconds(String packageName, int seconds) async {
     final map = _loadPauseSeconds();
     map[packageName] = seconds.clamp(1, 120);
-    await _prefs.setString(_keyPauseSeconds, jsonEncode(map));
+    await _prefs.setString(_wk(_keyPauseSeconds), jsonEncode(map));
+    onDataChanged?.call();
   }
 
   Set<String> _loadSavedLocks() {
-    final list = _prefs.getStringList(_keyFocusLocks);
+    final list = _prefs.getStringList(_wk(_keyFocusLocks));
     return list != null ? list.toSet() : {};
   }
 
@@ -201,7 +330,8 @@ class WellbeingService {
     } else {
       locks.remove(packageName);
     }
-    await _prefs.setStringList(_keyFocusLocks, locks.toList());
+    await _prefs.setStringList(_wk(_keyFocusLocks), locks.toList());
+    onDataChanged?.call();
 
     if (isAndroidNative) {
       try {
@@ -216,7 +346,7 @@ class WellbeingService {
   }
 
   Map<String, String> _loadProtectionModes() {
-    final raw = _prefs.getString(_keyProtectionModes);
+    final raw = _prefs.getString(_wk(_keyProtectionModes));
     if (raw == null) return {};
     try {
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
@@ -229,7 +359,8 @@ class WellbeingService {
   Future<void> saveProtectionMode(String packageName, ProtectionMode mode) async {
     final modes = _loadProtectionModes();
     modes[packageName] = mode.name;
-    await _prefs.setString(_keyProtectionModes, jsonEncode(modes));
+    await _prefs.setString(_wk(_keyProtectionModes), jsonEncode(modes));
+    onDataChanged?.call();
   }
 
   List<AppUsageInfo> _webFallbackApps() {

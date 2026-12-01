@@ -4,7 +4,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'l10n/app_localizations.dart';
 import 'screens/main_navigation_shell.dart';
 import 'services/auth_service.dart';
+import 'services/cloud_sync_service.dart';
 import 'services/focus_controller.dart';
+import 'services/launcher_icon_service.dart';
 import 'services/notification_service.dart';
 import 'services/storage_service.dart';
 import 'services/wellbeing_service.dart';
@@ -24,16 +26,24 @@ void main() async {
   final authRepository = FirebaseAuthRepository();
   await authRepository.init();
   await storageService.setCurrentUserUid(authRepository.currentUser?.uid);
+  final cloudSyncService = CloudSyncService(
+    storage: storageService,
+    wellbeing: wellbeingService,
+  );
+  await cloudSyncService.init();
+  cloudSyncService.attachAutoPush();
   final focusController = FocusController(storageService);
 
   final initialThemeMode = storageService.loadThemeMode();
   final initialLocale = storageService.loadLocale();
   final initialPaletteId = storageService.loadPaletteId();
+  await LauncherIconService.instance.syncLauncherIconIfNeeded(initialPaletteId);
 
   runApp(Mizan360App(
     storageService: storageService,
     wellbeingService: wellbeingService,
     authRepository: authRepository,
+    cloudSyncService: cloudSyncService,
     focusController: focusController,
     initialThemeMode: initialThemeMode,
     initialLocale: initialLocale,
@@ -45,6 +55,7 @@ class Mizan360App extends StatefulWidget {
   final StorageService storageService;
   final WellbeingService wellbeingService;
   final AuthRepository? authRepository;
+  final CloudSyncService? cloudSyncService;
   final FocusController? focusController;
   final ThemeMode initialThemeMode;
   final Locale initialLocale;
@@ -55,6 +66,7 @@ class Mizan360App extends StatefulWidget {
     required this.storageService,
     required this.wellbeingService,
     this.authRepository,
+    this.cloudSyncService,
     this.focusController,
     required this.initialThemeMode,
     required this.initialLocale,
@@ -127,6 +139,7 @@ class _Mizan360AppState extends State<Mizan360App> {
                     storageService: widget.storageService,
                     wellbeingService: widget.wellbeingService,
                     authRepository: _authRepository,
+                    cloudSyncService: widget.cloudSyncService,
                     focusController: _focusController,
                     themeModeNotifier: _themeModeNotifier,
                     localeNotifier: _localeNotifier,

@@ -398,6 +398,14 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
               ),
             ),
             const SizedBox(height: 10),
+            _WidgetColorSelector(
+              selectedColor: widget.storageService.loadWidgetColor(),
+              onSelected: (key) async {
+                await widget.storageService.saveWidgetColor(key);
+                if (mounted) setState(() {});
+              },
+            ),
+            const SizedBox(height: 12),
             _HomeWidgetPreviewCard(storageService: widget.storageService),
             const SizedBox(height: 24),
           ],
@@ -406,6 +414,65 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
     );
 
     return PhoneFrame(child: content);
+  }
+}
+
+class _WidgetColorSelector extends StatelessWidget {
+  final String selectedColor;
+  final ValueChanged<String> onSelected;
+
+  const _WidgetColorSelector({
+    required this.selectedColor,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final options = [
+      ('black', 'أسود', MizanTokens.widgetBlackBg),
+      ('darkBlue', 'أزرق غامق', MizanTokens.widgetDarkBlueBg),
+      ('lightBlue', 'أزرق فاتح', MizanTokens.widgetLightBlueBg),
+    ];
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'لون الويدجت',
+              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: options.map((opt) {
+                final (key, label, swatch) = opt;
+                final selected = selectedColor == key;
+                return ChoiceChip(
+                  selected: selected,
+                  avatar: Container(
+                    width: 14,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      color: swatch,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.outline,
+                      ),
+                    ),
+                  ),
+                  label: Text(label),
+                  onSelected: (_) => onSelected(key),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -423,15 +490,30 @@ class _HomeWidgetPreviewCardState extends State<_HomeWidgetPreviewCard> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colorKey = widget.storageService.loadWidgetColor();
+    final isLight = colorKey == 'lightBlue';
+    final bgColor = switch (colorKey) {
+      'darkBlue' => MizanTokens.widgetDarkBlueBg,
+      'lightBlue' => MizanTokens.widgetLightBlueBg,
+      _ => MizanTokens.widgetBlackBg,
+    };
+    final pillColor = switch (colorKey) {
+      'darkBlue' => MizanTokens.widgetDarkBluePill,
+      'lightBlue' => MizanTokens.widgetLightBluePill,
+      _ => MizanTokens.widgetBlackPill,
+    };
+    final fgColor = isLight ? MizanTokens.widgetLightBlueText : MizanTokens.widgetWhite;
+    final activePillBg = fgColor.withValues(alpha: 0.16);
+
     final today = DateTime.now();
+    final startOfWeek = widget.storageService.loadStartOfWeek();
     final habits = widget.storageService
         .loadHabits()
-        .where((h) => h.isScheduledFor(today))
+        .where((h) => h.isScheduledFor(today, startOfWeek: startOfWeek))
         .where((h) => _selectedPeriod == null || h.periods.contains(_selectedPeriod))
         .toList();
 
-    Widget periodCircle(HabitPeriod period, Color color, IconData icon) {
+    Widget periodButton(HabitPeriod period, IconData icon) {
       final active = _selectedPeriod == period;
       return InkWell(
         onTap: () {
@@ -439,116 +521,154 @@ class _HomeWidgetPreviewCardState extends State<_HomeWidgetPreviewCard> {
             _selectedPeriod = active ? null : period;
           });
         },
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(14),
         child: Container(
           width: 30,
           height: 30,
           decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: color,
-            boxShadow: [
-              BoxShadow(
-                color: color.withValues(alpha: active ? 0.65 : 0.35),
-                blurRadius: active ? 10 : 6,
-                spreadRadius: active ? 2 : 0,
-              ),
-            ],
-            border: active
-                ? Border.all(color: scheme.onPrimary, width: 2)
-                : null,
+            color: active ? activePillBg : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
           ),
-          child: Icon(icon, size: 16, color: scheme.onPrimary),
+          child: Icon(
+            icon,
+            size: 17,
+            color: fgColor.withValues(alpha: active ? 1.0 : 0.45),
+          ),
         ),
       );
     }
 
     return Center(
       child: Container(
-        width: 220,
-        height: 190,
-        padding: const EdgeInsets.all(10),
+        width: 240,
+        height: 210,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
-          color: scheme.surfaceContainer,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: scheme.outline),
+          color: bgColor,
+          borderRadius: BorderRadius.circular(28),
         ),
         child: Column(
           children: [
             Row(
               children: [
-                periodCircle(HabitPeriod.morning, MizanColors.starGold, Icons.wb_sunny_rounded),
-                const SizedBox(width: 6),
-                periodCircle(HabitPeriod.afternoon, MizanTokens.info, Icons.wb_twilight_rounded),
-                const SizedBox(width: 6),
-                periodCircle(HabitPeriod.evening, MizanColors.primaryLavender, Icons.nights_stay_rounded),
+                periodButton(HabitPeriod.morning, Icons.wb_sunny_outlined),
+                const SizedBox(width: 4),
+                periodButton(HabitPeriod.afternoon, Icons.coffee_outlined),
+                const SizedBox(width: 4),
+                periodButton(HabitPeriod.evening, Icons.nightlight_outlined),
                 const Spacer(),
                 IconButton(
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  icon: Icon(
+                    Icons.refresh_rounded,
+                    size: 18,
+                    color: fgColor.withValues(alpha: 0.72),
+                  ),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                   onPressed: () => setState(() {}),
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Expanded(
-              child: Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: scheme.outlineVariant),
-                ),
-                child: habits.isEmpty
-                    ? Center(
-                        child: Text(
-                          'لا توجد عادات',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: scheme.onSurfaceVariant,
-                          ),
+              child: habits.isEmpty
+                  ? Center(
+                      child: Text(
+                        'لا توجد عادات اليوم',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: fgColor.withValues(alpha: 0.6),
                         ),
-                      )
-                    : ListView.builder(
-                        itemCount: habits.length,
-                        itemBuilder: (ctx, idx) {
-                          final h = habits[idx];
-                          final done = h.isCompletedOn(today);
-                          return InkWell(
-                            onTap: () async {
-                              await widget.storageService.toggleHabitForDate(h.id, today);
-                              if (mounted) setState(() {});
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    done
-                                        ? Icons.check_circle_rounded
-                                        : Icons.radio_button_unchecked_rounded,
-                                    size: 16,
-                                    color: done ? scheme.secondary : scheme.primary,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      h.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        decoration: done ? TextDecoration.lineThrough : null,
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: habits.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 6),
+                      itemBuilder: (ctx, idx) {
+                        final h = habits[idx];
+                        final done = h.isCompletedOn(today);
+                        final streak = calculateHabitStreak(
+                          h,
+                          asOf: today,
+                          startOfWeek: startOfWeek,
+                        );
+                        return Row(
+                          children: [
+                            Icon(
+                              h.icon,
+                              size: 17,
+                              color: h.effectiveAccentColor(
+                                isLight
+                                    ? MizanTokens.widgetLightBlueText
+                                    : Theme.of(context).colorScheme.primary,
                               ),
                             ),
-                          );
-                        },
-                      ),
-              ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                h.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: fgColor,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: pillColor,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                '🔥 $streak',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: fgColor,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            InkWell(
+                              onTap: () async {
+                                await widget.storageService
+                                    .toggleHabitForDate(h.id, today);
+                                if (mounted) setState(() {});
+                              },
+                              borderRadius: BorderRadius.circular(6),
+                              child: Container(
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  color: done
+                                      ? MizanTokens.widgetGreen
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: MizanTokens.widgetGreen,
+                                    width: 2,
+                                  ),
+                                ),
+                                child: done
+                                    ? const Icon(
+                                        Icons.check_rounded,
+                                        size: 14,
+                                        color: MizanTokens.widgetWhite,
+                                      )
+                                    : null,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
             ),
           ],
         ),
