@@ -2,16 +2,19 @@ import 'package:flutter/material.dart';
 
 enum MizanPaletteId {
   mizan,
-  oceanWhite,
-  emeraldWhite,
-  forest,
-  midnight;
+  blue,
+  indigo,
+  teal,
+  orange,
+  red,
+  silverGray,
+  brown;
 
   static MizanPaletteId fromKey(String? key) {
     for (final p in MizanPaletteId.values) {
       if (p.name == key) return p;
     }
-    // Silently fall back to default if a removed palette (e.g. sunset, rose) was saved.
+    // Silently fall back to default if a removed/unknown palette was saved.
     return MizanPaletteId.mizan;
   }
 }
@@ -44,6 +47,7 @@ class MizanPalette {
   final MizanPaletteId id;
   final String nameAr;
   final String nameEn;
+  final List<Color> iconGradient;
   final MizanPaletteColors light;
   final MizanPaletteColors dark;
 
@@ -51,6 +55,7 @@ class MizanPalette {
     required this.id,
     required this.nameAr,
     required this.nameEn,
+    required this.iconGradient,
     required this.light,
     required this.dark,
   });
@@ -62,178 +67,277 @@ class MizanPalette {
 /// Unified Design Tokens for Mizan 360.
 /// All body text pairs maintain >= 4.5:1 WCAG contrast on their respective surfaces.
 class MizanTokens {
-  // Spacing scale
   static const double spaceXs = 4;
   static const double spaceSm = 8;
   static const double spaceMd = 14;
   static const double spaceLg = 18;
   static const double spaceXl = 24;
 
-  // Radii scale
   static const double radiusSm = 10;
   static const double radiusMd = 14;
   static const double radiusLg = 18;
   static const double radiusXl = 24;
 
-  // Brand / Semantic vibrant non-neon colors
-  static const Color primary = Color(0xFF5B4BDB);
-  static const Color primaryDark = Color(0xFF8C82F0);
-  static const Color secondary = Color(0xFF1E8E5A);
-  static const Color secondaryDark = Color(0xFF4DC48B);
-  static const Color warning = Color(0xFFD48806);
-  static const Color danger = Color(0xFFD94F30);
-  static const Color info = Color(0xFF0E8A9D);
+  static const Color primary = Color(0xFF6200EA);
+  static const Color primaryDark = Color(0xFFB388FF);
+  static const Color secondary = Color(0xFF7C3AED);
+  static const Color secondaryDark = Color(0xFFD0B3FF);
+  static const Color warning = Color(0xFFD97706);
+  static const Color danger = Color(0xFFD91E18);
+  static const Color info = Color(0xFF155EEF);
 
-  // Light surfaces & high-contrast text (>= 4.5:1)
-  static const Color bgLight = Color(0xFFF7F8FA);
-  static const Color surfaceLight = Color(0xFFEFF1F5);
+  static const Color bgLight = Color(0xFFF6F2FF);
+  static const Color surfaceLight = Color(0xFFEDE5FF);
   static const Color cardLight = Color(0xFFFFFFFF);
-  static const Color borderLight = Color(0xFFE5E8ED);
-  static const Color textPrimaryLight = Color(0xFF1B2126);
-  static const Color textSecondaryLight = Color(0xFF47535E);
+  static const Color borderLight = Color(0xFFD5C4FF);
+  static const Color textPrimaryLight = Color(0xFF1E1B2E);
+  static const Color textSecondaryLight = Color(0xFF4C4568);
 
-  // Dark surfaces & high-contrast text (>= 4.5:1)
-  static const Color bgDark = Color(0xFF0F131A);
-  static const Color surfaceDark = Color(0xFF161C26);
-  static const Color cardDark = Color(0xFF1B2330);
-  static const Color borderDark = Color(0xFF283446);
-  static const Color textPrimaryDark = Color(0xFFEFF3F8);
-  static const Color textSecondaryDark = Color(0xFFAEC0D4);
+  static const Color bgDark = Color(0xFF100E18);
+  static const Color surfaceDark = Color(0xFF181424);
+  static const Color cardDark = Color(0xFF1E1A2E);
+  static const Color borderDark = Color(0xFF312A4A);
+  static const Color textPrimaryDark = Color(0xFFF3F0FA);
+  static const Color textSecondaryDark = Color(0xFFD0B3FF);
+
+  // Home Widget Theme Colors
+  static const Color widgetBlackBg = Color(0xFF1C1C1E);
+  static const Color widgetBlackPill = Color(0xFF2C2C2E);
+  static const Color widgetDarkBlueBg = Color(0xFF0F1B33);
+  static const Color widgetDarkBluePill = Color(0xFF1A2B4C);
+  static const Color widgetLightBlueBg = Color(0xFFDCEBFF);
+  static const Color widgetLightBluePill = Color(0xFFC2DAFA);
+  static const Color widgetLightBlueText = Color(0xFF0F172A);
+  static const Color widgetGreen = Color(0xFF22C55E);
+  static const Color widgetWhite = Color(0xFFFFFFFF);
+
+  // Today Week Strip Neutral Circle
+  static const Color statusNeutralLight = Color(0xFFE2E8F0);
+  static const Color statusNeutralDark = Color(0xFF334155);
 
   static const List<MizanPalette> palettes = [
     MizanPalette(
       id: MizanPaletteId.mizan,
-      nameAr: 'ميزان',
-      nameEn: 'Mizan',
+      nameAr: 'بنفسجي',
+      nameEn: 'Purple',
+      iconGradient: [Color(0xFF3B0764), Color(0xFF6200EA), Color(0xFFB388FF)],
       light: MizanPaletteColors(
-        primary: Color(0xFF5B4BDB),
-        accent: Color(0xFF1E8E5A),
-        bg: Color(0xFFF7F8FA),
-        surface: Color(0xFFEFF1F5),
+        primary: Color(0xFF6200EA),
+        accent: Color(0xFF7C3AED),
+        bg: Color(0xFFF6F2FF),
+        surface: Color(0xFFEDE5FF),
         card: Color(0xFFFFFFFF),
-        border: Color(0xFFE5E8ED),
-        textPrimary: Color(0xFF1B2126),
-        textSecondary: Color(0xFF47535E),
-        textMuted: Color(0xFF5E6A75),
+        border: Color(0xFFD5C4FF),
+        textPrimary: Color(0xFF1E1B2E),
+        textSecondary: Color(0xFF4C4568),
+        textMuted: Color(0xFF6D648C),
       ),
       dark: MizanPaletteColors(
-        primary: Color(0xFF8C82F0),
-        accent: Color(0xFF4DC48B),
-        bg: Color(0xFF0F131A),
-        surface: Color(0xFF161C26),
-        card: Color(0xFF1B2330),
-        border: Color(0xFF283446),
-        textPrimary: Color(0xFFEFF3F8),
-        textSecondary: Color(0xFFAEC0D4),
-        textMuted: Color(0xFF8FA4BA),
+        primary: Color(0xFFB388FF),
+        accent: Color(0xFFD0B3FF),
+        bg: Color(0xFF100E18),
+        surface: Color(0xFF181424),
+        card: Color(0xFF1E1A2E),
+        border: Color(0xFF312A4A),
+        textPrimary: Color(0xFFF3F0FA),
+        textSecondary: Color(0xFFD0B3FF),
+        textMuted: Color(0xFF9F92C7),
       ),
     ),
     MizanPalette(
-      id: MizanPaletteId.oceanWhite,
-      nameAr: 'أزرق محيطي وأبيض',
-      nameEn: 'Ocean Blue & White',
+      id: MizanPaletteId.blue,
+      nameAr: 'أزرق',
+      nameEn: 'Blue',
+      iconGradient: [Color(0xFF1E3A8A), Color(0xFF155EEF), Color(0xFF53B1FD)],
       light: MizanPaletteColors(
-        primary: Color(0xFF0284C7),
-        accent: Color(0xFF0EA5E9),
-        bg: Color(0xFFFFFFFF),
-        surface: Color(0xFFF1F5F9),
-        card: Color(0xFFFAFAFC),
-        border: Color(0xFFE2E8F0),
+        primary: Color(0xFF155EEF),
+        accent: Color(0xFF2970FF),
+        bg: Color(0xFFF3F7FF),
+        surface: Color(0xFFDBEAFE),
+        card: Color(0xFFFFFFFF),
+        border: Color(0xFFBFDBFE),
         textPrimary: Color(0xFF0F172A),
         textSecondary: Color(0xFF334155),
         textMuted: Color(0xFF475569),
       ),
       dark: MizanPaletteColors(
-        primary: Color(0xFF38BDF8),
-        accent: Color(0xFF2DD4BF),
-        bg: Color(0xFF08121A),
-        surface: Color(0xFF0E1D29),
-        card: Color(0xFF132636),
-        border: Color(0xFF1E3A52),
-        textPrimary: Color(0xFFF0F9FF),
-        textSecondary: Color(0xFFA5C8E4),
-        textMuted: Color(0xFF84ABC9),
+        primary: Color(0xFF53B1FD),
+        accent: Color(0xFF84CAFF),
+        bg: Color(0xFF0B111E),
+        surface: Color(0xFF131C30),
+        card: Color(0xFF17233B),
+        border: Color(0xFF25385E),
+        textPrimary: Color(0xFFF1F5F9),
+        textSecondary: Color(0xFFBFDBFE),
+        textMuted: Color(0xFF93A8C8),
       ),
     ),
     MizanPalette(
-      id: MizanPaletteId.emeraldWhite,
-      nameAr: 'زمردي وأبيض',
-      nameEn: 'Emerald & White',
+      id: MizanPaletteId.indigo,
+      nameAr: 'نيلي',
+      nameEn: 'Indigo',
+      iconGradient: [Color(0xFF312E81), Color(0xFF3B28CC), Color(0xFF8B93FF)],
       light: MizanPaletteColors(
-        primary: Color(0xFF059669),
-        accent: Color(0xFF0D9488),
-        bg: Color(0xFFFFFFFF),
-        surface: Color(0xFFF2FBF7),
-        card: Color(0xFFFAFCFB),
-        border: Color(0xFFD1FAE5),
-        textPrimary: Color(0xFF062E22),
-        textSecondary: Color(0xFF1E5242),
-        textMuted: Color(0xFF3B6E5E),
+        primary: Color(0xFF3B28CC),
+        accent: Color(0xFF5B4BFF),
+        bg: Color(0xFFF4F5FF),
+        surface: Color(0xFFE0E7FF),
+        card: Color(0xFFFFFFFF),
+        border: Color(0xFFC7D2FE),
+        textPrimary: Color(0xFF1E1B4B),
+        textSecondary: Color(0xFF3730A3),
+        textMuted: Color(0xFF534FB0),
       ),
       dark: MizanPaletteColors(
-        primary: Color(0xFF34D399),
-        accent: Color(0xFF2DD4BF),
-        bg: Color(0xFF071510),
-        surface: Color(0xFF0E241C),
-        card: Color(0xFF133025),
-        border: Color(0xFF1E4A39),
-        textPrimary: Color(0xFFECFDF5),
-        textSecondary: Color(0xFFA7E3C9),
-        textMuted: Color(0xFF7EC2A6),
+        primary: Color(0xFF8B93FF),
+        accent: Color(0xFFB0B7FF),
+        bg: Color(0xFF0D0E1D),
+        surface: Color(0xFF151730),
+        card: Color(0xFF1B1E3D),
+        border: Color(0xFF2D3263),
+        textPrimary: Color(0xFFEEF2FF),
+        textSecondary: Color(0xFFC7D2FE),
+        textMuted: Color(0xFF9BA5D9),
       ),
     ),
     MizanPalette(
-      id: MizanPaletteId.forest,
-      nameAr: 'الغابة',
-      nameEn: 'Forest',
+      id: MizanPaletteId.teal,
+      nameAr: 'تركواز',
+      nameEn: 'Teal',
+      iconGradient: [Color(0xFF115E59), Color(0xFF0D7A72), Color(0xFF2CE6D3)],
       light: MizanPaletteColors(
-        primary: Color(0xFF15803D),
-        accent: Color(0xFFCA8A04),
-        bg: Color(0xFFF3FAF5),
-        surface: Color(0xFFE6F4EA),
+        primary: Color(0xFF0D7A72),
+        accent: Color(0xFF00B8A9),
+        bg: Color(0xFFF0FDFC),
+        surface: Color(0xFFCCFBF1),
         card: Color(0xFFFFFFFF),
-        border: Color(0xFFCBE5D2),
-        textPrimary: Color(0xFF132A1B),
-        textSecondary: Color(0xFF345740),
-        textMuted: Color(0xFF4B6E57),
+        border: Color(0xFF99F6E4),
+        textPrimary: Color(0xFF0B2226),
+        textSecondary: Color(0xFF1E4E52),
+        textMuted: Color(0xFF3D7075),
       ),
       dark: MizanPaletteColors(
-        primary: Color(0xFF4ADE80),
-        accent: Color(0xFFFACC15),
-        bg: Color(0xFF0A140E),
-        surface: Color(0xFF112117),
-        card: Color(0xFF162B1E),
-        border: Color(0xFF23422F),
-        textPrimary: Color(0xFFECFDF5),
-        textSecondary: Color(0xFFA7D7B8),
-        textMuted: Color(0xFF87BA99),
+        primary: Color(0xFF2CE6D3),
+        accent: Color(0xFF64FFDA),
+        bg: Color(0xFF091416),
+        surface: Color(0xFF102226),
+        card: Color(0xFF152C30),
+        border: Color(0xFF21454B),
+        textPrimary: Color(0xFFECFEFF),
+        textSecondary: Color(0xFF99F6E4),
+        textMuted: Color(0xFF7DBBBF),
       ),
     ),
     MizanPalette(
-      id: MizanPaletteId.midnight,
-      nameAr: 'منتصف الليل',
-      nameEn: 'Midnight',
+      id: MizanPaletteId.orange,
+      nameAr: 'برتقالي',
+      nameEn: 'Orange',
+      iconGradient: [Color(0xFF9A3412), Color(0xFFD9480F), Color(0xFFFF922B)],
       light: MizanPaletteColors(
-        primary: Color(0xFF0891B2),
-        accent: Color(0xFF2563EB),
-        bg: Color(0xFFF4F7FA),
-        surface: Color(0xFFE8EEF5),
+        primary: Color(0xFFC2410C),
+        accent: Color(0xFFFF6B00),
+        bg: Color(0xFFFFF7F0),
+        surface: Color(0xFFFFEDD5),
         card: Color(0xFFFFFFFF),
-        border: Color(0xFFD4DFEB),
+        border: Color(0xFFFED7AA),
+        textPrimary: Color(0xFF24140D),
+        textSecondary: Color(0xFF613924),
+        textMuted: Color(0xFF82533B),
+      ),
+      dark: MizanPaletteColors(
+        primary: Color(0xFFFF922B),
+        accent: Color(0xFFFFB74D),
+        bg: Color(0xFF17100B),
+        surface: Color(0xFF241810),
+        card: Color(0xFF2B1D14),
+        border: Color(0xFF472F20),
+        textPrimary: Color(0xFFFFF7ED),
+        textSecondary: Color(0xFFFED7AA),
+        textMuted: Color(0xFFC29A80),
+      ),
+    ),
+    MizanPalette(
+      id: MizanPaletteId.red,
+      nameAr: 'أحمر',
+      nameEn: 'Red',
+      iconGradient: [Color(0xFF991B1B), Color(0xFFD91E18), Color(0xFFFF6B6B)],
+      light: MizanPaletteColors(
+        primary: Color(0xFFD91E18),
+        accent: Color(0xFFFF3B30),
+        bg: Color(0xFFFFF5F5),
+        surface: Color(0xFFFEE2E2),
+        card: Color(0xFFFFFFFF),
+        border: Color(0xFFFECACA),
+        textPrimary: Color(0xFF240F12),
+        textSecondary: Color(0xFF662E35),
+        textMuted: Color(0xFF874950),
+      ),
+      dark: MizanPaletteColors(
+        primary: Color(0xFFFF6B6B),
+        accent: Color(0xFFFF9E9E),
+        bg: Color(0xFF180E10),
+        surface: Color(0xFF261519),
+        card: Color(0xFF2E1A1F),
+        border: Color(0xFF4D2B33),
+        textPrimary: Color(0xFFFEF2F2),
+        textSecondary: Color(0xFFFECACA),
+        textMuted: Color(0xFFC78E95),
+      ),
+    ),
+    MizanPalette(
+      id: MizanPaletteId.silverGray,
+      nameAr: 'رمادي فضي',
+      nameEn: 'Silver Gray',
+      iconGradient: [Color(0xFF1E293B), Color(0xFF475569), Color(0xFF94A3B8)],
+      light: MizanPaletteColors(
+        primary: Color(0xFF1E293B),
+        accent: Color(0xFF475569),
+        bg: Color(0xFFF4F6F8),
+        surface: Color(0xFFE2E8F0),
+        card: Color(0xFFFFFFFF),
+        border: Color(0xFFCBD5E1),
         textPrimary: Color(0xFF0F172A),
         textSecondary: Color(0xFF334155),
-        textMuted: Color(0xFF475569),
+        textMuted: Color(0xFF52627A),
       ),
       dark: MizanPaletteColors(
-        primary: Color(0xFF06B6D4),
-        accent: Color(0xFF22D3EE),
-        bg: Color(0xFF000000),
-        surface: Color(0xFF0A0E12),
-        card: Color(0xFF11161C),
-        border: Color(0xFF1F2933),
-        textPrimary: Color(0xFFF8FAFC),
-        textSecondary: Color(0xFF94A3B8),
-        textMuted: Color(0xFF7D90A8),
+        primary: Color(0xFF94A3B8),
+        accent: Color(0xFFE2E8F0),
+        bg: Color(0xFF0E1116),
+        surface: Color(0xFF171C24),
+        card: Color(0xFF1D232E),
+        border: Color(0xFF2E3747),
+        textPrimary: Color(0xFFF1F5F9),
+        textSecondary: Color(0xFFCBD5E1),
+        textMuted: Color(0xFF94A3B8),
+      ),
+    ),
+    MizanPalette(
+      id: MizanPaletteId.brown,
+      nameAr: 'بني',
+      nameEn: 'Brown',
+      iconGradient: [Color(0xFF451A03), Color(0xFF8C3B00), Color(0xFFF59E0B)],
+      light: MizanPaletteColors(
+        primary: Color(0xFF8C3B00),
+        accent: Color(0xFFC25E00),
+        bg: Color(0xFFFCF8F4),
+        surface: Color(0xFFF5E6D3),
+        card: Color(0xFFFFFFFF),
+        border: Color(0xFFE7CDB0),
+        textPrimary: Color(0xFF23160E),
+        textSecondary: Color(0xFF573B27),
+        textMuted: Color(0xFF78573F),
+      ),
+      dark: MizanPaletteColors(
+        primary: Color(0xFFF59E0B),
+        accent: Color(0xFFFBBF24),
+        bg: Color(0xFF140F0B),
+        surface: Color(0xFF201710),
+        card: Color(0xFF281D15),
+        border: Color(0xFF423023),
+        textPrimary: Color(0xFFFAF3EB),
+        textSecondary: Color(0xFFE7CDB0),
+        textMuted: Color(0xFFBA9C80),
       ),
     ),
   ];

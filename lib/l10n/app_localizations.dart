@@ -17,7 +17,7 @@ class AppLocalizations {
       'nav_today': 'Today',
       'nav_focus': 'Focus',
       'nav_wellbeing': 'Wellbeing',
-      'nav_settings': 'Settings',
+      'nav_settings': 'Me',
 
       // Greeting
       'greeting_morning': 'Good morning',
@@ -114,6 +114,9 @@ class AppLocalizations {
       'perm_exact_alarms_desc': 'Ensures habit reminders and alarms fire at the exact scheduled minute.',
       'perm_usage_access_title': 'Usage Access',
       'perm_usage_access_desc': 'Allows Digital Wellbeing to show your real screen time per app.',
+      'perm_fullscreen_intent_desc': 'Allows habit alarms to appear full-screen even when the phone is locked.',
+      'perm_overlay_access_desc': 'Allows Digital Wellbeing to display the 5-second pause and limit-reached screens over other apps.',
+      'perm_battery_opt_desc': 'Optional: keeps focus timers and daily app limits reliable in the background.',
       'exclude_from_count': 'Exclude from count',
       'exclude_confirm_prefix': 'Usage time for «',
       'exclude_confirm_suffix': '» will not be counted in totals, charts, or usage limits. You can restore it anytime.',
@@ -123,7 +126,7 @@ class AppLocalizations {
       'restore_count_btn': 'Restore',
       'my_custom_quote': 'My Custom Quote',
       'widget_preview_title': 'Home Screen Widget Preview',
-      'widget_preview_subtitle': '2×2 resizable widget with 3 glowing periods & scrollable habits',
+      'widget_preview_subtitle': '2×2 resizable widget with period filter, streaks & instant check-off',
       'select_weekdays_hint': 'Choose specific days of the week:',
       'times_per_week_title': 'How many times per week?',
       'weekly_quota_note': 'Once completed X times in a week, it hides until next week.',
@@ -266,8 +269,8 @@ class AppLocalizations {
       'legend_web_browsing': 'Web Browsing',
       'total_usage': 'Total Usage',
 
-      // Settings
-      'settings_title': 'Settings & Heritage',
+      // Settings / Me
+      'settings_title': 'Me',
       'profile_title': 'Profile & Personalization',
       'display_name': 'Display Name',
       'profile_saved_toast': 'Profile name updated!',
@@ -287,9 +290,9 @@ class AppLocalizations {
       'auto_delete_once_title': 'Auto-Delete One-Time Items',
       'auto_delete_once_desc': 'Remove items marked Once when checked off',
       'theme_title': 'Visual Theme',
-      'theme_system': 'System Default',
-      'theme_light': 'Clean Light (StayFree Style)',
-      'theme_dark': 'Dusk Night-Sky (Serene Dark)',
+      'theme_system': 'System (Auto)',
+      'theme_light': 'Light Mode',
+      'theme_dark': 'Dark Mode',
       'language_title': 'Language & Direction',
       'lang_en': 'English (LTR)',
       'lang_ar': 'العربية (RTL)',
@@ -327,7 +330,7 @@ class AppLocalizations {
       'nav_today': 'اليوم',
       'nav_focus': 'التركيز',
       'nav_wellbeing': 'الرفاهية',
-      'nav_settings': 'الإعدادات',
+      'nav_settings': 'أنا',
 
       // Greeting
       'greeting_morning': 'صباح الخير',
@@ -358,7 +361,7 @@ class AppLocalizations {
       // Tabs & Filtering
       'tab_all': 'الكل',
       'tab_habits': 'عادات',
-      'empty_state': 'ذهنك صافٍ ومرتب.\nاضغط على + لإضافة عادة جديدة.',
+      'empty_state': 'ابدأ بإضافة أول عادة',
       'filter_all_categories': 'جميع الفئات',
       'filter_social': 'التواصل الاجتماعي',
       'filter_entertainment': 'الترفيه',
@@ -424,6 +427,9 @@ class AppLocalizations {
       'perm_exact_alarms_desc': 'تضمن وصول تذكيرات العادات في الدقيقة المحددة تماماً.',
       'perm_usage_access_title': 'إذن الوصول للاستخدام',
       'perm_usage_access_desc': 'يسمح لقسم الرفاهية الرقمية بعرض وقت استخدام التطبيقات الحقيقي.',
+      'perm_fullscreen_intent_desc': 'يسمح بظهور منبّه العادات بملء الشاشة حتى عند قفل الهاتف.',
+      'perm_overlay_access_desc': 'يسمح بعرض شاشة "خذ نفسًا" وشاشة انتهاء الحد اليومي فوق التطبيقات الأخرى.',
+      'perm_battery_opt_desc': 'اختياري: يحافظ على استمرار مؤقت التركيز وحدود التطبيقات في الخلفية بدون إغلاق.',
       'exclude_from_count': 'استبعاد من الحساب',
       'exclude_confirm_prefix': 'لن يُحتسب وقت استخدام «',
       'exclude_confirm_suffix': '» في الإجمالي أو الرسم البياني أو حدود الاستخدام. يمكنك إعادته في أي وقت.',
@@ -433,7 +439,7 @@ class AppLocalizations {
       'restore_count_btn': 'إعادة الاحتساب',
       'my_custom_quote': 'اقتباسي الخاص',
       'widget_preview_title': 'معاينة أداة الشاشة الرئيسية',
-      'widget_preview_subtitle': 'أداة 2×2 قابلة لتغيير الحجم مع 3 فترات مضيئة وقائمة عادات قابلة للتمرير',
+      'widget_preview_subtitle': 'أداة 2×2 قابلة لتغيير الحجم مع تصفية الفترات وسلسلة الإنجاز',
       'select_weekdays_hint': 'اختر الأيام المحددة من الأسبوع:',
       'times_per_week_title': 'كم مرة في الأسبوع؟',
       'weekly_quota_note': 'عند إنجازها بهذا العدد خلال الأسبوع، تختفي تلقائياً حتى الأسبوع التالي.',
@@ -576,8 +582,8 @@ class AppLocalizations {
       'legend_web_browsing': 'تصفح الويب',
       'total_usage': 'إجمالي الاستخدام',
 
-      // Settings
-      'settings_title': 'الإعدادات والأصالة',
+      // Settings / Me
+      'settings_title': 'حسابي',
       'profile_title': 'الملف الشخصي والتخصيص',
       'display_name': 'اسم العرض',
       'profile_saved_toast': 'تم حفظ اسم العرض بنجاح!',
@@ -597,9 +603,9 @@ class AppLocalizations {
       'auto_delete_once_title': 'حذف المهام المنتهية لمرة واحدة',
       'auto_delete_once_desc': 'حذف العناصر المحددة كـ "مرة واحدة" تلقائياً عند إنجازها',
       'theme_title': 'المظهر اللوني',
-      'theme_system': 'تلقائي (حسب النظام)',
-      'theme_light': 'فاتح ناصع (أسلوب StayFree)',
-      'theme_dark': 'سماء الغسق الهادئة (داكن راقٍ)',
+      'theme_system': 'تلقائي (حسب الجهاز)',
+      'theme_light': 'الوضع الفاتح',
+      'theme_dark': 'الوضع الغامق',
       'language_title': 'اللغة واتجاه العرض',
       'lang_en': 'English (LTR)',
       'lang_ar': 'العربية (RTL)',

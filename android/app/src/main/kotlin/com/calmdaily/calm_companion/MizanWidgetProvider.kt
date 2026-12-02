@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.widget.RemoteViews
@@ -20,13 +21,23 @@ class MizanWidgetProvider : AppWidgetProvider() {
     companion object {
         const val PREFS_WIDGET = "mizan_widget_prefs"
         const val KEY_SELECTED_PERIOD = "selected_period"
+        const val KEY_PENDING_TOGGLES = "pending_widget_toggles"
 
         const val ACTION_FILTER_PERIOD = "com.calmdaily.calm_companion.ACTION_FILTER_PERIOD"
         const val ACTION_REFRESH = "com.calmdaily.calm_companion.ACTION_REFRESH"
-        const val ACTION_TOGGLE_HABIT = "com.calmdaily.calm_companion.ACTION_TOGGLE_HABIT"
+        const val ACTION_WIDGET_ITEM_CLICK = "com.calmdaily.calm_companion.ACTION_WIDGET_ITEM_CLICK"
 
         const val EXTRA_PERIOD = "extra_period"
         const val EXTRA_HABIT_ID = "extra_habit_id"
+        const val EXTRA_ITEM_ACTION = "extra_item_action"
+
+        fun getWidgetColorTheme(context: Context): String {
+            val flutterPrefs = context.getSharedPreferences(
+                "FlutterSharedPreferences",
+                Context.MODE_PRIVATE
+            )
+            return flutterPrefs.getString("flutter.widget_color", "black") ?: "black"
+        }
 
         fun updateAllWidgets(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
@@ -46,33 +57,53 @@ class MizanWidgetProvider : AppWidgetProvider() {
         ) {
             val prefs = context.getSharedPreferences(PREFS_WIDGET, Context.MODE_PRIVATE)
             val selectedPeriod = prefs.getString(KEY_SELECTED_PERIOD, "all") ?: "all"
+            val colorTheme = getWidgetColorTheme(context)
+            val isLight = colorTheme == "lightBlue"
 
             val views = RemoteViews(context.packageName, R.layout.mizan_widget_layout)
 
-            // Period glowing circles with active selection ring
-            views.setInt(
-                R.id.btn_period_morning,
-                "setBackgroundResource",
-                if (selectedPeriod == "morning") R.drawable.glow_morning_active else R.drawable.glow_morning
-            )
-            views.setInt(
-                R.id.btn_period_afternoon,
-                "setBackgroundResource",
-                if (selectedPeriod == "afternoon") R.drawable.glow_afternoon_active else R.drawable.glow_afternoon
-            )
-            views.setInt(
-                R.id.btn_period_evening,
-                "setBackgroundResource",
-                if (selectedPeriod == "evening") R.drawable.glow_evening_active else R.drawable.glow_evening
-            )
-
-            val label = when (selectedPeriod) {
-                "morning" -> "الصباح"
-                "afternoon" -> "الظهر"
-                "evening" -> "المساء"
-                else -> "ميزان 360"
+            val bgRes = when (colorTheme) {
+                "darkBlue" -> R.drawable.widget_bg_dark_blue
+                "lightBlue" -> R.drawable.widget_bg_light_blue
+                else -> R.drawable.widget_bg_black
             }
-            views.setTextViewText(R.id.widget_period_label, label)
+            views.setInt(R.id.widget_root, "setBackgroundResource", bgRes)
+
+            val neutralIconColor = if (isLight) {
+                Color.parseColor("#FF0F172A")
+            } else {
+                Color.parseColor("#FFFFFFFF")
+            }
+            val emptyTextColor = if (isLight) {
+                Color.parseColor("#FF475569")
+            } else {
+                Color.parseColor("#FFA1A1AA")
+            }
+            views.setTextColor(R.id.widget_empty_text, emptyTextColor)
+
+            val pillDrawable = if (isLight) {
+                R.drawable.widget_period_pill_light
+            } else {
+                R.drawable.widget_period_pill_dark
+            }
+
+            fun stylePeriodIcon(viewId: Int, periodKey: String) {
+                val active = selectedPeriod == periodKey
+                views.setInt(
+                    viewId,
+                    "setBackgroundResource",
+                    if (active) pillDrawable else android.R.color.transparent
+                )
+                views.setInt(viewId, "setColorFilter", neutralIconColor)
+                views.setInt(viewId, "setImageAlpha", if (active) 255 else 110)
+            }
+
+            stylePeriodIcon(R.id.btn_period_morning, "morning")
+            stylePeriodIcon(R.id.btn_period_afternoon, "afternoon")
+            stylePeriodIcon(R.id.btn_period_evening, "evening")
+
+            views.setInt(R.id.btn_widget_refresh, "setColorFilter", neutralIconColor)
+            views.setInt(R.id.btn_widget_refresh, "setImageAlpha", 185)
 
             // Wire period clicks
             views.setOnClickPendingIntent(
@@ -109,9 +140,9 @@ class MizanWidgetProvider : AppWidgetProvider() {
             views.setRemoteAdapter(R.id.widget_habits_list, serviceIntent)
             views.setEmptyView(R.id.widget_habits_list, R.id.widget_empty_text)
 
-            // PendingIntentTemplate for ListView item clicks (must be FLAG_MUTABLE on Android 12+)
-            val toggleTemplate = Intent(context, MizanWidgetProvider::class.java).apply {
-                action = ACTION_TOGGLE_HABIT
+            // PendingIntentTemplate for ListView item clicks (checkbox toggle OR habit title open)
+            val clickTemplate = Intent(context, MizanWidgetProvider::class.java).apply {
+                action = ACTION_WIDGET_ITEM_CLICK
             }
             val mutableFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
@@ -121,7 +152,7 @@ class MizanWidgetProvider : AppWidgetProvider() {
             val templatePending = PendingIntent.getBroadcast(
                 context,
                 105,
-                toggleTemplate,
+                clickTemplate,
                 mutableFlags
             )
             views.setPendingIntentTemplate(R.id.widget_habits_list, templatePending)
@@ -147,6 +178,27 @@ class MizanWidgetProvider : AppWidgetProvider() {
             } else {
                 PendingIntent.FLAG_UPDATE_CURRENT
             }
+        }
+
+        fun consumePendingToggles(context: Context): List<Map<String, String>> {
+            val prefs = context.getSharedPreferences(PREFS_WIDGET, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_PENDING_TOGGLES, null) ?: return emptyList()
+            prefs.edit().remove(KEY_PENDING_TOGGLES).apply()
+            val out = mutableListOf<Map<String, String>>()
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    out.add(
+                        mapOf(
+                            "id" to obj.optString("id"),
+                            "date" to obj.optString("date")
+                        )
+                    )
+                }
+            } catch (_: Exception) {
+            }
+            return out
         }
     }
 
@@ -177,61 +229,59 @@ class MizanWidgetProvider : AppWidgetProvider() {
                 updateAllWidgets(context)
             }
 
-            ACTION_TOGGLE_HABIT -> {
+            ACTION_WIDGET_ITEM_CLICK -> {
+                val itemAction = intent.getStringExtra(EXTRA_ITEM_ACTION) ?: "toggle"
+                if (itemAction == "open") {
+                    val launchIntent = Intent(context, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                    try {
+                        context.startActivity(launchIntent)
+                    } catch (_: Exception) {
+                    }
+                    return
+                }
                 val habitId = intent.getStringExtra(EXTRA_HABIT_ID) ?: return
-                toggleHabitInFlutterPrefs(context, habitId)
+                toggleSnapshotAndRecordPending(context, habitId)
                 updateAllWidgets(context)
             }
         }
     }
 
-    private fun toggleHabitInFlutterPrefs(context: Context, habitId: String) {
-        val flutterPrefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-        val prefix = flutterPrefs.getString("flutter.active_prefix", "guest_") ?: "guest_"
-        val key = "flutter.${prefix}mizan_habits_v4"
-        val raw = flutterPrefs.getString(key, null) ?: return
-
+    private fun toggleSnapshotAndRecordPending(context: Context, habitId: String) {
+        val flutterPrefs = context.getSharedPreferences(
+            "FlutterSharedPreferences",
+            Context.MODE_PRIVATE
+        )
+        val rawSnapshot = flutterPrefs.getString("flutter.widget_snapshot", null) ?: return
         val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
         try {
-            val arr = JSONArray(raw)
+            val arr = JSONArray(rawSnapshot)
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
                 if (obj.optString("id") != habitId) continue
-
-                val completedDates = obj.optJSONArray("completedDates") ?: JSONArray()
-                var alreadyDoneIndex = -1
-                for (j in 0 until completedDates.length()) {
-                    if (completedDates.optString(j) == todayKey) {
-                        alreadyDoneIndex = j
-                        break
-                    }
-                }
-
-                val isMeasurable = obj.optBoolean("isMeasurable", false)
-                val targetValue = obj.optInt("targetValue", 1)
-                val progressObj = obj.optJSONObject("dailyProgress") ?: JSONObject()
-
-                if (alreadyDoneIndex >= 0) {
-                    val updated = JSONArray()
-                    for (j in 0 until completedDates.length()) {
-                        if (j != alreadyDoneIndex) updated.put(completedDates.get(j))
-                    }
-                    obj.put("completedDates", updated)
-                    if (isMeasurable) {
-                        progressObj.put(todayKey, 0)
-                        obj.put("dailyProgress", progressObj)
-                    }
-                } else {
-                    completedDates.put(todayKey)
-                    obj.put("completedDates", completedDates)
-                    if (isMeasurable && targetValue > 0) {
-                        progressObj.put(todayKey, targetValue)
-                        obj.put("dailyProgress", progressObj)
-                    }
-                }
+                val wasDone = obj.optBoolean("done", false)
+                val streak = obj.optInt("streak", 0)
+                obj.put("done", !wasDone)
+                obj.put(
+                    "streak",
+                    if (!wasDone) streak + 1 else maxOf(0, streak - 1)
+                )
                 break
             }
-            flutterPrefs.edit().putString(key, arr.toString()).apply()
+            flutterPrefs.edit().putString("flutter.widget_snapshot", arr.toString()).apply()
+
+            val widgetPrefs = context.getSharedPreferences(PREFS_WIDGET, Context.MODE_PRIVATE)
+            val existingRaw = widgetPrefs.getString(KEY_PENDING_TOGGLES, "[]") ?: "[]"
+            val pendingArr = JSONArray(existingRaw)
+            pendingArr.put(
+                JSONObject().apply {
+                    put("id", habitId)
+                    put("date", todayKey)
+                }
+            )
+            widgetPrefs.edit().putString(KEY_PENDING_TOGGLES, pendingArr.toString()).apply()
         } catch (_: Exception) {
         }
     }

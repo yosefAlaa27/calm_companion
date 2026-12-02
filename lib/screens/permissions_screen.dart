@@ -21,7 +21,10 @@ class _PermissionsScreenState extends State<PermissionsScreen>
   Map<MizanPermission, bool> _status = {
     MizanPermission.notifications: false,
     MizanPermission.exactAlarms: false,
+    MizanPermission.fullScreenIntent: false,
     MizanPermission.usageAccess: false,
+    MizanPermission.overlayAccess: false,
+    MizanPermission.batteryOptimization: false,
   };
   bool _loading = true;
 
@@ -119,6 +122,33 @@ class _PermissionsScreenState extends State<PermissionsScreen>
                   granted: _status[MizanPermission.usageAccess] ?? false,
                   enabled: _service.isSupported,
                   onGrant: () => _grant(MizanPermission.usageAccess),
+                ),
+                const SizedBox(height: 10),
+                _PermissionTile(
+                  icon: Icons.layers_outlined,
+                  title: l10n.translate('perm_overlay_access'),
+                  subtitle: l10n.translate('perm_overlay_access_desc'),
+                  granted: _status[MizanPermission.overlayAccess] ?? false,
+                  enabled: _service.isSupported,
+                  onGrant: () => _grant(MizanPermission.overlayAccess),
+                ),
+                const SizedBox(height: 10),
+                _PermissionTile(
+                  icon: Icons.fullscreen_rounded,
+                  title: l10n.translate('perm_fullscreen_intent'),
+                  subtitle: l10n.translate('perm_fullscreen_intent_desc'),
+                  granted: _status[MizanPermission.fullScreenIntent] ?? false,
+                  enabled: _service.isSupported,
+                  onGrant: () => _grant(MizanPermission.fullScreenIntent),
+                ),
+                const SizedBox(height: 10),
+                _PermissionTile(
+                  icon: Icons.battery_saver_outlined,
+                  title: l10n.translate('perm_battery_opt'),
+                  subtitle: l10n.translate('perm_battery_opt_desc'),
+                  granted: _status[MizanPermission.batteryOptimization] ?? false,
+                  enabled: _service.isSupported,
+                  onGrant: () => _grant(MizanPermission.batteryOptimization),
                 ),
               ],
             ),

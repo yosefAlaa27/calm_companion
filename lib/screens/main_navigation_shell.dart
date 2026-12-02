@@ -1,19 +1,27 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/app_localizations.dart';
 import '../models/habit.dart';
 import '../services/auth_service.dart';
+import '../services/cloud_sync_service.dart';
 import '../services/focus_controller.dart';
 import '../services/notification_service.dart';
 import '../services/storage_service.dart';
 import '../services/wellbeing_service.dart';
-import '../theme/colors.dart';
 import '../theme/tokens.dart';
+import '../widgets/animated_nav_icons.dart';
 import '../widgets/phone_frame.dart';
 import 'focus_timer_screen.dart';
 import 'habit_form_screen.dart';
+import 'habit_full_screen_alert.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
 import 'wellbeing_screen.dart';
@@ -22,6 +30,7 @@ class MainNavigationShell extends StatefulWidget {
   final StorageService storageService;
   final WellbeingService wellbeingService;
   final AuthRepository authRepository;
+  final CloudSyncService? cloudSyncService;
   final FocusController focusController;
   final ValueNotifier<ThemeMode> themeModeNotifier;
   final ValueNotifier<Locale> localeNotifier;
@@ -32,6 +41,7 @@ class MainNavigationShell extends StatefulWidget {
     required this.storageService,
     required this.wellbeingService,
     required this.authRepository,
+    this.cloudSyncService,
     required this.focusController,
     required this.themeModeNotifier,
     required this.localeNotifier,
@@ -43,48 +53,159 @@ class MainNavigationShell extends StatefulWidget {
 }
 
 class _MainNavigationShellState extends State<MainNavigationShell>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   int _currentIndex = 0;
   final GlobalKey<State<HomeScreen>> _homeKey = GlobalKey();
   StreamSubscription<AuthUser?>? _authSub;
+  Timer? _midnightTimer;
+  late final AnimationController _todayAnim;
+  late final AnimationController _focusAnim;
+  late final AnimationController _wellbeingAnim;
+  late final AnimationController _settingsAnim;
 
   @override
   void initState() {
     super.initState();
+    _todayAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 360),
+    );
+    _focusAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 340),
+    );
+    _wellbeingAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 450),
+    );
+    _settingsAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
+    );
     WidgetsBinding.instance.addObserver(this);
     NotificationService.instance.onHabitsMutatedByNotification = () async {
       await widget.storageService.reloadFromPrefs();
+      await widget.storageService.syncHomeWidget();
+      await widget.cloudSyncService?.pushCurrentUserSnapshot();
       await NotificationService.instance
           .topUpHabitReminders(widget.storageService.loadHabits());
     };
     NotificationService.instance.onOpenTodayRequested = () {
       if (mounted) setState(() => _currentIndex = 0);
     };
+    NotificationService.instance.onOpenFullScreenHabitAlert =
+        (habitId, dateKey) {
+      _openFullScreenHabitAlert(habitId, dateKey);
+    };
+    final pendingAlarm =
+        NotificationService.instance.consumePendingFullScreenAlarm();
+    if (pendingAlarm != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _openFullScreenHabitAlert(pendingAlarm.habitId, pendingAlarm.dateKey);
+      });
+    }
     NotificationService.instance
         .topUpHabitReminders(widget.storageService.loadHabits());
+    widget.storageService.applyPendingWidgetToggles().then((_) {
+      widget.storageService.syncHomeWidget();
+    });
+    _scheduleMidnightWidgetRefresh();
 
     // Listen to Firebase auth state so the settings card updates automatically
     // when the user signs in/out from any source (e.g. token expiry).
     _authSub = widget.authRepository.authStateChanges.listen((_) {
       if (mounted) setState(() {});
     });
+
+    if (widget.cloudSyncService != null) {
+      widget.cloudSyncService!.onSyncError = (message) {
+        if (!mounted) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(message),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      };
+      final currentUser = widget.authRepository.currentUser;
+      if (currentUser != null) {
+        widget.cloudSyncService!.syncOnSignIn(
+          currentUser.uid,
+          themeModeNotifier: widget.themeModeNotifier,
+          localeNotifier: widget.localeNotifier,
+          paletteNotifier: widget.paletteNotifier,
+        );
+      }
+    }
   }
 
   @override
   void dispose() {
+    _todayAnim.dispose();
+    _focusAnim.dispose();
+    _wellbeingAnim.dispose();
+    _settingsAnim.dispose();
+    _midnightTimer?.cancel();
     _authSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
+  void _scheduleMidnightWidgetRefresh() {
+    _midnightTimer?.cancel();
+    final now = DateTime.now();
+    final nextMidnight = DateTime(now.year, now.month, now.day + 1, 0, 0, 2);
+    _midnightTimer = Timer(nextMidnight.difference(now), () {
+      if (!mounted) return;
+      widget.storageService.syncHomeWidget();
+      _scheduleMidnightWidgetRefresh();
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      widget.storageService.reloadFromPrefs().then((_) {
-        NotificationService.instance
-            .topUpHabitReminders(widget.storageService.loadHabits());
-      });
+      _syncAfterBackgroundResume();
     }
+  }
+
+  Future<void> _syncAfterBackgroundResume() async {
+    await widget.storageService.reloadFromPrefs();
+    await widget.storageService.applyPendingWidgetToggles();
+    await widget.storageService.syncHomeWidget();
+    final habits = widget.storageService.loadHabits();
+    await NotificationService.instance.topUpHabitReminders(habits);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final prefix = prefs.getString('active_prefix') ?? 'guest_';
+      final pendingKey = '${prefix}pending_cloud_sync';
+      if (prefs.getBool(pendingKey) == true) {
+        await prefs.setBool(pendingKey, false);
+        await widget.storageService.syncHomeWidget();
+        await widget.cloudSyncService?.pushCurrentUserSnapshot();
+      }
+    } catch (_) {}
+  }
+
+  void _openFullScreenHabitAlert(String habitId, String? dateKey) {
+    if (!mounted) return;
+    final habits = widget.storageService.loadHabits();
+    final idx = habits.indexWhere((h) => h.id == habitId);
+    if (idx < 0) return;
+    final habit = habits[idx];
+    final occDate = (dateKey != null ? DateTime.tryParse(dateKey) : null) ??
+        DateTime.now();
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => HabitFullScreenAlert(
+          habit: habit,
+          occurrenceDate: DateTime(occDate.year, occDate.month, occDate.day),
+          storageService: widget.storageService,
+        ),
+      ),
+    );
   }
 
   Future<void> _openCreateHabit() async {
@@ -100,16 +221,39 @@ class _MainNavigationShellState extends State<MainNavigationShell>
     }
   }
 
+  void _onTabTapped(int index) {
+    setState(() => _currentIndex = index);
+    // Focus tab animation is strictly visual only (no sound, no haptics).
+    if (index != 1 &&
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS)) {
+      HapticFeedback.selectionClick();
+    }
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    switch (index) {
+      case 0:
+        _todayAnim.forward(from: 0);
+      case 1:
+        _focusAnim.forward(from: 0);
+      case 2:
+        _wellbeingAnim.forward(from: 0);
+      case 3:
+        _settingsAnim.forward(from: 0);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
 
     final List<Widget> screens = [
       HomeScreen(
         key: _homeKey,
         storageService: widget.storageService,
         focusController: widget.focusController,
-        onJumpToFocus: () => setState(() => _currentIndex = 1),
+        onJumpToFocus: () => _onTabTapped(1),
       ),
       FocusTimerScreen(
         storageService: widget.storageService,
@@ -119,6 +263,7 @@ class _MainNavigationShellState extends State<MainNavigationShell>
       SettingsScreen(
         storageService: widget.storageService,
         authRepository: widget.authRepository,
+        cloudSyncService: widget.cloudSyncService,
         themeModeNotifier: widget.themeModeNotifier,
         localeNotifier: widget.localeNotifier,
         paletteNotifier: widget.paletteNotifier,
@@ -127,6 +272,7 @@ class _MainNavigationShellState extends State<MainNavigationShell>
     ];
 
     final navContent = Scaffold(
+      extendBody: true,
       body: IndexedStack(
         index: _currentIndex,
         children: screens,
@@ -136,74 +282,124 @@ class _MainNavigationShellState extends State<MainNavigationShell>
       floatingActionButton: FloatingActionButton(
         elevation: 4,
         onPressed: _openCreateHabit,
-        backgroundColor: Theme.of(context).colorScheme.primary,
-        foregroundColor: Theme.of(context).colorScheme.onPrimary,
+        backgroundColor: scheme.primary,
+        foregroundColor: scheme.onPrimary,
         tooltip: l10n.translate('add_item'),
         child: const Icon(Symbols.add, size: 30),
       ),
-      // Sleek Bottom Bar with 2 items left, 2 items right, and center dock notch
-      bottomNavigationBar: BottomAppBar(
-        shape: const CircularNotchedRectangle(),
-        notchMargin: 8,
-        color: Theme.of(context).colorScheme.surfaceContainer,
-        elevation: 6,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            // Left Group: Today & Focus
-            Expanded(
+      // Translucent blurred Bottom Bar with 2 items left, 2 items right, and center dock notch
+      bottomNavigationBar: ClipRect(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(
+                  color: scheme.outlineVariant.withValues(alpha: 0.55),
+                  width: 0.75,
+                ),
+              ),
+            ),
+            child: BottomAppBar(
+              shape: const CircularNotchedRectangle(),
+              notchMargin: 8,
+              color: scheme.surface.withValues(alpha: 0.72),
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
+                  // Left Group: Today & Focus
                   Expanded(
-                    child: _NavButton(
-                      icon: Icons.calendar_today_rounded,
-                      label: l10n.translate('nav_today'),
-                      isSelected: _currentIndex == 0,
-                      onTap: () => setState(() => _currentIndex = 0),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _NavButton(
+                            key: const Key('nav_tab_today'),
+                            label: l10n.translate('nav_today'),
+                            isSelected: _currentIndex == 0,
+                            onTap: () => _onTabTapped(0),
+                            iconBuilder: (color) => TodayCalendarNavIcon(
+                              animation: _todayAnim,
+                              color: color,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: _NavButton(
+                            key: const Key('nav_tab_focus'),
+                            label: l10n.translate('nav_focus'),
+                            isSelected: _currentIndex == 1,
+                            onTap: () => _onTabTapped(1),
+                            iconBuilder: (color) => FocusClockNavIcon(
+                              animation: _focusAnim,
+                              color: color,
+                              isSelected: _currentIndex == 1,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+
+                  // Middle spacing for docked FAB
+                  const SizedBox(width: 48),
+
+                  // Right Group: Wellbeing & Me
                   Expanded(
-                    child: _NavButton(
-                      icon: Icons.timer_outlined,
-                      selectedIcon: Icons.timer_rounded,
-                      label: l10n.translate('nav_focus'),
-                      isSelected: _currentIndex == 1,
-                      onTap: () => setState(() => _currentIndex = 1),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _NavButton(
+                            key: const Key('nav_tab_wellbeing'),
+                            label: l10n.translate('nav_wellbeing'),
+                            isSelected: _currentIndex == 2,
+                            onTap: () => _onTabTapped(2),
+                            iconBuilder: (color) => AnimatedBuilder(
+                              animation: _wellbeingAnim,
+                              builder: (context, inner) {
+                                final t = _wellbeingAnim.value;
+                                if (t == 0.0 || t == 1.0) return inner!;
+                                final matrix = Matrix4.identity()
+                                  ..setEntry(3, 2, 0.002)
+                                  ..rotateY(t * math.pi * 2);
+                                return Transform(
+                                  alignment: Alignment.center,
+                                  transform: matrix,
+                                  child: inner,
+                                );
+                              },
+                              child: Icon(
+                                _currentIndex == 2
+                                    ? Icons.shield_rounded
+                                    : Icons.shield_outlined,
+                                size: 21,
+                                color: color,
+                              ),
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: _NavButton(
+                            key: const Key('nav_tab_me'),
+                            label: l10n.translate('nav_settings'),
+                            isSelected: _currentIndex == 3,
+                            onTap: () => _onTabTapped(3),
+                            iconBuilder: (color) => MeProfileNavIcon(
+                              animation: _settingsAnim,
+                              color: color,
+                              isSelected: _currentIndex == 3,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
-
-            // Middle spacing for docked FAB
-            const SizedBox(width: 48),
-
-            // Right Group: Wellbeing & Settings
-            Expanded(
-              child: Row(
-                children: [
-                  Expanded(
-                    child: _NavButton(
-                      icon: Icons.shield_outlined,
-                      selectedIcon: Icons.shield_rounded,
-                      label: l10n.translate('nav_wellbeing'),
-                      isSelected: _currentIndex == 2,
-                      onTap: () => setState(() => _currentIndex = 2),
-                    ),
-                  ),
-                  Expanded(
-                    child: _NavButton(
-                      icon: Icons.tune_rounded,
-                      label: l10n.translate('nav_settings'),
-                      isSelected: _currentIndex == 3,
-                      onTap: () => setState(() => _currentIndex = 3),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -213,29 +409,25 @@ class _MainNavigationShellState extends State<MainNavigationShell>
 }
 
 class _NavButton extends StatelessWidget {
-  final IconData icon;
-  final IconData? selectedIcon;
   final String label;
   final bool isSelected;
   final VoidCallback onTap;
+  final Widget Function(Color color) iconBuilder;
 
   const _NavButton({
-    required this.icon,
-    this.selectedIcon,
+    super.key,
     required this.label,
     required this.isSelected,
     required this.onTap,
+    required this.iconBuilder,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final activeColor = isDark
-        ? MizanColors.primaryLavenderDark
-        : MizanColors.primaryLavender;
-    final inactiveColor = isDark
-        ? MizanColors.textMutedDark
-        : MizanColors.textMutedLight;
+    final scheme = Theme.of(context).colorScheme;
+    final activeColor = scheme.primary;
+    final inactiveColor = scheme.onSurfaceVariant;
+    final iconColor = isSelected ? activeColor : inactiveColor;
 
     return InkWell(
       onTap: onTap,
@@ -245,11 +437,7 @@ class _NavButton extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              isSelected ? (selectedIcon ?? icon) : icon,
-              size: 21,
-              color: isSelected ? activeColor : inactiveColor,
-            ),
+            iconBuilder(iconColor),
             const SizedBox(height: 2),
             Text(
               label,
@@ -258,7 +446,7 @@ class _NavButton extends StatelessWidget {
               style: TextStyle(
                 fontSize: 10.5,
                 fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                color: isSelected ? activeColor : inactiveColor,
+                color: iconColor,
               ),
             ),
           ],

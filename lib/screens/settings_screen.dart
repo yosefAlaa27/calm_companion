@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../services/auth_service.dart';
+import '../services/cloud_sync_service.dart';
+import '../services/launcher_icon_service.dart';
 import '../services/storage_service.dart';
+import '../theme/app_icon_catalog.dart';
 import '../theme/colors.dart';
 import '../theme/tokens.dart';
+import '../widgets/google_sign_in_button.dart';
 import '../widgets/mizan_logo.dart';
 import 'more_customization_screen.dart';
 import 'permissions_screen.dart';
@@ -11,6 +15,7 @@ import 'permissions_screen.dart';
 class SettingsScreen extends StatefulWidget {
   final StorageService storageService;
   final AuthRepository authRepository;
+  final CloudSyncService? cloudSyncService;
   final ValueNotifier<ThemeMode> themeModeNotifier;
   final ValueNotifier<Locale> localeNotifier;
   final ValueNotifier<MizanPaletteId>? paletteNotifier;
@@ -20,6 +25,7 @@ class SettingsScreen extends StatefulWidget {
     super.key,
     required this.storageService,
     required this.authRepository,
+    this.cloudSyncService,
     required this.themeModeNotifier,
     required this.localeNotifier,
     this.paletteNotifier,
@@ -36,8 +42,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late int _startOfWeek;
   late bool _autoDeleteOnce;
   late bool _quotesEnabled;
+  late bool _customQuoteOnly;
   AuthUser? _authUser;
   bool _authLoading = false;
+  AppIconCategory? _selectedIconCategory;
 
   @override
   void initState() {
@@ -49,6 +57,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _startOfWeek = widget.storageService.loadStartOfWeek();
     _autoDeleteOnce = widget.storageService.loadAutoDeleteOnce();
     _quotesEnabled = widget.storageService.loadQuotesEnabled();
+    _customQuoteOnly = widget.storageService.loadCustomQuoteOnly();
     _authUser = widget.authRepository.currentUser;
   }
 
@@ -112,9 +121,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  void _refreshLocalFieldsFromStorage() {
+    _nameController.text = widget.storageService.loadUserName();
+    _customQuoteController.text = widget.storageService.loadCustomQuote() ?? '';
+    _startOfWeek = widget.storageService.loadStartOfWeek();
+    _autoDeleteOnce = widget.storageService.loadAutoDeleteOnce();
+    _quotesEnabled = widget.storageService.loadQuotesEnabled();
+    _customQuoteOnly = widget.storageService.loadCustomQuoteOnly();
+  }
+
   Future<void> _onSignedIn(AuthUser user) async {
+    bool migrate = false;
     if (widget.storageService.hasGuestData() && mounted) {
-      final migrate = await showDialog<bool>(
+      final choice = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(AppLocalizations.of(ctx).translate('migrate_data_title')),
@@ -131,25 +150,64 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ),
       );
-      if (migrate == true && mounted) {
-        await widget.storageService.migrateGuestDataToUser(user.uid);
-      }
+      migrate = choice == true;
     }
 
-    await widget.storageService.setCurrentUserUid(user.uid);
+    if (widget.cloudSyncService != null) {
+      await widget.cloudSyncService!.syncOnSignIn(
+        user.uid,
+        migrateGuestData: migrate,
+        themeModeNotifier: widget.themeModeNotifier,
+        localeNotifier: widget.localeNotifier,
+        paletteNotifier: widget.paletteNotifier,
+      );
+    } else {
+      if (migrate) {
+        await widget.storageService.migrateGuestDataToUser(user.uid);
+      }
+      await widget.storageService.setCurrentUserUid(user.uid);
+    }
+
     if (mounted) {
-      setState(() => _authUser = user);
+      setState(() {
+        _authUser = user;
+        _refreshLocalFieldsFromStorage();
+      });
       widget.onSettingsChanged();
     }
   }
 
   Future<void> _handleSignOut() async {
     await widget.authRepository.signOut();
-    await widget.storageService.setCurrentUserUid(null);
+    if (widget.cloudSyncService != null) {
+      await widget.cloudSyncService!.handleSignOut();
+    } else {
+      await widget.storageService.setCurrentUserUid(null);
+    }
     if (mounted) {
-      setState(() => _authUser = null);
+      setState(() {
+        _authUser = null;
+        _refreshLocalFieldsFromStorage();
+      });
       widget.onSettingsChanged();
     }
+  }
+
+  TextDirection? _detectQuoteDirection(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return null;
+    for (final rune in trimmed.runes) {
+      if ((rune >= 0x0600 && rune <= 0x06FF) ||
+          (rune >= 0x0750 && rune <= 0x077F) ||
+          (rune >= 0x08A0 && rune <= 0x08FF)) {
+        return TextDirection.rtl;
+      }
+      if ((rune >= 0x0041 && rune <= 0x005A) ||
+          (rune >= 0x0061 && rune <= 0x007A)) {
+        return TextDirection.ltr;
+      }
+    }
+    return null;
   }
 
   Future<void> _saveCustomQuote() async {
@@ -171,7 +229,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: Text(l10n.translate('settings_title')),
       ),
       body: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
         children: [
           // Profile & Name Section
           _SectionHeader(title: l10n.translate('profile_title')),
@@ -418,31 +476,72 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        TextField(
-                          controller: _customQuoteController,
-                          maxLines: 2,
-                          decoration: InputDecoration(
-                            labelText: l10n.translate('my_custom_quote'),
-                            hintText: l10n.translate('custom_quote_hint'),
-                            suffixIcon: IconButton(
-                              icon: const Icon(Icons.clear_rounded, size: 18),
+                        ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _customQuoteController,
+                          builder: (context, value, _) {
+                            final dir = _detectQuoteDirection(value.text);
+                            return TextField(
+                              controller: _customQuoteController,
+                              maxLines: 3,
+                              minLines: 1,
+                              textDirection: dir,
+                              textAlign: TextAlign.start,
+                              decoration: InputDecoration(
+                                labelText: l10n.translate('my_custom_quote'),
+                                hintText: l10n.translate('custom_quote_hint'),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            OutlinedButton(
                               onPressed: () async {
                                 _customQuoteController.clear();
                                 await widget.storageService.saveCustomQuote(null);
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      l10n.locale.languageCode == 'ar'
+                                          ? 'تم مسح الاقتباس'
+                                          : 'Quote cleared',
+                                    ),
+                                  ),
+                                );
                               },
+                              child: Text(
+                                l10n.locale.languageCode == 'ar' ? 'مسح' : 'Clear',
+                              ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Align(
-                          alignment: AlignmentDirectional.centerEnd,
-                          child: ElevatedButton(
-                            onPressed: _saveCustomQuote,
-                            child: Text(l10n.translate('save')),
-                          ),
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              onPressed: _saveCustomQuote,
+                              child: Text(
+                                l10n.locale.languageCode == 'ar' ? 'حفظ' : 'Save',
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.star_outline_rounded),
+                    title: Text(
+                      l10n.locale.languageCode == 'ar'
+                          ? 'اعرض اقتباسي فقط'
+                          : 'Show my quote only',
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    ),
+                    value: _customQuoteOnly,
+                    onChanged: (val) async {
+                      setState(() => _customQuoteOnly = val);
+                      await widget.storageService.saveCustomQuoteOnly(val);
+                    },
                   ),
                 ],
               ],
@@ -457,8 +556,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             valueListenable: widget.themeModeNotifier,
             builder: (context, currentMode, _) {
               final activePaletteId = widget.paletteNotifier?.value ??
-                  widget.storageService.loadPaletteId();
+                  widget.storageService.loadThemeColorId();
+              final activeAppIconKey = widget.storageService.loadAppIconKey();
               final isAr = Localizations.localeOf(context).languageCode == 'ar';
+              final filteredIcons = _selectedIconCategory == null
+                  ? AppIconCatalog.all
+                  : AppIconCatalog.all
+                      .where((e) => e.category == _selectedIconCategory)
+                      .toList();
               return Card(
                 child: Column(
                   children: [
@@ -507,7 +612,151 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            l10n.translate('palette_label'),
+                            isAr ? 'أيقونة التطبيق' : 'App Icon',
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                ChoiceChip(
+                                  label: Text(isAr ? 'الكل' : 'All'),
+                                  selected: _selectedIconCategory == null,
+                                  onSelected: (_) => setState(
+                                    () => _selectedIconCategory = null,
+                                  ),
+                                ),
+                                ...AppIconCategory.values.map((cat) {
+                                  return Padding(
+                                    padding: const EdgeInsetsDirectional.only(
+                                      start: 6,
+                                    ),
+                                    child: ChoiceChip(
+                                      label: Text(
+                                        isAr ? cat.nameAr : cat.nameEn,
+                                      ),
+                                      selected: _selectedIconCategory == cat,
+                                      onSelected: (_) => setState(
+                                        () => _selectedIconCategory = cat,
+                                      ),
+                                    ),
+                                  );
+                                }),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            height: 98,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: filteredIcons.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 8),
+                              itemBuilder: (context, index) {
+                                final opt = filteredIcons[index];
+                                final selected = opt.key == activeAppIconKey;
+                                final scheme = Theme.of(context).colorScheme;
+                                final dotColor = opt.gradientColors.length > 1
+                                    ? opt.gradientColors[1]
+                                    : scheme.primary;
+                                return InkWell(
+                                  key: Key('app_icon_option_${opt.key}'),
+                                  borderRadius: BorderRadius.circular(14),
+                                  onTap: () async {
+                                    await widget.storageService
+                                        .saveAppIconKey(opt.key);
+                                    await LauncherIconService.instance
+                                        .syncLauncherIconIfNeeded(opt.key);
+                                    if (mounted) {
+                                      setState(() {});
+                                    }
+                                  },
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 180),
+                                    width: 78,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 8,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: selected
+                                          ? dotColor.withValues(alpha: 0.12)
+                                          : scheme.surfaceContainerHighest
+                                              .withValues(alpha: 0.35),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: selected
+                                            ? scheme.primary
+                                            : scheme.outlineVariant
+                                                .withValues(alpha: 0.6),
+                                        width: selected ? 2 : 1,
+                                      ),
+                                    ),
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        MizanLogo(
+                                          size: 34,
+                                          gradientColors: opt.gradientColors,
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          isAr ? opt.nameAr : opt.nameEn,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: selected
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Container(
+                                          width: 8,
+                                          height: 8,
+                                          decoration: BoxDecoration(
+                                            color: dotColor,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            isAr
+                                ? 'قد يستغرق تحديث أيقونة التطبيق بضع ثوانٍ حسب نوع الهاتف'
+                                : 'Updating the app icon may take a few seconds depending on your device.',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isAr ? 'لون التطبيق' : 'Theme Color',
                             style: const TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w700,
@@ -523,6 +772,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 Theme.of(context).brightness,
                               );
                               return ChoiceChip(
+                                key: Key('theme_color_option_${p.id.name}'),
                                 selected: selected,
                                 avatar: Row(
                                   mainAxisSize: MainAxisSize.min,
@@ -535,6 +785,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                         shape: BoxShape.circle,
                                       ),
                                     ),
+                                    const SizedBox(width: 2),
                                     Container(
                                       width: 8,
                                       height: 8,
@@ -547,8 +798,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 ),
                                 label: Text(isAr ? p.nameAr : p.nameEn),
                                 onSelected: (_) async {
-                                  await widget.storageService.savePaletteId(p.id);
+                                  await widget.storageService
+                                      .saveThemeColorId(p.id);
                                   widget.paletteNotifier?.value = p.id;
+                                  if (mounted) {
+                                    setState(() {});
+                                  }
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'لون الويدجت',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ('black', 'أسود', MizanTokens.widgetBlackBg),
+                              ('darkBlue', 'أزرق غامق', MizanTokens.widgetDarkBlueBg),
+                              ('lightBlue', 'أزرق فاتح', MizanTokens.widgetLightBlueBg),
+                            ].map((opt) {
+                              final (key, label, swatch) = opt;
+                              final selected =
+                                  widget.storageService.loadWidgetColor() == key;
+                              return ChoiceChip(
+                                selected: selected,
+                                avatar: Container(
+                                  width: 14,
+                                  height: 14,
+                                  decoration: BoxDecoration(
+                                    color: swatch,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Theme.of(context).colorScheme.outline,
+                                    ),
+                                  ),
+                                ),
+                                label: Text(label),
+                                onSelected: (_) async {
+                                  await widget.storageService.saveWidgetColor(key);
                                   setState(() {});
                                 },
                               );
@@ -798,8 +1101,7 @@ class _AccountCard extends StatelessWidget {
                 ),
               ),
               // Verified badge
-              Icon(Icons.verified_rounded,
-                  size: 18, color: const Color(0xFF4285F4)),
+              Icon(Icons.verified_rounded, size: 18, color: cs.primary),
             ],
           ),
           const SizedBox(height: 14),
@@ -842,7 +1144,7 @@ class _AccountCard extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _GoogleSignInButton(
+        GoogleSignInButton(
           loading: loading,
           label: l10n.translate('continue_with_google'),
           onPressed: loading ? null : onSignIn,
@@ -885,113 +1187,4 @@ class _ProfileAvatar extends StatelessWidget {
           : null,
     );
   }
-}
-
-class _GoogleSignInButton extends StatelessWidget {
-  final bool loading;
-  final String label;
-  final VoidCallback? onPressed;
-
-  const _GoogleSignInButton({
-    required this.loading,
-    required this.label,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final buttonBg = isDark ? const Color(0xFF4285F4) : Colors.white;
-    final buttonFg = isDark ? Colors.white : const Color(0xFF1F1F1F);
-    final borderColor =
-        isDark ? Colors.transparent : const Color(0xFFDADADA);
-
-    return SizedBox(
-      height: 48,
-      child: OutlinedButton(
-        onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          backgroundColor: buttonBg,
-          foregroundColor: buttonFg,
-          side: BorderSide(color: borderColor),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-        ),
-        child: loading
-            ? SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  valueColor: AlwaysStoppedAnimation<Color>(
-                    isDark ? Colors.white : const Color(0xFF4285F4),
-                  ),
-                ),
-              )
-            : Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  _GoogleGLogo(size: 20),
-                  const SizedBox(width: 10),
-                  Flexible(
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: buttonFg,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-      ),
-    );
-  }
-}
-
-/// Minimal four-colour Google "G" mark drawn with Canvas.
-class _GoogleGLogo extends StatelessWidget {
-  final double size;
-  const _GoogleGLogo({this.size = 20});
-
-  @override
-  Widget build(BuildContext context) =>
-      CustomPaint(size: Size(size, size), painter: _GoogleGPainter());
-}
-
-class _GoogleGPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final r = size.width / 2;
-    final center = Offset(r, r);
-    canvas.drawCircle(center, r, Paint()..color = Colors.white);
-
-    final rect = Rect.fromCircle(center: center, radius: r * 0.76);
-    final sw = r * 0.38;
-    final p = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = sw
-      ..strokeCap = StrokeCap.butt;
-
-    p.color = const Color(0xFF4285F4);
-    canvas.drawArc(rect, -0.52, 1.57, false, p);
-    p.color = const Color(0xFFEA4335);
-    canvas.drawArc(rect, -2.62, 1.57, false, p);
-    p.color = const Color(0xFFFBBC05);
-    canvas.drawArc(rect, 2.09, 1.05, false, p);
-    p.color = const Color(0xFF34A853);
-    canvas.drawArc(rect, 3.14, 1.05, false, p);
-
-    // White horizontal bar of "G"
-    canvas.drawRect(
-      Rect.fromLTWH(center.dx - sw * 0.1, center.dy - sw / 2, r * 0.76, sw),
-      Paint()..color = Colors.white,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter _) => false;
 }

@@ -10,8 +10,10 @@ import '../services/focus_controller.dart';
 import '../services/sound/sound_service.dart';
 import '../services/storage_service.dart';
 import '../theme/colors.dart';
+import '../theme/tokens.dart';
+import '../theme/week_progress_color.dart';
 import '../widgets/confetti_overlay.dart';
-import '../widgets/mizan_logo.dart';
+import '../widgets/numeric_progress_dialog.dart';
 import 'habit_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -35,14 +37,22 @@ class _HomeScreenState extends State<HomeScreen> {
   late DateTime _selectedDate;
   late PageController _weekPageController;
   final int _initialWeekPage = 1000;
+  late int _displayedWeekPage;
   late int _startOfWeekDay;
   final Set<String> _expandedHabitIds = {};
 
   late GentleConfettiController _confettiController;
   late int _currentQuoteIndex;
+  String _lastCustomQuote = '';
 
   List<Quote> get _effectiveQuotePool {
     final custom = (widget.storageService.loadCustomQuote() ?? '').trim();
+    final customOnly = widget.storageService.loadCustomQuoteOnly();
+    if (custom.isNotEmpty && customOnly) {
+      return [
+        Quote(id: 'custom_quote', ar: custom, en: custom, kind: QuoteKind.wisdom),
+      ];
+    }
     if (custom.isEmpty) return Quote.pool;
     return [
       ...Quote.pool,
@@ -54,9 +64,11 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _selectedDate = DateTime.now();
+    _displayedWeekPage = _initialWeekPage;
     _startOfWeekDay = widget.storageService.loadStartOfWeek();
     _weekPageController = PageController(initialPage: _initialWeekPage);
     _confettiController = GentleConfettiController();
+    _lastCustomQuote = (widget.storageService.loadCustomQuote() ?? '').trim();
     _currentQuoteIndex = _resolveInitialQuoteIndex();
 
     widget.storageService.addListener(_onStorageChanged);
@@ -90,6 +102,17 @@ class _HomeScreenState extends State<HomeScreen> {
   void _onStorageChanged() {
     if (mounted) {
       _startOfWeekDay = widget.storageService.loadStartOfWeek();
+      final custom = (widget.storageService.loadCustomQuote() ?? '').trim();
+      if (custom != _lastCustomQuote) {
+        _lastCustomQuote = custom;
+        if (custom.isNotEmpty) {
+          final pool = _effectiveQuotePool;
+          final idx = pool.indexWhere((q) => q.id == 'custom_quote');
+          if (idx >= 0) {
+            _currentQuoteIndex = idx;
+          }
+        }
+      }
       _loadData();
     }
   }
@@ -116,6 +139,30 @@ class _HomeScreenState extends State<HomeScreen> {
     final DateTime currentWeekStart =
         DateTime(now.year, now.month, now.day).subtract(Duration(days: daysSinceStart));
     return currentWeekStart.add(Duration(days: weekOffset * 7));
+  }
+
+  Future<void> _pickDateFromHeader() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+    );
+    if (picked == null || !mounted) return;
+    final currentWeekStart = _getStartOfWeekForPage(_initialWeekPage);
+    final diffDays =
+        dateOnlyUtc(picked).difference(dateOnlyUtc(currentWeekStart)).inDays;
+    final weekOffset = (diffDays / 7).floor();
+    final targetPage = _initialWeekPage + weekOffset;
+    setState(() {
+      _selectedDate = picked;
+      _displayedWeekPage = targetPage;
+    });
+    _weekPageController.animateToPage(
+      targetPage,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   String _getGreeting(AppLocalizations l10n) {
@@ -168,6 +215,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _updateHabitProgress(Habit habit, int delta) async {
     await widget.storageService.updateHabitProgressForDate(habit.id, _selectedDate, delta);
+  }
+
+  Future<void> _setHabitProgress(Habit habit, int value) async {
+    await widget.storageService.setHabitProgressForDate(habit.id, _selectedDate, value);
   }
 
   List<Habit> get _scheduledItemsForSelectedDate {
@@ -225,15 +276,9 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Scaffold(
         appBar: AppBar(
           toolbarHeight: 44,
-          title: Row(
-            children: [
-              const MizanLogo(size: 28),
-              const SizedBox(width: 8),
-              Text(
-                l10n.translate('app_title'),
-                style: GoogleFonts.elMessiri(fontSize: 18, fontWeight: FontWeight.w700),
-              ),
-            ],
+          title: Text(
+            l10n.translate('app_title'),
+            style: GoogleFonts.elMessiri(fontSize: 18, fontWeight: FontWeight.w700),
           ),
           actions: [
             Container(
@@ -264,32 +309,70 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Compact Greeting
+              // Compact Greeting + Month/Year Date Picker Header
               Padding(
                 padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 4),
-                child: Text(
-                  _getGreeting(l10n),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.elMessiri(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w700,
-                    color: isDark ? MizanColors.textPrimaryDark : MizanColors.textPrimaryLight,
-                  ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _getGreeting(l10n),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.elMessiri(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: isDark
+                              ? MizanColors.textPrimaryDark
+                              : MizanColors.textPrimaryLight,
+                        ),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: _pickDateFromHeader,
+                      borderRadius: BorderRadius.circular(10),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              DateFormat('MMMM yyyy', isArabic ? 'ar' : 'en')
+                                  .format(_getStartOfWeekForPage(_displayedWeekPage)
+                                      .add(const Duration(days: 3))),
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? MizanColors.textPrimaryDark
+                                    : MizanColors.textPrimaryLight,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
 
-              // Compact 7-Day Swipeable Week Strip near the top
+              // Compact 7-Day Swipeable Week Strip with Pie-Slice Progress Rings
               SizedBox(
-                height: 58,
+                height: 70,
                 child: PageView.builder(
                   controller: _weekPageController,
+                  onPageChanged: (page) {
+                    setState(() => _displayedWeekPage = page);
+                  },
                   itemBuilder: (context, pageIndex) {
                     final weekStart = _getStartOfWeekForPage(pageIndex);
                     final weekDays = List.generate(7, (i) => weekStart.add(Duration(days: i)));
+                    final scheme = Theme.of(context).colorScheme;
 
                     return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
                       child: Row(
                         children: weekDays.map((date) {
                           final isSelected = date.year == _selectedDate.year &&
@@ -300,28 +383,41 @@ class _HomeScreenState extends State<HomeScreen> {
                               date.day == DateTime.now().day;
                           final dayShort = DateFormat('E', isArabic ? 'ar' : 'en').format(date);
 
+                          final dayScheduled = _habits
+                              .where((h) => h.isScheduledFor(date, startOfWeek: _startOfWeekDay))
+                              .toList();
+                          final completedCount = dayScheduled
+                              .where((h) => h.isCompletedOn(date))
+                              .length;
+                          final circleColor = weekStripCircleColorForDay(
+                            date: date,
+                            today: DateTime.now(),
+                            scheduledCount: dayScheduled.length,
+                            completedCount: completedCount,
+                          );
+
                           return Expanded(
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 2),
                               child: InkWell(
                                 onTap: () => setState(() => _selectedDate = date),
-                                borderRadius: BorderRadius.circular(12),
+                                borderRadius: BorderRadius.circular(18),
                                 child: AnimatedContainer(
                                   duration: const Duration(milliseconds: 160),
-                                  padding: const EdgeInsets.symmetric(vertical: 4),
+                                  padding: const EdgeInsets.symmetric(vertical: 5),
                                   decoration: BoxDecoration(
                                     color: isSelected
-                                        ? Theme.of(context).colorScheme.primary
-                                        : Theme.of(context).colorScheme.surfaceContainer,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: isSelected
-                                          ? Theme.of(context).colorScheme.primary
-                                          : (isToday
-                                              ? Theme.of(context).colorScheme.secondary
-                                              : Theme.of(context).colorScheme.outline),
-                                      width: isToday && !isSelected ? 1.5 : 1,
-                                    ),
+                                        ? scheme.primary.withValues(alpha: 0.22)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: isSelected
+                                        ? Border.all(color: scheme.primary, width: 1.5)
+                                        : (isToday
+                                            ? Border.all(
+                                                color: scheme.primary.withValues(alpha: 0.45),
+                                                width: 1,
+                                              )
+                                            : null),
                                   ),
                                   child: Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
@@ -331,27 +427,47 @@ class _HomeScreenState extends State<HomeScreen> {
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
-                                          fontSize: 9.5,
-                                          fontWeight: FontWeight.w600,
+                                          fontSize: 10,
+                                          fontWeight: isSelected || isToday
+                                              ? FontWeight.w800
+                                              : FontWeight.w600,
                                           color: isSelected
-                                              ? Colors.white
+                                              ? scheme.primary
                                               : (isDark
                                                   ? MizanColors.textMutedDark
                                                   : MizanColors.textMutedLight),
                                         ),
                                       ),
-                                      const SizedBox(height: 1),
-                                      Text(
-                                        '${date.day}',
-                                        style: GoogleFonts.cairo(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: isSelected
-                                              ? Colors.white
-                                              : (isDark
+                                      const SizedBox(height: 4),
+                                      Builder(
+                                        builder: (_) {
+                                          final fillColor = circleColor ??
+                                              (isDark
+                                                  ? MizanTokens.statusNeutralDark
+                                                  : MizanTokens.statusNeutralLight);
+                                          final textColor = circleColor == null
+                                              ? (isDark
                                                   ? MizanColors.textPrimaryDark
-                                                  : MizanColors.textPrimaryLight),
-                                        ),
+                                                  : MizanColors.textPrimaryLight)
+                                              : weekStripDayTextColor(fillColor);
+                                          return Container(
+                                            width: 32,
+                                            height: 32,
+                                            alignment: Alignment.center,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: fillColor,
+                                            ),
+                                            child: Text(
+                                              '${date.day}',
+                                              style: GoogleFonts.cairo(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: textColor,
+                                              ),
+                                            ),
+                                          );
+                                        },
                                       ),
                                     ],
                                   ),
@@ -591,10 +707,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         itemBuilder: (context, index) {
                           final item = items[index];
                           final isExpanded = _expandedHabitIds.contains(item.id);
+                          final isFutureDay = dateOnlyUtc(_selectedDate)
+                              .isAfter(dateOnlyUtc(DateTime.now()));
                           return _CompactHabitCard(
                             habit: item,
                             selectedDate: _selectedDate,
                             isExpanded: isExpanded,
+                            readOnly: isFutureDay,
                             onToggleExpand: () {
                               setState(() {
                                 if (isExpanded) {
@@ -604,9 +723,18 @@ class _HomeScreenState extends State<HomeScreen> {
                                 }
                               });
                             },
-                            onToggle: () => _toggleHabit(item),
-                            onToggleSubStep: (subId) => _toggleSubStep(item, subId),
-                            onProgressDelta: (d) => _updateHabitProgress(item, d),
+                            onToggle: () {
+                              if (!isFutureDay) _toggleHabit(item);
+                            },
+                            onToggleSubStep: (subId) {
+                              if (!isFutureDay) _toggleSubStep(item, subId);
+                            },
+                            onProgressDelta: (d) {
+                              if (!isFutureDay) _updateHabitProgress(item, d);
+                            },
+                            onSetProgress: (v) {
+                              if (!isFutureDay) _setHabitProgress(item, v);
+                            },
                             onOpenDetail: () => _openHabitDetail(item),
                           );
                         },
@@ -624,20 +752,24 @@ class _CompactHabitCard extends StatelessWidget {
   final Habit habit;
   final DateTime selectedDate;
   final bool isExpanded;
+  final bool readOnly;
   final VoidCallback onToggleExpand;
   final VoidCallback onToggle;
   final ValueChanged<String> onToggleSubStep;
   final ValueChanged<int> onProgressDelta;
+  final ValueChanged<int> onSetProgress;
   final VoidCallback onOpenDetail;
 
   const _CompactHabitCard({
     required this.habit,
     required this.selectedDate,
     required this.isExpanded,
+    this.readOnly = false,
     required this.onToggleExpand,
     required this.onToggle,
     required this.onToggleSubStep,
     required this.onProgressDelta,
+    required this.onSetProgress,
     required this.onOpenDetail,
   });
 
@@ -688,38 +820,50 @@ class _CompactHabitCard extends StatelessWidget {
                 children: [
                   // Circular Checkbox Toggle
                   InkWell(
-                    onTap: onToggle,
+                    onTap: readOnly ? null : onToggle,
                     borderRadius: BorderRadius.circular(18),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      width: 26,
-                      height: 26,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: isDone ? habitColor : Colors.transparent,
-                        border: Border.all(
-                          color: isDone
-                              ? habitColor
-                              : (isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight),
-                          width: 2,
+                    child: Opacity(
+                      opacity: readOnly ? 0.45 : 1.0,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        width: 26,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: isDone ? habitColor : Colors.transparent,
+                          border: Border.all(
+                            color: isDone
+                                ? habitColor
+                                : (isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight),
+                            width: 2,
+                          ),
                         ),
+                        child: isDone
+                            ? const Icon(Symbols.check, size: 16, color: Colors.white)
+                            : null,
                       ),
-                      child: isDone
-                          ? const Icon(Symbols.check, size: 16, color: Colors.white)
-                          : null,
                     ),
                   ),
                   const SizedBox(width: 8),
 
-                  // Compact Tinted Icon Box
+                  // Compact Tinted Outline Icon Box
                   Container(
-                    width: 30,
-                    height: 30,
+                    width: 32,
+                    height: 32,
+                    alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: habitColor.withValues(alpha: 0.14),
+                      color: habit
+                          .effectiveAccentColor(Theme.of(context).colorScheme.primary)
+                          .withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(9),
                     ),
-                    child: Icon(habit.icon, size: 17, color: habitColor),
+                    child: Icon(
+                      habit.icon,
+                      size: 18,
+                      color: habit.effectiveAccentColor(
+                        Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
                   ),
                   const SizedBox(width: 8),
 
@@ -784,13 +928,13 @@ class _CompactHabitCard extends StatelessWidget {
                     ),
                   ),
 
-                  // Compact Measurable Progress Counter
+                  // Compact Measurable Progress Counter (supports +/- and direct numeric tap)
                   if (habit.isMeasurable) ...[
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         InkWell(
-                          onTap: () => onProgressDelta(-1),
+                          onTap: readOnly ? null : () => onProgressDelta(-1),
                           borderRadius: BorderRadius.circular(12),
                           child: Padding(
                             padding: const EdgeInsets.all(2),
@@ -803,15 +947,41 @@ class _CompactHabitCard extends StatelessWidget {
                             ),
                           ),
                         ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 2),
-                          child: Text(
-                            '${habit.progressOn(selectedDate)}/${habit.targetValue}',
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                        InkWell(
+                          onTap: readOnly
+                              ? null
+                              : () async {
+                                  final val = await showNumericProgressDialog(
+                                    context,
+                                    currentValue: habit.progressOn(selectedDate),
+                                    targetValue: habit.targetValue ?? 1,
+                                    unit: habit.unit,
+                                  );
+                                  if (val != null) {
+                                    onSetProgress(val);
+                                  }
+                                },
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: habitColor.withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '${habit.progressOn(selectedDate)}/${habit.targetValue}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
                         ),
                         InkWell(
-                          onTap: () => onProgressDelta(1),
+                          onTap: readOnly ? null : () => onProgressDelta(1),
                           borderRadius: BorderRadius.circular(12),
                           child: Padding(
                             padding: const EdgeInsets.all(2),

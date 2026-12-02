@@ -48,6 +48,7 @@ dependencies:
   wakelock_plus: ^1.8.2
   vibration: ^3.2.1
   permission_handler: ^13.0.2
+  cloud_firestore: ^7.2.0
 
 dev_dependencies:
   flutter_test:

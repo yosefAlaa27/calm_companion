@@ -1,44 +1,45 @@
 import 'package:flutter/material.dart';
-import '../l10n/app_localizations.dart';
-import '../models/habit_icon.dart';
+import '../models/habit_icon_catalog.dart';
 import '../theme/colors.dart';
 
-class HabitIconPickerDialog extends StatefulWidget {
-  final int selectedIconCodePoint;
-  final int habitColorValue;
-  final ValueChanged<int> onIconSelected;
+class HabitOutlineIconPickerDialog extends StatefulWidget {
+  final String selectedIconKey;
+  final int? accentColor;
+  final ValueChanged<String> onIconSelected;
 
-  const HabitIconPickerDialog({
+  const HabitOutlineIconPickerDialog({
     super.key,
-    required this.selectedIconCodePoint,
-    required this.habitColorValue,
+    required this.selectedIconKey,
+    this.accentColor,
     required this.onIconSelected,
   });
 
-  static Future<int?> show(
+  static Future<String?> show(
     BuildContext context, {
-    required int currentIconCodePoint,
-    required int habitColorValue,
+    required String currentIconKey,
+    int? accentColor,
   }) {
-    return showModalBottomSheet<int>(
+    return showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => HabitIconPickerDialog(
-        selectedIconCodePoint: currentIconCodePoint,
-        habitColorValue: habitColorValue,
+      builder: (ctx) => HabitOutlineIconPickerDialog(
+        selectedIconKey: currentIconKey,
+        accentColor: accentColor,
         onIconSelected: (val) => Navigator.of(ctx).pop(val),
       ),
     );
   }
 
   @override
-  State<HabitIconPickerDialog> createState() => _HabitIconPickerDialogState();
+  State<HabitOutlineIconPickerDialog> createState() =>
+      _HabitOutlineIconPickerDialogState();
 }
 
-class _HabitIconPickerDialogState extends State<HabitIconPickerDialog> {
+class _HabitOutlineIconPickerDialogState
+    extends State<HabitOutlineIconPickerDialog> {
   final TextEditingController _searchCtrl = TextEditingController();
-  HabitIconCategory? _selectedCategory;
+  HabitOutlineCategory? _selectedCategory;
   String _query = '';
 
   @override
@@ -47,8 +48,8 @@ class _HabitIconPickerDialogState extends State<HabitIconPickerDialog> {
     super.dispose();
   }
 
-  List<HabitIconItem> get _filteredIcons {
-    return HabitIconRegistry.allIcons.where((item) {
+  List<HabitOutlineIconItem> get _filtered {
+    return HabitIconCatalog.all.where((item) {
       if (_selectedCategory != null && item.category != _selectedCategory) {
         return false;
       }
@@ -61,17 +62,21 @@ class _HabitIconPickerDialogState extends State<HabitIconPickerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final lang = Localizations.localeOf(context).languageCode;
-    final habitColor = Color(widget.habitColorValue);
+    final tintColor = widget.accentColor != null
+        ? Color(widget.accentColor!)
+        : Theme.of(context).colorScheme.primary;
 
     return DraggableScrollableSheet(
-      initialChildSize: 0.85,
+      initialChildSize: 0.82,
       minChildSize: 0.5,
-      maxChildSize: 0.95,
+      maxChildSize: 0.94,
       builder: (ctx, scrollController) {
-        final icons = _filteredIcons;
+        final items = _filtered;
+        final grouped = <HabitOutlineCategory, List<HabitOutlineIconItem>>{};
+        for (final item in items) {
+          grouped.putIfAbsent(item.category, () => []).add(item);
+        }
 
         return Container(
           decoration: BoxDecoration(
@@ -80,7 +85,6 @@ class _HabitIconPickerDialogState extends State<HabitIconPickerDialog> {
           ),
           child: Column(
             children: [
-              // Header & Drag Handle
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
                 child: Column(
@@ -89,7 +93,9 @@ class _HabitIconPickerDialogState extends State<HabitIconPickerDialog> {
                       width: 40,
                       height: 4,
                       decoration: BoxDecoration(
-                        color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
+                        color: isDark
+                            ? MizanColors.borderDark
+                            : MizanColors.borderLight,
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
@@ -97,9 +103,12 @@ class _HabitIconPickerDialogState extends State<HabitIconPickerDialog> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          l10n.translate('search_icon_title'),
-                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                        const Text(
+                          'اختر أيقونة العادة',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                         IconButton(
                           icon: const Icon(Icons.close_rounded, size: 20),
@@ -110,15 +119,13 @@ class _HabitIconPickerDialogState extends State<HabitIconPickerDialog> {
                   ],
                 ),
               ),
-
-              // Search Input Box
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                 child: TextField(
                   controller: _searchCtrl,
                   onChanged: (val) => setState(() => _query = val),
                   decoration: InputDecoration(
-                    hintText: l10n.translate('search_icon_hint'),
+                    hintText: 'ابحث بالعربية (مثل: ماء، قراءة، رياضة)...',
                     prefixIcon: const Icon(Icons.search_rounded, size: 20),
                     suffixIcon: _query.isNotEmpty
                         ? IconButton(
@@ -129,65 +136,38 @@ class _HabitIconPickerDialogState extends State<HabitIconPickerDialog> {
                             },
                           )
                         : null,
-                    filled: true,
-                    fillColor: isDark ? MizanColors.darkBg : MizanColors.lightBg,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(
-                        color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
-                      ),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(
-                        color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
-                      ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
                     ),
                   ),
                 ),
               ),
-
-              // Category Filter Chips
               SizedBox(
                 height: 44,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 6,
+                  ),
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: FilterChip(
-                        selected: _selectedCategory == null,
-                        label: Text(l10n.translate('all_categories')),
-                        onSelected: (_) => setState(() => _selectedCategory = null),
-                        selectedColor: habitColor.withValues(alpha: 0.2),
-                        checkmarkColor: habitColor,
-                        labelStyle: TextStyle(
-                          fontSize: 12,
-                          fontWeight: _selectedCategory == null ? FontWeight.w700 : FontWeight.w500,
-                          color: _selectedCategory == null
-                              ? habitColor
-                              : (isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight),
-                        ),
-                      ),
+                    ChoiceChip(
+                      label: const Text('الكل'),
+                      selected: _selectedCategory == null,
+                      onSelected: (_) =>
+                          setState(() => _selectedCategory = null),
                     ),
-                    ...HabitIconCategory.values.map((cat) {
-                      final isSelected = _selectedCategory == cat;
+                    const SizedBox(width: 6),
+                    ...HabitOutlineCategory.values.map((cat) {
+                      final selected = _selectedCategory == cat;
                       return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: FilterChip(
-                          selected: isSelected,
-                          label: Text(cat.localized(lang)),
-                          onSelected: (_) => setState(() => _selectedCategory = isSelected ? null : cat),
-                          selectedColor: habitColor.withValues(alpha: 0.2),
-                          checkmarkColor: habitColor,
-                          labelStyle: TextStyle(
-                            fontSize: 12,
-                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                            color: isSelected
-                                ? habitColor
-                                : (isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight),
+                        padding: const EdgeInsetsDirectional.only(end: 6),
+                        child: ChoiceChip(
+                          label: Text(cat.labelAr),
+                          selected: selected,
+                          onSelected: (_) => setState(
+                            () => _selectedCategory = selected ? null : cat,
                           ),
                         ),
                       );
@@ -195,60 +175,86 @@ class _HabitIconPickerDialogState extends State<HabitIconPickerDialog> {
                   ],
                 ),
               ),
-              const Divider(height: 12),
-
-              // 6-Column Icon Grid
+              const Divider(height: 1),
               Expanded(
-                child: icons.isEmpty
+                child: items.isEmpty
                     ? Center(
                         child: Text(
-                          l10n.translate('no_icons_found'),
+                          'لا توجد نتائج مطابقة',
                           style: TextStyle(
-                            color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
+                            color: isDark
+                                ? MizanColors.textMutedDark
+                                : MizanColors.textMutedLight,
                           ),
                         ),
                       )
-                    : GridView.builder(
+                    : ListView(
                         controller: scrollController,
-                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
-                        itemCount: icons.length,
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 6,
-                          crossAxisSpacing: 10,
-                          mainAxisSpacing: 10,
-                          childAspectRatio: 1.0,
-                        ),
-                        itemBuilder: (context, i) {
-                          final item = icons[i];
-                          final isSelected = item.icon.codePoint == widget.selectedIconCodePoint;
-
-                          return InkWell(
-                            onTap: () => widget.onIconSelected(item.icon.codePoint),
-                            borderRadius: BorderRadius.circular(12),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 150),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? habitColor.withValues(alpha: 0.2)
-                                    : (isDark ? MizanColors.darkBg : MizanColors.lightBg),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: isSelected
-                                      ? habitColor
-                                      : (isDark ? MizanColors.borderDark : MizanColors.borderLight),
-                                  width: isSelected ? 2 : 1,
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                        children: grouped.entries.map((entry) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                child: Text(
+                                  entry.key.labelAr,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: isDark
+                                        ? MizanColors.textSecondaryDark
+                                        : MizanColors.textSecondaryLight,
+                                  ),
                                 ),
                               ),
-                              child: Icon(
-                                item.icon,
-                                size: 24,
-                                color: isSelected
-                                    ? habitColor
-                                    : (isDark ? MizanColors.textPrimaryDark : MizanColors.textPrimaryLight),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 10,
+                                children: entry.value.map((item) {
+                                  final selected =
+                                      item.iconKey == widget.selectedIconKey;
+                                  return Tooltip(
+                                    message: item.labelAr,
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(14),
+                                      onTap: () =>
+                                          widget.onIconSelected(item.iconKey),
+                                      child: Container(
+                                        width: 56,
+                                        height: 56,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: selected
+                                              ? tintColor.withValues(alpha: 0.18)
+                                              : (isDark
+                                                  ? MizanColors.darkSurface
+                                                  : MizanColors.lightSurface),
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          border: Border.all(
+                                            color: selected
+                                                ? tintColor
+                                                : (isDark
+                                                    ? MizanColors.borderDark
+                                                    : MizanColors.borderLight),
+                                            width: selected ? 2 : 1,
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          item.icon,
+                                          size: 26,
+                                          color: tintColor,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }).toList(),
                               ),
-                            ),
+                              const SizedBox(height: 12),
+                            ],
                           );
-                        },
+                        }).toList(),
                       ),
               ),
             ],

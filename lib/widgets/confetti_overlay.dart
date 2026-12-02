@@ -35,9 +35,9 @@ class GentleConfettiController extends ChangeNotifier {
       const Color(0xFF6F69AF), // Lavender
       const Color(0xFF4C6653), // Sage
       const Color(0xFFC36644), // Clay
-      const Color(0xFFB5873E), // Amber Gold
+      const Color(0xFFB5873E), // Warm Amber
       const Color(0xFF3B7A84), // Teal
-      const Color(0xFFA6586F), // Rose
+      const Color(0xFF7C3AED), // Violet
     ];
 
     particles.clear();

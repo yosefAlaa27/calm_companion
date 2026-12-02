@@ -34,7 +34,6 @@ class FocusCategory {
       );
 
   static List<FocusCategory> get defaults => const [
-        FocusCategory(id: 'cat_study', name: 'المذاكرة', colorValue: 0xFF5B4BDB),
-        FocusCategory(id: 'cat_workout', name: 'تمرين', colorValue: 0xFF1E8E5A),
+        FocusCategory(id: 'cat_study', name: 'مذاكرة', colorValue: 0xFF5B4BDB),
       ];
 }

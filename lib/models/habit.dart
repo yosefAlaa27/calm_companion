@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'habit_icon_catalog.dart';
 
 enum HabitPeriod {
   morning,
@@ -189,6 +190,9 @@ class Habit {
   final List<int> specificWeekdays; // 1 (Mon) to 7 (Sun), or 6 (Sat)
   final int colorValue; // Custom color integer
   final int iconCodePoint; // Icon data
+  final String emoji; // Legacy emoji (kept for backward compatibility)
+  final String iconKey; // Stable outline icon key
+  final int? accentColor; // Optional per-habit accent color ARGB (null = theme primary)
   final bool isFullScreenAlarm; // Notification vs Full-Screen Alert
   final int alertHour;
   final int alertMinute;
@@ -214,6 +218,9 @@ class Habit {
     List<int>? specificWeekdays,
     int? colorValue,
     int? iconCodePoint,
+    String? emoji,
+    String? iconKey,
+    this.accentColor,
     this.isFullScreenAlarm = false,
     this.alertHour = 8,
     this.alertMinute = 0,
@@ -230,16 +237,22 @@ class Habit {
             ? [HabitPeriod.morning]
             : periods,
         specificWeekdays = specificWeekdays ?? [1, 2, 3, 4, 5, 6, 7],
-        colorValue = colorValue ?? 0xFF4C6653,
+        colorValue = colorValue ?? accentColor ?? 0xFF4C6653,
         iconCodePoint = iconCodePoint ?? Icons.spa_rounded.codePoint,
+        emoji = (emoji != null && emoji.trim().isNotEmpty) ? emoji.trim() : '✅',
+        iconKey = (iconKey != null && iconKey.trim().isNotEmpty)
+            ? iconKey.trim()
+            : HabitIconCatalog.iconKeyFromEmoji(emoji),
         dailyProgress = dailyProgress ?? {},
         completedDates = completedDates ?? [],
         subSteps = subSteps ?? [],
         createdAt = createdAt ?? DateTime.now();
 
   Color get color => Color(colorValue);
+  Color effectiveAccentColor(Color fallbackPrimary) =>
+      accentColor != null ? Color(accentColor!) : fallbackPrimary;
   // ignore: non_const_argument_for_const_parameter
-  IconData get icon => IconData(iconCodePoint, fontFamily: 'MaterialIcons');
+  IconData get icon => HabitIconCatalog.iconForKey(iconKey);
 
   bool get isOnce => frequencyType == FrequencyType.once;
 
@@ -349,11 +362,10 @@ class Habit {
     );
   }
 
-  Habit updateProgressForDate(DateTime date, int delta) {
+  Habit setProgressForDate(DateTime date, int value) {
     if (!isMeasurable || targetValue == null) return this;
     final key = formatDateKey(date);
-    final current = progressOn(date);
-    final updated = (current + delta).clamp(0, targetValue! * 3);
+    final updated = value.clamp(0, 1000000);
     final newProgress = Map<String, int>.from(dailyProgress);
     newProgress[key] = updated;
 
@@ -368,6 +380,13 @@ class Habit {
       dailyProgress: newProgress,
       completedDates: newDates,
     );
+  }
+
+  Habit updateProgressForDate(DateTime date, int delta) {
+    if (!isMeasurable || targetValue == null) return this;
+    final current = progressOn(date);
+    final updated = (current + delta).clamp(0, targetValue! * 3);
+    return setProgressForDate(date, updated);
   }
 
   Habit updateProgress(int delta) => updateProgressForDate(DateTime.now(), delta);
@@ -409,6 +428,10 @@ class Habit {
     List<int>? specificWeekdays,
     int? colorValue,
     int? iconCodePoint,
+    String? emoji,
+    String? iconKey,
+    int? accentColor,
+    bool clearAccentColor = false,
     bool? isFullScreenAlarm,
     int? alertHour,
     int? alertMinute,
@@ -434,6 +457,9 @@ class Habit {
       specificWeekdays: specificWeekdays ?? this.specificWeekdays,
       colorValue: colorValue ?? this.colorValue,
       iconCodePoint: iconCodePoint ?? this.iconCodePoint,
+      emoji: emoji ?? this.emoji,
+      iconKey: iconKey ?? this.iconKey,
+      accentColor: clearAccentColor ? null : (accentColor ?? this.accentColor),
       isFullScreenAlarm: isFullScreenAlarm ?? this.isFullScreenAlarm,
       alertHour: alertHour ?? this.alertHour,
       alertMinute: alertMinute ?? this.alertMinute,
@@ -462,6 +488,9 @@ class Habit {
       'specificWeekdays': specificWeekdays,
       'colorValue': colorValue,
       'iconCodePoint': iconCodePoint,
+      'emoji': emoji,
+      'iconKey': iconKey,
+      if (accentColor != null) 'accentColor': accentColor,
       'isFullScreenAlarm': isFullScreenAlarm,
       'alertHour': alertHour,
       'alertMinute': alertMinute,
@@ -521,6 +550,13 @@ class Habit {
           [1, 2, 3, 4, 5, 6, 7],
       colorValue: json['colorValue'] as int? ?? 0xFF4C6653,
       iconCodePoint: json['iconCodePoint'] as int? ?? Icons.spa_rounded.codePoint,
+      emoji: ((json['emoji'] as String?)?.trim().isNotEmpty == true)
+          ? (json['emoji'] as String).trim()
+          : '✅',
+      iconKey: ((json['iconKey'] as String?)?.trim().isNotEmpty == true)
+          ? (json['iconKey'] as String).trim()
+          : HabitIconCatalog.iconKeyFromEmoji(json['emoji'] as String?),
+      accentColor: (json['accentColor'] as num?)?.toInt(),
       isFullScreenAlarm: json['isFullScreenAlarm'] as bool? ?? false,
       alertHour: json['alertHour'] as int? ?? 8,
       alertMinute: json['alertMinute'] as int? ?? 0,

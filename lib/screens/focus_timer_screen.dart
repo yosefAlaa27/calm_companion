@@ -138,6 +138,88 @@ class FocusTimerScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildFailureScreen(
+    BuildContext context,
+    FocusController fc,
+    AppLocalizations l10n,
+    bool isDark,
+  ) {
+    final isAr = l10n.locale.languageCode == 'ar';
+    final reasonText = switch (fc.failedReason) {
+      'left_app' => isAr
+          ? 'غادرت التطبيق لأكثر من 5 ثوانٍ${fc.failedAwaySec != null ? ' (${fc.failedAwaySec} ثانية)' : ''} أثناء وضع البقاء في التطبيق.'
+          : 'You left the app for more than 5 seconds during Stay-in-App strict mode.',
+      'lifted' => isAr
+          ? 'تم رفع الهاتف لأكثر من 5 ثوانٍ أثناء وضع قلب الهاتف.'
+          : 'Phone was lifted for more than 5 seconds during Face-Down strict mode.',
+      'killed' => isAr
+          ? 'تم إغلاق التطبيق أثناء جلسة التركيز الصارمة.'
+          : 'The app was closed during a strict-mode focus session.',
+      _ => fc.lastResetMessage ?? '',
+    };
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: MizanColors.clayTerracotta.withValues(alpha: 0.16),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.cancel_outlined,
+                    size: 40,
+                    color: MizanColors.clayTerracotta,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  isAr ? 'فشلت جلسة التركيز' : 'Focus Session Failed',
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  reasonText,
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: isDark
+                        ? MizanColors.textSecondaryDark
+                        : MizanColors.textSecondaryLight,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: FilledButton.icon(
+                    onPressed: fc.dismissFailure,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: Text(
+                      isAr ? 'بدء جلسة جديدة' : 'Start New Session',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -171,8 +253,10 @@ class FocusTimerScreen extends StatelessWidget {
             ],
           ),
           body: SafeArea(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            child: fc.isFailed
+                ? _buildFailureScreen(context, fc, l10n, isDark)
+                : ListView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 108),
               children: [
                 // Single Compact Strict Mode Pill
                 Center(

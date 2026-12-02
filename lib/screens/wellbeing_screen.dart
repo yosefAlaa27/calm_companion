@@ -240,6 +240,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     int limitMinutes = app.dailyLimitMinutes % 60;
     int pauseSeconds = app.pauseSeconds;
     bool isLocked = app.isFocusLocked;
+    bool allowExtension = widget.wellbeingService.isExtensionAllowed(app.packageName);
     ProtectionMode mode = app.protectionMode;
     String? errorMsg;
 
@@ -460,6 +461,27 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                     value: isLocked,
                     onChanged: (val) => setSheetState(() => isLocked = val),
                   ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      l10n.locale.languageCode == 'ar'
+                          ? 'السماح بتمديد 5 دقائق يومياً'
+                          : 'Allow single 5-min extension/day',
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      l10n.locale.languageCode == 'ar'
+                          ? 'إمكانية تمديد الحد اليومي مرة واحدة لمدة 5 دقائق'
+                          : 'Offer a one-time 5-minute extension when limit is reached',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
+                      ),
+                    ),
+                    activeColor: MizanColors.oliveSagePrimary,
+                    value: allowExtension,
+                    onChanged: (val) => setSheetState(() => allowExtension = val),
+                  ),
                   const SizedBox(height: 18),
 
                   Row(
@@ -492,10 +514,15 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                               });
                               return;
                             }
-                            await widget.wellbeingService.saveLimit(app.packageName, totalLimitMins);
-                            await widget.wellbeingService.savePauseSeconds(app.packageName, pauseSeconds);
-                            await widget.wellbeingService.toggleFocusLock(app.packageName, isLocked);
-                            await widget.wellbeingService.saveProtectionMode(app.packageName, mode);
+                            await widget.wellbeingService.saveAppRule(
+                              packageName: app.packageName,
+                              appName: app.appName,
+                              limitMinutes: totalLimitMins,
+                              pauseSeconds: pauseSeconds,
+                              focusLocked: isLocked,
+                              mode: mode,
+                              allowExtension: allowExtension,
+                            );
                             if (ctx.mounted) Navigator.of(ctx).pop();
                             if (mounted) _loadAll();
                           },
@@ -757,7 +784,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     final totalMinutes = _usageApps.fold<int>(0, (sum, a) => sum + a.usedMinutesToday);
 
     return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 108),
       children: [
         if (widget.wellbeingService.isAndroidNative)
           _buildPermissionsCard(l10n, isDark),
@@ -993,7 +1020,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
 
   Widget _buildLimitsTab(AppLocalizations l10n, bool isDark) {
     return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 108),
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
