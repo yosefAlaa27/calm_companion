@@ -18,14 +18,22 @@ ANDROID_RES = os.path.join(ROOT, "android", "app", "src", "main", "res")
 IOS_APPICON_DIR = os.path.join(ROOT, "ios", "Runner", "Assets.xcassets")
 
 VARIANTS = {
-    "mizan": ("#4C1D95", "#7C3AED", "#A78BFA"),
-    "blue": ("#1E3A8A", "#2563EB", "#60A5FA"),
-    "indigo": ("#312E81", "#4F46E5", "#818CF8"),
-    "teal": ("#115E59", "#0D9488", "#2DD4BF"),
-    "orange": ("#9A3412", "#EA580C", "#FB923C"),
-    "red": ("#991B1B", "#DC2626", "#F87171"),
+    "mizan": ("#3B0764", "#6200EA", "#B388FF"),
+    "blue": ("#1E3A8A", "#155EEF", "#53B1FD"),
+    "indigo": ("#312E81", "#3B28CC", "#8B93FF"),
+    "teal": ("#115E59", "#0D7A72", "#2CE6D3"),
+    "orange": ("#9A3412", "#D9480F", "#FF922B"),
+    "red": ("#991B1B", "#D91E18", "#FF6B6B"),
     "silverGray": ("#1E293B", "#475569", "#94A3B8"),
-    "brown": ("#451A03", "#92400E", "#D97706"),
+    "brown": ("#451A03", "#8C3B00", "#F59E0B"),
+    "auroraViolet": ("#5B21B6", "#9333EA", "#E879F9"),
+    "sunsetCoral": ("#BE123C", "#F43F5E", "#FB923C"),
+    "oceanCyan": ("#0E7490", "#06B6D4", "#67E8F9"),
+    "royalGold": ("#78350F", "#D97706", "#FBBF24"),
+    "midnightObsidian": ("#09090B", "#18181B", "#52525B"),
+    "deepCosmos": ("#0F172A", "#1E1B4B", "#4338CA"),
+    "crimsonNight": ("#1F0910", "#881337", "#E11D48"),
+    "berryMagenta": ("#831843", "#DB2777", "#F472B6"),
 }
 
 MIPMAP_SIZES = {

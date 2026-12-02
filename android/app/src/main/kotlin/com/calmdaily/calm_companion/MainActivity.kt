@@ -34,7 +34,15 @@ class MainActivity : FlutterActivity() {
             "orange" to "com.calmdaily.calm_companion.MainActivityAliasOrange",
             "red" to "com.calmdaily.calm_companion.MainActivityAliasRed",
             "silverGray" to "com.calmdaily.calm_companion.MainActivityAliasSilverGray",
-            "brown" to "com.calmdaily.calm_companion.MainActivityAliasBrown"
+            "brown" to "com.calmdaily.calm_companion.MainActivityAliasBrown",
+            "auroraViolet" to "com.calmdaily.calm_companion.MainActivityAliasAuroraViolet",
+            "sunsetCoral" to "com.calmdaily.calm_companion.MainActivityAliasSunsetCoral",
+            "oceanCyan" to "com.calmdaily.calm_companion.MainActivityAliasOceanCyan",
+            "royalGold" to "com.calmdaily.calm_companion.MainActivityAliasRoyalGold",
+            "midnightObsidian" to "com.calmdaily.calm_companion.MainActivityAliasMidnightObsidian",
+            "deepCosmos" to "com.calmdaily.calm_companion.MainActivityAliasDeepCosmos",
+            "crimsonNight" to "com.calmdaily.calm_companion.MainActivityAliasCrimsonNight",
+            "berryMagenta" to "com.calmdaily.calm_companion.MainActivityAliasBerryMagenta"
         )
     }
 

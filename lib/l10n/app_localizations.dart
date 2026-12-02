@@ -17,7 +17,7 @@ class AppLocalizations {
       'nav_today': 'Today',
       'nav_focus': 'Focus',
       'nav_wellbeing': 'Wellbeing',
-      'nav_settings': 'Settings',
+      'nav_settings': 'Me',
 
       // Greeting
       'greeting_morning': 'Good morning',
@@ -269,8 +269,8 @@ class AppLocalizations {
       'legend_web_browsing': 'Web Browsing',
       'total_usage': 'Total Usage',
 
-      // Settings
-      'settings_title': 'Settings & Heritage',
+      // Settings / Me
+      'settings_title': 'Me',
       'profile_title': 'Profile & Personalization',
       'display_name': 'Display Name',
       'profile_saved_toast': 'Profile name updated!',
@@ -330,7 +330,7 @@ class AppLocalizations {
       'nav_today': 'اليوم',
       'nav_focus': 'التركيز',
       'nav_wellbeing': 'الرفاهية',
-      'nav_settings': 'الإعدادات',
+      'nav_settings': 'أنا',
 
       // Greeting
       'greeting_morning': 'صباح الخير',
@@ -582,8 +582,8 @@ class AppLocalizations {
       'legend_web_browsing': 'تصفح الويب',
       'total_usage': 'إجمالي الاستخدام',
 
-      // Settings
-      'settings_title': 'الإعدادات والأصالة',
+      // Settings / Me
+      'settings_title': 'حسابي',
       'profile_title': 'الملف الشخصي والتخصيص',
       'display_name': 'اسم العرض',
       'profile_saved_toast': 'تم حفظ اسم العرض بنجاح!',

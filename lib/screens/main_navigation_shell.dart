@@ -17,6 +17,7 @@ import '../services/notification_service.dart';
 import '../services/storage_service.dart';
 import '../services/wellbeing_service.dart';
 import '../theme/tokens.dart';
+import '../widgets/animated_nav_icons.dart';
 import '../widgets/phone_frame.dart';
 import 'focus_timer_screen.dart';
 import 'habit_form_screen.dart';
@@ -67,11 +68,11 @@ class _MainNavigationShellState extends State<MainNavigationShell>
     super.initState();
     _todayAnim = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 380),
+      duration: const Duration(milliseconds: 360),
     );
     _focusAnim = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 420),
+      duration: const Duration(milliseconds: 340),
     );
     _wellbeingAnim = AnimationController(
       vsync: this,
@@ -79,7 +80,7 @@ class _MainNavigationShellState extends State<MainNavigationShell>
     );
     _settingsAnim = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 450),
+      duration: const Duration(milliseconds: 380),
     );
     WidgetsBinding.instance.addObserver(this);
     NotificationService.instance.onHabitsMutatedByNotification = () async {
@@ -222,7 +223,9 @@ class _MainNavigationShellState extends State<MainNavigationShell>
 
   void _onTabTapped(int index) {
     setState(() => _currentIndex = index);
-    if (!kIsWeb &&
+    // Focus tab animation is strictly visual only (no sound, no haptics).
+    if (index != 1 &&
+        !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS)) {
       HapticFeedback.selectionClick();
@@ -313,23 +316,27 @@ class _MainNavigationShellState extends State<MainNavigationShell>
                       children: [
                         Expanded(
                           child: _NavButton(
-                            icon: Icons.calendar_today_rounded,
+                            key: const Key('nav_tab_today'),
                             label: l10n.translate('nav_today'),
                             isSelected: _currentIndex == 0,
-                            animation: _todayAnim,
-                            animKind: _NavAnimKind.popLift,
                             onTap: () => _onTabTapped(0),
+                            iconBuilder: (color) => TodayCalendarNavIcon(
+                              animation: _todayAnim,
+                              color: color,
+                            ),
                           ),
                         ),
                         Expanded(
                           child: _NavButton(
-                            icon: Icons.timer_outlined,
-                            selectedIcon: Icons.timer_rounded,
+                            key: const Key('nav_tab_focus'),
                             label: l10n.translate('nav_focus'),
                             isSelected: _currentIndex == 1,
-                            animation: _focusAnim,
-                            animKind: _NavAnimKind.tickShake,
                             onTap: () => _onTabTapped(1),
+                            iconBuilder: (color) => FocusClockNavIcon(
+                              animation: _focusAnim,
+                              color: color,
+                              isSelected: _currentIndex == 1,
+                            ),
                           ),
                         ),
                       ],
@@ -339,29 +346,51 @@ class _MainNavigationShellState extends State<MainNavigationShell>
                   // Middle spacing for docked FAB
                   const SizedBox(width: 48),
 
-                  // Right Group: Wellbeing & Settings
+                  // Right Group: Wellbeing & Me
                   Expanded(
                     child: Row(
                       children: [
                         Expanded(
                           child: _NavButton(
-                            icon: Icons.shield_outlined,
-                            selectedIcon: Icons.shield_rounded,
+                            key: const Key('nav_tab_wellbeing'),
                             label: l10n.translate('nav_wellbeing'),
                             isSelected: _currentIndex == 2,
-                            animation: _wellbeingAnim,
-                            animKind: _NavAnimKind.flip3D,
                             onTap: () => _onTabTapped(2),
+                            iconBuilder: (color) => AnimatedBuilder(
+                              animation: _wellbeingAnim,
+                              builder: (context, inner) {
+                                final t = _wellbeingAnim.value;
+                                if (t == 0.0 || t == 1.0) return inner!;
+                                final matrix = Matrix4.identity()
+                                  ..setEntry(3, 2, 0.002)
+                                  ..rotateY(t * math.pi * 2);
+                                return Transform(
+                                  alignment: Alignment.center,
+                                  transform: matrix,
+                                  child: inner,
+                                );
+                              },
+                              child: Icon(
+                                _currentIndex == 2
+                                    ? Icons.shield_rounded
+                                    : Icons.shield_outlined,
+                                size: 21,
+                                color: color,
+                              ),
+                            ),
                           ),
                         ),
                         Expanded(
                           child: _NavButton(
-                            icon: Icons.tune_rounded,
+                            key: const Key('nav_tab_me'),
                             label: l10n.translate('nav_settings'),
                             isSelected: _currentIndex == 3,
-                            animation: _settingsAnim,
-                            animKind: _NavAnimKind.rotateHalf,
                             onTap: () => _onTabTapped(3),
+                            iconBuilder: (color) => MeProfileNavIcon(
+                              animation: _settingsAnim,
+                              color: color,
+                              isSelected: _currentIndex == 3,
+                            ),
                           ),
                         ),
                       ],
@@ -379,74 +408,26 @@ class _MainNavigationShellState extends State<MainNavigationShell>
   }
 }
 
-enum _NavAnimKind { popLift, tickShake, flip3D, rotateHalf }
-
 class _NavButton extends StatelessWidget {
-  final IconData icon;
-  final IconData? selectedIcon;
   final String label;
   final bool isSelected;
-  final Animation<double> animation;
-  final _NavAnimKind animKind;
   final VoidCallback onTap;
+  final Widget Function(Color color) iconBuilder;
 
   const _NavButton({
-    required this.icon,
-    this.selectedIcon,
+    super.key,
     required this.label,
     required this.isSelected,
-    required this.animation,
-    required this.animKind,
     required this.onTap,
+    required this.iconBuilder,
   });
-
-  Widget _buildAnimatedIcon(Widget child) {
-    return AnimatedBuilder(
-      animation: animation,
-      builder: (context, inner) {
-        final t = animation.value;
-        if (t == 0.0 || t == 1.0) return inner!;
-        switch (animKind) {
-          case _NavAnimKind.popLift:
-            final wave = math.sin(t * math.pi);
-            return Transform.translate(
-              offset: Offset(0, -3.0 * wave),
-              child: Transform.scale(
-                scale: 1.0 + 0.18 * wave,
-                child: inner,
-              ),
-            );
-          case _NavAnimKind.tickShake:
-            final angle = math.sin(t * math.pi * 4) * 0.16 * (1.0 - t);
-            return Transform.rotate(
-              angle: angle,
-              child: inner,
-            );
-          case _NavAnimKind.flip3D:
-            final matrix = Matrix4.identity()
-              ..setEntry(3, 2, 0.002)
-              ..rotateY(t * math.pi * 2);
-            return Transform(
-              alignment: Alignment.center,
-              transform: matrix,
-              child: inner,
-            );
-          case _NavAnimKind.rotateHalf:
-            return Transform.rotate(
-              angle: t * math.pi,
-              child: inner,
-            );
-        }
-      },
-      child: child,
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final activeColor = scheme.primary;
     final inactiveColor = scheme.onSurfaceVariant;
+    final iconColor = isSelected ? activeColor : inactiveColor;
 
     return InkWell(
       onTap: onTap,
@@ -456,13 +437,7 @@ class _NavButton extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _buildAnimatedIcon(
-              Icon(
-                isSelected ? (selectedIcon ?? icon) : icon,
-                size: 21,
-                color: isSelected ? activeColor : inactiveColor,
-              ),
-            ),
+            iconBuilder(iconColor),
             const SizedBox(height: 2),
             Text(
               label,
@@ -471,7 +446,7 @@ class _NavButton extends StatelessWidget {
               style: TextStyle(
                 fontSize: 10.5,
                 fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                color: isSelected ? activeColor : inactiveColor,
+                color: iconColor,
               ),
             ),
           ],

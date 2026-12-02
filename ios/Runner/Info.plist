@@ -112,6 +112,62 @@
 				<key>UIPrerenderedIcon</key>
 				<false/>
 			</dict>
+			<key>AppIcon-auroraViolet</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array><string>AppIcon-auroraViolet</string></array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIcon-sunsetCoral</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array><string>AppIcon-sunsetCoral</string></array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIcon-oceanCyan</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array><string>AppIcon-oceanCyan</string></array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIcon-royalGold</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array><string>AppIcon-royalGold</string></array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIcon-midnightObsidian</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array><string>AppIcon-midnightObsidian</string></array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIcon-deepCosmos</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array><string>AppIcon-deepCosmos</string></array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIcon-crimsonNight</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array><string>AppIcon-crimsonNight</string></array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIcon-berryMagenta</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array><string>AppIcon-berryMagenta</string></array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
 		</dict>
 	</dict>
 	<key>UISupportedInterfaceOrientations~ipad</key>

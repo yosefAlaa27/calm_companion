@@ -140,8 +140,10 @@ class CloudSyncService {
         'customQuoteOnly': storage.loadCustomQuoteOnly(),
         'selectedQuoteIndex': storage.loadSelectedQuoteIndex(),
         'themeMode': themeModeStr,
-        'paletteId': storage.loadPaletteId().name,
-        'appTheme': storage.loadPaletteId().name,
+        'appIcon': storage.loadAppIconKey(),
+        'themeColor': storage.loadThemeColorId().name,
+        'paletteId': storage.loadThemeColorId().name,
+        'appTheme': storage.loadThemeColorId().name,
         'locale': storage.loadLocale().languageCode,
         'widgetColor': storage.loadWidgetColor(),
       },
@@ -369,12 +371,17 @@ class CloudSyncService {
           await storage.saveThemeMode(mode);
           themeModeNotifier?.value = mode;
         }
-        final themeRaw = settings['appTheme'] ?? settings['paletteId'];
+        final iconRaw = settings['appIcon'] ?? settings['appTheme'] ?? settings['paletteId'];
+        if (iconRaw is String) {
+          await storage.saveAppIconKey(iconRaw);
+          await LauncherIconService.instance.syncLauncherIconIfNeeded(iconRaw);
+        }
+        final themeRaw =
+            settings['themeColor'] ?? settings['appTheme'] ?? settings['paletteId'];
         if (themeRaw is String) {
           final paletteId = MizanPaletteId.fromKey(themeRaw);
-          await storage.savePaletteId(paletteId);
+          await storage.saveThemeColorId(paletteId);
           paletteNotifier?.value = paletteId;
-          await LauncherIconService.instance.syncLauncherIconIfNeeded(paletteId);
         }
         if (settings['locale'] is String) {
           final code = settings['locale'] as String == 'en' ? 'en' : 'ar';

@@ -7,6 +7,7 @@ import '../models/focus_category.dart';
 import '../models/focus_session.dart';
 import '../models/focus_settings.dart';
 import '../models/habit.dart';
+import '../theme/app_icon_catalog.dart';
 import '../theme/tokens.dart';
 import 'notification_service.dart';
 
@@ -17,6 +18,8 @@ class StorageService extends ChangeNotifier {
   static const String _keyHabits = 'mizan_habits_v4';
   static const String _keyThemeMode = 'mizan_theme_mode';
   static const String _keyPaletteId = 'mizan_palette_id';
+  static const String keySelectedAppIcon = 'selectedAppIcon';
+  static const String keySelectedThemeColor = 'selectedThemeColor';
   static const String _keyLocale = 'mizan_locale';
   static const String _keyUserName = 'mizan_user_name';
   static const String _keyStartOfWeek = 'mizan_start_of_week';
@@ -61,6 +64,27 @@ class StorageService extends ChangeNotifier {
         _cancelReminder =
             cancelReminder ?? NotificationService.instance.cancelHabitReminder {
     _prefs.setString(keyActivePrefix, _prefix);
+    _migrateLegacyAppearanceIfNeeded();
+  }
+
+  /// Additive migration: if a user had the old combined `mizan_palette_id`
+  /// stored, seed the decoupled `selectedAppIcon` and `selectedThemeColor`
+  /// keys once without deleting or overwriting the legacy key.
+  void _migrateLegacyAppearanceIfNeeded() {
+    final legacy = _prefs.getString(_keyPaletteId);
+    if (legacy == null) return;
+    if (!_prefs.containsKey(keySelectedAppIcon)) {
+      _prefs.setString(
+        keySelectedAppIcon,
+        AppIconCatalog.normalizeKey(legacy),
+      );
+    }
+    if (!_prefs.containsKey(keySelectedThemeColor)) {
+      _prefs.setString(
+        keySelectedThemeColor,
+        MizanPaletteId.fromKey(legacy).name,
+      );
+    }
   }
 
   void _notifyAndSync() {
@@ -608,12 +632,32 @@ class StorageService extends ChangeNotifier {
     _notifyAndSync();
   }
 
-  MizanPaletteId loadPaletteId() {
-    return MizanPaletteId.fromKey(_prefs.getString(_keyPaletteId));
+  String loadAppIconKey() {
+    final raw =
+        _prefs.getString(keySelectedAppIcon) ?? _prefs.getString(_keyPaletteId);
+    return AppIconCatalog.normalizeKey(raw);
   }
 
-  Future<void> savePaletteId(MizanPaletteId id) async {
-    await _prefs.setString(_keyPaletteId, id.name);
+  Future<void> saveAppIconKey(String iconKey) async {
+    await _prefs.setString(
+      keySelectedAppIcon,
+      AppIconCatalog.normalizeKey(iconKey),
+    );
     _notifyAndSync();
   }
+
+  MizanPaletteId loadThemeColorId() {
+    final raw = _prefs.getString(keySelectedThemeColor) ??
+        _prefs.getString(_keyPaletteId);
+    return MizanPaletteId.fromKey(raw);
+  }
+
+  Future<void> saveThemeColorId(MizanPaletteId id) async {
+    await _prefs.setString(keySelectedThemeColor, id.name);
+    _notifyAndSync();
+  }
+
+  MizanPaletteId loadPaletteId() => loadThemeColorId();
+
+  Future<void> savePaletteId(MizanPaletteId id) => saveThemeColorId(id);
 }

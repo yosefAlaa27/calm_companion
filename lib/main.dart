@@ -36,8 +36,9 @@ void main() async {
 
   final initialThemeMode = storageService.loadThemeMode();
   final initialLocale = storageService.loadLocale();
-  final initialPaletteId = storageService.loadPaletteId();
-  await LauncherIconService.instance.syncLauncherIconIfNeeded(initialPaletteId);
+  final initialPaletteId = storageService.loadThemeColorId();
+  final initialAppIconKey = storageService.loadAppIconKey();
+  await LauncherIconService.instance.syncLauncherIconIfNeeded(initialAppIconKey);
 
   runApp(Mizan360App(
     storageService: storageService,
