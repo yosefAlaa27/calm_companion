@@ -70,8 +70,11 @@ abstract class AuthRepository {
 // ─────────────────────────── Firebase Implementation ─────────────────────────
 
 class FirebaseAuthRepository implements AuthRepository {
-  static const String _serverClientId =
-      '541760155515-1nff4srr1ec914i61u09e7ic6dm294qm.apps.googleusercontent.com';
+  static const String _serverClientId = String.fromEnvironment(
+    'GOOGLE_SERVER_CLIENT_ID',
+    defaultValue:
+        '541760155515-1nff4srr1ec914i61u09e7ic6dm294qm.apps.googleusercontent.com',
+  );
 
   bool _configured = false;
   String? _configError;

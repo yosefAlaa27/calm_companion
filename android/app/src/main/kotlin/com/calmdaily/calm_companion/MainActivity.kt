@@ -127,42 +127,55 @@ class MainActivity : FlutterActivity() {
                         result.success(MizanWidgetProvider.consumePendingToggles(this))
                     }
                     "setAppLimit" -> {
-                        val pkg = call.argument<String>("packageName")
+                        val pkg = call.argument<String>("packageName")?.trim()
                         val mins = call.argument<Int>("limitMinutes") ?: 0
+                        if (pkg.isNullOrEmpty() || mins < 0) {
+                            result.error(
+                                "INVALID_ARGUMENT",
+                                "packageName must be non-empty and limitMinutes must be >= 0",
+                                null
+                            )
+                            return@setMethodCallHandler
+                        }
                         val appName = call.argument<String>("appName")
                         val mindfulPause = call.argument<Boolean>("mindfulPause") ?: false
                         val allowExtension = call.argument<Boolean>("allowExtension") ?: true
-                        if (pkg != null) {
-                            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            val ed = prefs.edit()
-                            if (appName != null) {
-                                ed.putString("name_$pkg", appName)
-                            }
-                            if (mins <= 0) {
-                                ed.remove("limit_$pkg")
-                            } else {
-                                ed.putInt("limit_$pkg", mins)
-                            }
-                            ed.putBoolean("pause_$pkg", mindfulPause)
-                            ed.putBoolean("ext_allow_$pkg", allowExtension)
-                            ed.apply()
-                            WellbeingMonitorService.startIfNeeded(this)
+                        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        val ed = prefs.edit()
+                        if (appName != null) {
+                            ed.putString("name_$pkg", appName)
                         }
+                        if (mins == 0) {
+                            ed.remove("limit_$pkg")
+                        } else {
+                            ed.putInt("limit_$pkg", mins)
+                        }
+                        ed.putBoolean("pause_$pkg", mindfulPause)
+                        ed.putBoolean("ext_allow_$pkg", allowExtension)
+                        ed.apply()
+                        WellbeingMonitorService.startIfNeeded(this)
                         result.success(true)
                     }
                     "setFocusLock" -> {
-                        val pkg = call.argument<String>("packageName")
+                        val pkg = call.argument<String>("packageName")?.trim()
+                        val mins = call.argument<Int>("limitMinutes") ?: 0
+                        if (pkg.isNullOrEmpty() || mins < 0) {
+                            result.error(
+                                "INVALID_ARGUMENT",
+                                "packageName must be non-empty and minutes must be >= 0",
+                                null
+                            )
+                            return@setMethodCallHandler
+                        }
                         val locked = call.argument<Boolean>("locked") ?: false
                         val appName = call.argument<String>("appName")
-                        if (pkg != null) {
-                            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            val ed = prefs.edit().putBoolean("lock_$pkg", locked)
-                            if (appName != null) {
-                                ed.putString("name_$pkg", appName)
-                            }
-                            ed.apply()
-                            WellbeingMonitorService.startIfNeeded(this)
+                        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        val ed = prefs.edit().putBoolean("lock_$pkg", locked)
+                        if (appName != null) {
+                            ed.putString("name_$pkg", appName)
                         }
+                        ed.apply()
+                        WellbeingMonitorService.startIfNeeded(this)
                         result.success(true)
                     }
                     "startWellbeingService" -> {
