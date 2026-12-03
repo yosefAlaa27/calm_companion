@@ -48,7 +48,13 @@ app.*.map.json
 .widget_preview/
 
 # Release signing secrets (never commit)
+.env
+.env.*
+*.p12
+*.pem
+*.key
 *.jks
+key.properties
 *.keystore
 android/key.properties
 android/app/key.properties
