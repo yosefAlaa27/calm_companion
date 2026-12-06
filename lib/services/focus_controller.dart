@@ -705,9 +705,9 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
 
   // --- Category CRUD ---
 
-  Future<void> addCategory(String name, {int colorValue = 0xFF5B4BDB}) async {
+  Future<FocusCategory?> addCategory(String name, {int colorValue = 0xFF5B4BDB}) async {
     final trimmed = name.trim();
-    if (trimmed.isEmpty) return;
+    if (trimmed.isEmpty) return null;
     final list = List<FocusCategory>.from(_categories);
     final newCat = FocusCategory(
       id: 'cat_${_now().millisecondsSinceEpoch}',
@@ -718,6 +718,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
     _categories = list;
     await storageService.saveFocusCategories(list);
     notifyListeners();
+    return newCat;
   }
 
   Future<void> renameCategory(String id, String newName) async {
@@ -770,7 +771,8 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
       await storageService.addFocusSession(
         FocusSession(
           id: _now().millisecondsSinceEpoch.toString(),
-          categoryId: _selectedCategoryId,
+          categoryId:
+              _selectedCategoryId.isEmpty ? 'uncategorized' : _selectedCategoryId,
           phaseType: _phaseType,
           plannedSec: _plannedSec,
           actualSec: actual,

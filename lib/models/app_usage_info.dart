@@ -19,6 +19,8 @@ class AppUsageInfo {
   final IconData icon;
   final Uint8List? iconBytes;
   final int usedMinutesToday;
+  final int usedSecondsToday;
+  final int launchCount;
   final int dailyLimitMinutes; // 0 means no limit
   final int pauseSeconds;      // Configurable N seconds for Mindful Pause
   final bool isFocusLocked;
@@ -31,6 +33,8 @@ class AppUsageInfo {
     required this.icon,
     this.iconBytes,
     required this.usedMinutesToday,
+    this.usedSecondsToday = 0,
+    this.launchCount = 0,
     this.dailyLimitMinutes = 0,
     this.pauseSeconds = 5,
     this.isFocusLocked = false,
@@ -54,6 +58,8 @@ class AppUsageInfo {
     IconData? icon,
     Uint8List? iconBytes,
     int? usedMinutesToday,
+    int? usedSecondsToday,
+    int? launchCount,
     int? dailyLimitMinutes,
     int? pauseSeconds,
     bool? isFocusLocked,
@@ -66,6 +72,8 @@ class AppUsageInfo {
       icon: icon ?? this.icon,
       iconBytes: iconBytes ?? this.iconBytes,
       usedMinutesToday: usedMinutesToday ?? this.usedMinutesToday,
+      usedSecondsToday: usedSecondsToday ?? this.usedSecondsToday,
+      launchCount: launchCount ?? this.launchCount,
       dailyLimitMinutes: dailyLimitMinutes ?? this.dailyLimitMinutes,
       pauseSeconds: pauseSeconds ?? this.pauseSeconds,
       isFocusLocked: isFocusLocked ?? this.isFocusLocked,

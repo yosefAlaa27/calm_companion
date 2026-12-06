@@ -312,8 +312,8 @@ void main() {
         find.byKey(const Key('wellbeing_permissions_card')),
         findsNothing,
       );
-      expect(find.text('Screen Time'), findsAtLeastNWidgets(1));
-      expect(find.text('Usage Overview'), findsOneWidget);
+      expect(find.text('Total Screen Time'), findsOneWidget);
+      expect(find.text('WhatsApp'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -344,6 +344,9 @@ class _FakeWellbeingService extends WellbeingService {
 
   @override
   Future<bool> hasExactAlarmPermission() async => true;
+
+  @override
+  Future<bool> hasAccessibilityPermission() async => true;
 
   @override
   Future<UsageRangeResult> getUsageForRange(String range, int offset) async {

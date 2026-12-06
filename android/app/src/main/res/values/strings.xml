@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ميزان 360</string>
+    <string name="app_name">Mizan</string>
+    <string name="accessibility_service_desc">Detects only which app is currently open to enforce your self-set Mizan limits. Never reads screen content.</string>
 </resources>

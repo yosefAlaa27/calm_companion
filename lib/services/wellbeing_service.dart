@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/app_limit_rule.dart';
 import '../models/app_usage_info.dart';
 import 'permission_service.dart';
 import 'wellbeing_buckets.dart';
@@ -15,6 +16,7 @@ class WellbeingService {
   static const String _keyProtectionModes = 'mizan_app_protection_modes';
   static const String _keyPauseSeconds = 'mizan_app_pause_seconds_v1';
   static const String _keyExcludedPackages = 'mizan_excluded_packages_v1';
+  static const String _keyLimitRulesV3 = 'mizan_limit_rules_v3';
 
   final SharedPreferences _prefs;
 
@@ -213,6 +215,92 @@ class WellbeingService {
   Future<bool> hasExactAlarmPermission() async {
     if (!isAndroidNative) return true;
     return PermissionService.instance.isGranted(MizanPermission.exactAlarms);
+  }
+
+  Future<bool> hasAccessibilityPermission() async {
+    if (!isAndroidNative) return false;
+    try {
+      return await _channel.invokeMethod<bool>('hasAccessibilityPermission') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> requestAccessibilityPermission() async {
+    if (!isAndroidNative) return;
+    try {
+      await _channel.invokeMethod('requestAccessibilityPermission');
+    } catch (_) {}
+  }
+
+  Future<void> openAppInfoSettings() async {
+    if (!isAndroidNative) return;
+    try {
+      await _channel.invokeMethod('openAppInfoSettings');
+    } catch (_) {}
+  }
+
+  Map<String, AppLimitRule> loadLimitRules() {
+    final raw = _prefs.getString(_wk(_keyLimitRulesV3));
+    if (raw == null) return {};
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      return decoded.map((k, v) => MapEntry(
+            k,
+            AppLimitRule.fromJson(Map<String, dynamic>.from(v as Map)),
+          ));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> saveLimitRule(AppLimitRule rule, {String? appName}) async {
+    final rules = loadLimitRules();
+    rules[rule.packageName] = rule;
+    await _prefs.setString(
+      _wk(_keyLimitRulesV3),
+      jsonEncode(rules.map((k, v) => MapEntry(k, v.toJson()))),
+    );
+    onDataChanged?.call();
+
+    if (isAndroidNative) {
+      try {
+        await _channel.invokeMethod('setAppRule', {
+          ...rule.toJson(),
+          'appName': ?appName,
+        });
+      } catch (e) {
+        debugPrint('setAppRule error: $e');
+      }
+    }
+  }
+
+  Future<void> deleteLimitRule(String packageName) async {
+    final rules = loadLimitRules();
+    rules.remove(packageName);
+    await _prefs.setString(
+      _wk(_keyLimitRulesV3),
+      jsonEncode(rules.map((k, v) => MapEntry(k, v.toJson()))),
+    );
+    onDataChanged?.call();
+
+    if (isAndroidNative) {
+      try {
+        await _channel.invokeMethod('deleteAppRule', {
+          'packageName': packageName,
+        });
+      } catch (e) {
+        debugPrint('deleteAppRule error: $e');
+      }
+    }
+  }
+
+  Future<void> toggleLimitRuleEnabled(String packageName, bool enabled) async {
+    final rules = loadLimitRules();
+    final existing = rules[packageName];
+    if (existing == null) return;
+    await saveLimitRule(existing.copyWith(enabled: enabled));
   }
 
   Future<void> requestIgnoreBatteryOptimizations() async {
@@ -462,6 +550,8 @@ class WellbeingService {
             final pkg = map['packageName'] as String? ?? 'unknown';
             final name = map['appName'] as String? ?? pkg;
             final used = (map['usedMinutes'] as num?)?.toInt() ?? 0;
+            final usedSec = (map['usedSeconds'] as num?)?.toInt() ?? (used * 60);
+            final launches = (map['launchCount'] as num?)?.toInt() ?? 0;
             final rawIcon = map['iconBytes'];
             Uint8List? iconBytes = _iconCache[pkg];
             if (rawIcon is Uint8List) {
@@ -477,6 +567,8 @@ class WellbeingService {
               icon: Icons.apps_rounded,
               iconBytes: iconBytes,
               usedMinutesToday: used,
+              usedSecondsToday: usedSec,
+              launchCount: launches,
               dailyLimitMinutes: savedLimits[pkg] ?? 0,
               pauseSeconds: savedPauses[pkg] ?? 5,
               isFocusLocked: savedLocks.contains(pkg),

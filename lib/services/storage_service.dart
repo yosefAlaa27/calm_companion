@@ -351,7 +351,7 @@ class StorageService extends ChangeNotifier {
 
   // --- Profile & Preferences ---
 
-  String loadUserName() => _prefs.getString(_k(_keyUserName)) ?? 'طارق';
+  String loadUserName() => _prefs.getString(_k(_keyUserName)) ?? '';
 
   Future<void> saveUserName(String name) async {
     await _prefs.setString(_k(_keyUserName), name);
@@ -521,6 +521,9 @@ class StorageService extends ChangeNotifier {
   }
 
   String resolveCategoryName(String categoryId) {
+    if (categoryId.isEmpty || categoryId == 'uncategorized') {
+      return 'غير مصنّف';
+    }
     final cats = loadFocusCategories();
     for (final c in cats) {
       if (c.id == categoryId) return c.name;

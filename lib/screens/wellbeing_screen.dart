@@ -3,10 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../l10n/app_localizations.dart';
+import '../models/app_limit_rule.dart';
 import '../models/app_usage_info.dart';
 import '../services/permission_service.dart';
 import '../services/wellbeing_service.dart';
 import '../theme/colors.dart';
+import 'limit_rule_flow.dart';
 
 class WellbeingScreen extends StatefulWidget {
   final WellbeingService wellbeingService;
@@ -34,11 +36,11 @@ class _WellbeingScreenState extends State<WellbeingScreen>
   bool _isBatteryIgnored = true;
   bool _hasNotifPerm = true;
   bool _hasExactAlarmPerm = true;
+  bool _hasAccessibilityPerm = false;
+  Map<String, AppLimitRule> _rules = {};
 
-  int _usageSubTab = 0; // 0: Screen Time, 1: App Launches, 2: Browsing Time
   bool _showBarChart = true;
   int? _selectedBucketIndex;
-  String _searchQuery = '';
   String _limitsSearchQuery = '';
   bool _limitsOnlyConfigured = false;
 
@@ -71,6 +73,8 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     final isBattery = await widget.wellbeingService.isIgnoringBatteryOptimizations();
     final hasNotif = await widget.wellbeingService.hasNotificationPermission();
     final hasExactAlarm = await widget.wellbeingService.hasExactAlarmPermission();
+    final hasAcc = await widget.wellbeingService.hasAccessibilityPermission();
+    final rules = widget.wellbeingService.loadLimitRules();
     final rangeRes = await widget.wellbeingService.getUsageForRange(_selectedRange, _dateOffset);
     final buckets = await widget.wellbeingService.getUsageBuckets(_selectedRange, _dateOffset);
     final installed = await widget.wellbeingService.getInstalledApps();
@@ -83,6 +87,8 @@ class _WellbeingScreenState extends State<WellbeingScreen>
         _isBatteryIgnored = isBattery;
         _hasNotifPerm = hasNotif;
         _hasExactAlarmPerm = hasExactAlarm;
+        _hasAccessibilityPerm = hasAcc;
+        _rules = rules;
         _usageApps = rangeRes.apps;
         _excludedApps = rangeRes.excludedApps;
         _chartBuckets = buckets;
@@ -850,14 +856,9 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     final scheme = Theme.of(context).colorScheme;
     final totalMinutes =
         _usageApps.fold<int>(0, (sum, a) => sum + a.usedMinutesToday);
-    final query = _searchQuery.trim().toLowerCase();
-    final filteredUsageApps = query.isEmpty
-        ? _usageApps
-        : _usageApps
-            .where((a) =>
-                a.appName.toLowerCase().contains(query) ||
-                a.packageName.toLowerCase().contains(query))
-            .toList();
+    final filteredUsageApps = _usageApps
+        .where((a) => a.usedMinutesToday > 0 || a.usedSecondsToday > 0)
+        .toList();
 
     final maxBucket = _chartBuckets.isEmpty
         ? 0.0
@@ -876,32 +877,6 @@ class _WellbeingScreenState extends State<WellbeingScreen>
               children: [
                 if (widget.wellbeingService.isAndroidNative)
                   _buildPermissionsCard(l10n, isDark),
-
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _UsageSubTabPill(
-                        label: isAr ? 'وقت الشاشة' : 'Screen Time',
-                        selected: _usageSubTab == 0,
-                        onTap: () => setState(() => _usageSubTab = 0),
-                      ),
-                      const SizedBox(width: 8),
-                      _UsageSubTabPill(
-                        label: isAr ? 'فتح التطبيقات' : 'App Launches',
-                        selected: _usageSubTab == 1,
-                        onTap: () => setState(() => _usageSubTab = 1),
-                      ),
-                      const SizedBox(width: 8),
-                      _UsageSubTabPill(
-                        label: isAr ? 'تصفح الويب' : 'Browsing Time',
-                        selected: _usageSubTab == 2,
-                        onTap: () => setState(() => _usageSubTab = 2),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
 
                 if (!_hasUsagePerm)
                   Card(
@@ -935,6 +910,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                     ),
                   )
                 else ...[
+                  // Total screen time at top of page (replacing removed sub-tabs)
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
@@ -978,17 +954,9 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                 ),
                               ),
                               Text(
-                                _usageSubTab == 0
-                                    ? (isAr
-                                        ? 'إجمالي وقت الشاشة'
-                                        : 'Total Screen Time')
-                                    : _usageSubTab == 1
-                                        ? (isAr
-                                            ? 'نشاط التطبيقات'
-                                            : 'App Activity')
-                                        : (isAr
-                                            ? 'تصفح الويب'
-                                            : 'Browsing Time'),
+                                isAr
+                                    ? 'إجمالي وقت الشاشة'
+                                    : 'Total Screen Time',
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   color: scheme.onSurfaceVariant,
@@ -999,25 +967,6 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 12),
-
-                  TextField(
-                    decoration: InputDecoration(
-                      hintText: isAr
-                          ? 'ابحث عن تطبيق...'
-                          : 'Search apps...',
-                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                      isDense: true,
-                      filled: true,
-                      fillColor: scheme.surfaceContainerHighest
-                          .withValues(alpha: 0.4),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                    onChanged: (v) => setState(() => _searchQuery = v),
                   ),
                   const SizedBox(height: 12),
 
@@ -1037,46 +986,103 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                       children: [
                         Row(
                           children: [
-                            _CompactRangeChip(
-                              label: l10n.translate('view_daily'),
-                              selected: _selectedRange == 'day',
-                              isDark: isDark,
-                              onTap: () {
+                            // Single Day / Week selector ("Today" / "This Week")
+                            PopupMenuButton<String>(
+                              key: const Key('wellbeing_period_selector'),
+                              initialValue: _selectedRange,
+                              onSelected: (val) {
                                 setState(() {
-                                  _selectedRange = 'day';
+                                  _selectedRange = val;
                                   _dateOffset = 0;
+                                  _selectedBucketIndex = null;
+                                });
+                                _reloadRange();
+                              },
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                  value: 'day',
+                                  child: Text(isAr ? 'يوم' : 'Day'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'week',
+                                  child: Text(isAr ? 'أسبوع' : 'Week'),
+                                ),
+                              ],
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: scheme.primary.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      _rangeDateLabel(l10n),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: scheme.primary,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 16,
+                                      color: scheme.primary,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            IconButton(
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
+                              tooltip: isAr ? 'الفترة السابقة' : 'Previous',
+                              icon: const Icon(
+                                Icons.chevron_left_rounded,
+                                size: 20,
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _dateOffset--;
                                   _selectedBucketIndex = null;
                                 });
                                 _reloadRange();
                               },
                             ),
-                            const SizedBox(width: 4),
-                            _CompactRangeChip(
-                              label: l10n.translate('view_weekly'),
-                              selected: _selectedRange == 'week',
-                              isDark: isDark,
-                              onTap: () {
-                                setState(() {
-                                  _selectedRange = 'week';
-                                  _dateOffset = 0;
-                                  _selectedBucketIndex = null;
-                                });
-                                _reloadRange();
-                              },
-                            ),
-                            const SizedBox(width: 4),
-                            _CompactRangeChip(
-                              label: l10n.translate('view_monthly'),
-                              selected: _selectedRange == 'month',
-                              isDark: isDark,
-                              onTap: () {
-                                setState(() {
-                                  _selectedRange = 'month';
-                                  _dateOffset = 0;
-                                  _selectedBucketIndex = null;
-                                });
-                                _reloadRange();
-                              },
+                            IconButton(
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
+                              tooltip: isAr ? 'الفترة التالية' : 'Next',
+                              icon: Icon(
+                                Icons.chevron_right_rounded,
+                                size: 20,
+                                color: _dateOffset < 0
+                                    ? null
+                                    : (isDark
+                                        ? MizanColors.borderDark
+                                        : MizanColors.borderLight),
+                              ),
+                              onPressed: _dateOffset < 0
+                                  ? () {
+                                      setState(() {
+                                        _dateOffset++;
+                                        _selectedBucketIndex = null;
+                                      });
+                                      _reloadRange();
+                                    }
+                                  : null,
                             ),
                             const Spacer(),
                             IconButton(
@@ -1097,42 +1103,6 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                               ),
                               onPressed: () => setState(
                                 () => _showBarChart = !_showBarChart,
-                              ),
-                            ),
-                            InkWell(
-                              onTap: () {
-                                setState(() => _dateOffset--);
-                                _reloadRange();
-                              },
-                              child:
-                                  const Icon(Icons.chevron_left_rounded, size: 18),
-                            ),
-                            Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 4),
-                              child: Text(
-                                _rangeDateLabel(l10n),
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            InkWell(
-                              onTap: _dateOffset < 0
-                                  ? () {
-                                      setState(() => _dateOffset++);
-                                      _reloadRange();
-                                    }
-                                  : null,
-                              child: Icon(
-                                Icons.chevron_right_rounded,
-                                size: 18,
-                                color: _dateOffset < 0
-                                    ? null
-                                    : (isDark
-                                        ? MizanColors.borderDark
-                                        : MizanColors.borderLight),
                               ),
                             ),
                           ],
@@ -1244,46 +1214,10 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                             Text('08 PM', style: TextStyle(fontSize: 9.5)),
                           ],
                         ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            _LegendDot(
-                              color: scheme.primary,
-                              label: l10n.translate('legend_mobile_apps'),
-                            ),
-                            const SizedBox(width: 14),
-                            _LegendDot(
-                              color: scheme.secondary,
-                              label: l10n.translate('legend_web_browsing'),
-                            ),
-                            const Spacer(),
-                            Text(
-                              '${l10n.translate('total_usage')}: ${_formatMinutes(totalMinutes)}',
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(width: 2),
-                            Icon(
-                              Icons.arrow_forward_ios_rounded,
-                              size: 11,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ],
-                        ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  Text(
-                    isAr ? 'نظرة عامة على الاستخدام' : 'Usage Overview',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 12),
                 ],
               ],
             ),
@@ -1322,7 +1256,11 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        app.appName,
+                                        app.launchCount > 0
+                                            ? (isAr
+                                                ? '${app.appName} · ${app.launchCount} فتح'
+                                                : '${app.appName} · ${app.launchCount} launches')
+                                            : app.appName,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
@@ -1462,15 +1400,162 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     );
   }
 
+  Future<void> _openCreateOrEditRule(AppUsageInfo app, {AppLimitRule? existing}) async {
+    final isFirstRule = _rules.isEmpty && existing == null;
+    final result = await Navigator.of(context).push<AppLimitRule>(
+      MaterialPageRoute(
+        builder: (_) => LimitRuleFlowScreen(app: app, existingRule: existing),
+      ),
+    );
+    if (result == null) return;
+    await widget.wellbeingService.saveLimitRule(result, appName: app.appName);
+    await _loadAll();
+    if (isFirstRule &&
+        widget.wellbeingService.isAndroidNative &&
+        !_hasAccessibilityPerm &&
+        mounted) {
+      await _showAccessibilityExplanationSheet();
+    }
+  }
+
+  Future<void> _showAccessibilityExplanationSheet() async {
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+    final scheme = Theme.of(context).colorScheme;
+    await showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: scheme.primary.withValues(alpha: 0.14),
+                  child: Icon(Icons.accessibility_new_rounded, color: scheme.primary),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    isAr ? 'حماية فورية عبر خدمة الوصول' : 'Instant Detection via Accessibility',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              isAr
+                  ? 'تُستخدم خدمة الوصول فقط لمعرفة التطبيق المفتوح حالياً لتطبيق قواعدك فوراً. لا يقرأ التطبيق محتوى الشاشة أبداً، وجميع البيانات تبقى على جهازك.'
+                  : 'Accessibility is used ONLY to detect which app is currently open so rules trigger instantly. Mizan never reads screen content, and all data stays on your device.',
+              style: TextStyle(fontSize: 13.5, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 18),
+            FilledButton(
+              style: FilledButton.styleFrom(shape: const StadiumBorder()),
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                widget.wellbeingService.requestAccessibilityPermission();
+              },
+              child: Text(isAr ? 'فتح إعدادات الوصول' : 'Open Accessibility Settings'),
+            ),
+            const SizedBox(height: 6),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(isAr ? 'تخطّي الآن (استخدام الاستطلاع)' : 'Skip for now (use polling fallback)'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showManageRuleSheet(AppUsageInfo app, AppLimitRule rule) async {
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+    final scheme = Theme.of(context).colorScheme;
+    await showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(Icons.edit_rounded, color: scheme.primary),
+              title: Text(isAr ? 'تعديل القاعدة' : 'Edit rule'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _openCreateOrEditRule(app, existing: rule);
+              },
+            ),
+            ListTile(
+              leading: Icon(
+                rule.enabled ? Icons.pause_circle_outline_rounded : Icons.play_circle_outline_rounded,
+              ),
+              title: Text(
+                rule.enabled
+                    ? (isAr ? 'إيقاف القاعدة مؤقتاً' : 'Pause rule')
+                    : (isAr ? 'تفعيل القاعدة' : 'Enable rule'),
+              ),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                await widget.wellbeingService.toggleLimitRuleEnabled(
+                  app.packageName,
+                  !rule.enabled,
+                );
+                await _loadAll();
+              },
+            ),
+            ListTile(
+              leading: Icon(Icons.delete_outline_rounded, color: scheme.error),
+              title: Text(
+                isAr ? 'حذف القاعدة' : 'Delete rule',
+                style: TextStyle(color: scheme.error),
+              ),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                await widget.wellbeingService.deleteLimitRule(app.packageName);
+                await _loadAll();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  IconData _ruleMethodIcon(LimitMethod method) {
+    switch (method) {
+      case LimitMethod.useLimit:
+      case LimitMethod.launchCount:
+        return Icons.alarm_rounded;
+      case LimitMethod.waitTimer:
+        return Icons.hourglass_bottom_rounded;
+      case LimitMethod.mindfulPause:
+        return Icons.spa_rounded;
+    }
+  }
+
   Widget _buildLimitsTab(AppLocalizations l10n, bool isDark) {
     final isAr = Localizations.localeOf(context).languageCode == 'ar';
     final scheme = Theme.of(context).colorScheme;
+    final usageByPkg = {for (final u in _usageApps) u.packageName: u};
+    final hasAnyActiveRules = _rules.values.any((r) => r.enabled);
+    final protectionBroken = widget.wellbeingService.isAndroidNative &&
+        hasAnyActiveRules &&
+        (!_hasUsagePerm || !_hasAccessibilityPerm);
+
     final query = _limitsSearchQuery.trim().toLowerCase();
     final filtered = _installedApps.where((app) {
-      if (_limitsOnlyConfigured &&
-          !app.hasLimit &&
-          !app.isFocusLocked &&
-          app.protectionMode != ProtectionMode.mindfulPause) {
+      final rule = _rules[app.packageName];
+      if (_limitsOnlyConfigured && rule == null) {
         return false;
       }
       if (query.isEmpty) return true;
@@ -1481,48 +1566,114 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     return CustomScrollView(
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
           sliver: SliverToBoxAdapter(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (widget.wellbeingService.isAndroidNative)
                   _buildPermissionsCard(l10n, isDark),
-                TextField(
-                  decoration: InputDecoration(
-                    hintText: isAr
-                        ? 'ابحث عن تطبيق لتقييده...'
-                        : 'Search apps to limit...',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                    isDense: true,
-                    filled: true,
-                    fillColor:
-                        scheme.surfaceContainerHighest.withValues(alpha: 0.4),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide.none,
+                if (protectionBroken)
+                  Container(
+                    key: const Key('protection_off_banner'),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: scheme.errorContainer.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.warning_amber_rounded, color: scheme.error),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            !_hasUsagePerm
+                                ? (isAr
+                                    ? 'الحماية متوقفة: صلاحية الوصول للاستخدام مطلوبة.'
+                                    : 'Protection is off: Usage Access is required.')
+                                : (isAr
+                                    ? 'خدمة الوصول معطلة — قد يتأخر الحظر ثانية واحدة.'
+                                    : 'Accessibility is off — blocking uses ~500ms polling.'),
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        FilledButton.tonal(
+                          style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                          onPressed: () {
+                            if (!_hasUsagePerm) {
+                              widget.wellbeingService.requestUsagePermission();
+                            } else {
+                              _showAccessibilityExplanationSheet();
+                            }
+                          },
+                          child: Text(isAr ? 'إصلاح' : 'Fix'),
+                        ),
+                      ],
                     ),
                   ),
-                  onChanged: (v) => setState(() => _limitsSearchQuery = v),
-                ),
-                const SizedBox(height: 8),
                 Row(
                   children: [
-                    FilterChip(
-                      label: Text(isAr ? 'المقيّدة فقط' : 'Active Limits'),
-                      selected: _limitsOnlyConfigured,
-                      onSelected: (v) =>
-                          setState(() => _limitsOnlyConfigured = v),
+                    Expanded(
+                      child: TextField(
+                        decoration: InputDecoration(
+                          hintText: isAr ? 'بحث...' : 'Search',
+                          prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                          isDense: true,
+                          filled: true,
+                          fillColor:
+                              scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(26),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                        onChanged: (v) => setState(() => _limitsSearchQuery = v),
+                      ),
                     ),
                     const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        l10n.translate('tap_to_customize'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
+                    PopupMenuButton<bool>(
+                      initialValue: _limitsOnlyConfigured,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      onSelected: (v) =>
+                          setState(() => _limitsOnlyConfigured = v),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: false,
+                          child: Text(isAr ? 'الكل' : 'All'),
+                        ),
+                        PopupMenuItem(
+                          value: true,
+                          child: Text(isAr ? 'المقيدة' : 'Blocked'),
+                        ),
+                      ],
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest
+                              .withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(26),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _limitsOnlyConfigured
+                                  ? (isAr ? 'المقيدة' : 'Blocked')
+                                  : (isAr ? 'الكل' : 'All'),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            const Icon(Icons.unfold_more_rounded, size: 16),
+                          ],
                         ),
                       ),
                     ),
@@ -1538,114 +1689,159 @@ class _WellbeingScreenState extends State<WellbeingScreen>
             itemCount: filtered.length,
             itemBuilder: (context, index) {
               final app = filtered[index];
-              final hasConfig = app.hasLimit ||
-                  app.isFocusLocked ||
-                  app.protectionMode == ProtectionMode.mindfulPause;
-              final progress = app.hasLimit && app.dailyLimitMinutes > 0
-                  ? (app.usedMinutesToday / app.dailyLimitMinutes)
-                      .clamp(0.04, 1.0)
-                  : 0.0;
+              final usage = usageByPkg[app.packageName];
+              final spentMinutes = usage?.usedMinutesToday ?? app.usedMinutesToday;
+              final launches = usage?.launchCount ?? app.launchCount;
+              final rule = _rules[app.packageName];
+
+              final Color lockBg;
+              final Color lockFg;
+              final IconData lockIcon;
+              if (rule == null) {
+                lockBg = scheme.surfaceContainerHighest.withValues(alpha: 0.7);
+                lockFg = scheme.onSurface;
+                lockIcon = Icons.lock_open_rounded;
+              } else if (rule.enabled) {
+                lockBg = scheme.error;
+                lockFg = scheme.onError;
+                lockIcon = Icons.lock_rounded;
+              } else {
+                lockBg = scheme.outline.withValues(alpha: 0.35);
+                lockFg = scheme.onSurfaceVariant;
+                lockIcon = Icons.lock_rounded;
+              }
 
               return Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => _showAppLimitDialog(app),
-                    child: Row(
+                margin: const EdgeInsets.only(bottom: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(26),
+                ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(26),
+                  onTap: () {
+                    if (rule == null) {
+                      _openCreateOrEditRule(app);
+                    } else {
+                      _showManageRuleSheet(app, rule);
+                    }
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    child: Column(
                       children: [
-                        _buildAppAvatar(app, isDark),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
+                        Row(
+                          children: [
+                            _buildAppAvatar(app, isDark),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Expanded(
-                                    child: Text(
-                                      app.appName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 13.8,
-                                        fontWeight: FontWeight.w700,
-                                      ),
+                                  Text(
+                                    app.appName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
-                                  if (hasConfig)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 3,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: (app.hasLimit
-                                                ? MizanColors.clayTerracotta
-                                                : scheme.primary)
-                                            .withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: Text(
-                                        app.hasLimit
-                                            ? _formatMinutes(
-                                                app.dailyLimitMinutes)
-                                            : (app.isFocusLocked
-                                                ? (isAr ? 'مقفل' : 'Locked')
-                                                : '${app.pauseSeconds}s'),
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          color: app.hasLimit
-                                              ? MizanColors.clayTerracotta
-                                              : scheme.primary,
-                                        ),
-                                      ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    isAr
+                                        ? 'المستخدم: ${_formatMinutes(spentMinutes)} | $launches فتح'
+                                        : 'Spent: ${_formatMinutes(spentMinutes)} | $launches launches',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: scheme.onSurfaceVariant,
                                     ),
+                                  ),
                                 ],
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                app.hasLimit
-                                    ? '${_formatMinutes(app.usedMinutesToday)} / ${_formatMinutes(app.dailyLimitMinutes)}'
-                                    : l10n.translate('no_limit'),
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: app.hasLimit
-                                      ? MizanColors.clayTerracotta
-                                      : scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 8),
+                            InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () {
+                                if (rule == null) {
+                                  _openCreateOrEditRule(app);
+                                } else {
+                                  _showManageRuleSheet(app, rule);
+                                }
+                              },
+                              child: Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  color: lockBg,
+                                  shape: BoxShape.circle,
                                 ),
+                                child: Icon(lockIcon, color: lockFg, size: 19),
                               ),
-                              if (app.hasLimit) ...[
-                                const SizedBox(height: 6),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(4),
-                                  child: LinearProgressIndicator(
-                                    value: progress,
-                                    minHeight: 4,
-                                    color: MizanColors.clayTerracotta,
-                                    backgroundColor: isDark
-                                        ? MizanColors.borderDark
-                                        : MizanColors.borderLight,
+                            ),
+                          ],
+                        ),
+                        if (rule != null) ...[
+                          const Divider(height: 18),
+                          Row(
+                            children: [
+                              Icon(
+                                _ruleMethodIcon(rule.method),
+                                size: 17,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  rule.summaryText(isAr: isAr),
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                              ],
+                              ),
+                              PopupMenuButton<String>(
+                                icon: Icon(
+                                  Icons.more_vert_rounded,
+                                  size: 18,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                                onSelected: (val) async {
+                                  if (val == 'toggle') {
+                                    await widget.wellbeingService
+                                        .toggleLimitRuleEnabled(
+                                      app.packageName,
+                                      !rule.enabled,
+                                    );
+                                    await _loadAll();
+                                  } else if (val == 'edit') {
+                                    await _openCreateOrEditRule(
+                                      app,
+                                      existing: rule,
+                                    );
+                                  }
+                                },
+                                itemBuilder: (_) => [
+                                  PopupMenuItem(
+                                    value: 'toggle',
+                                    child: Text(
+                                      rule.enabled
+                                          ? (isAr ? 'تعطيل مؤقت' : 'Disable')
+                                          : (isAr ? 'تفعيل' : 'Enable'),
+                                    ),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'edit',
+                                    child: Text(isAr ? 'تعديل' : 'Edit'),
+                                  ),
+                                ],
+                              ),
                             ],
                           ),
-                        ),
-                        IconButton(
-                          icon: Icon(
-                            Icons.more_vert_rounded,
-                            size: 19,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          onPressed: () => _showAppLimitDialog(app),
-                        ),
+                        ],
                       ],
                     ),
                   ),
@@ -1656,47 +1852,6 @@ class _WellbeingScreenState extends State<WellbeingScreen>
         ),
         const SliverPadding(padding: EdgeInsets.only(bottom: 108)),
       ],
-    );
-  }
-}
-
-class _CompactRangeChip extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final bool isDark;
-  final VoidCallback onTap;
-
-  const _CompactRangeChip({
-    required this.label,
-    required this.selected,
-    required this.isDark,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected
-              ? (isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender)
-              : (isDark ? MizanColors.darkSurface : MizanColors.lightSurface),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 10.5,
-            fontWeight: FontWeight.w700,
-            color: selected
-                ? Colors.white
-                : (isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -1931,74 +2086,6 @@ class _ScreenZenPauseDialogState extends State<_ScreenZenPauseDialog> {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _UsageSubTabPill extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _UsageSubTabPill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      borderRadius: BorderRadius.circular(20),
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected
-              ? scheme.primary
-              : scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LegendDot extends StatelessWidget {
-  final Color color;
-  final String label;
-
-  const _LegendDot({required this.color, required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 5),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ],
     );
   }
 }

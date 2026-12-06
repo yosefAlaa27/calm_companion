@@ -1,19 +1,28 @@
 package com.calmdaily.calm_companion
 
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.CountDownTimer
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.json.JSONObject
 
 class WellbeingOverlayActivity : Activity() {
     companion object {
@@ -22,9 +31,16 @@ class WellbeingOverlayActivity : Activity() {
         const val EXTRA_APP_NAME = "appName"
         const val EXTRA_CAN_EXTEND = "canExtend"
         const val EXTRA_IS_FOCUS_LOCK = "isFocusLock"
+        const val EXTRA_PAUSE_SECONDS = "pauseSeconds"
+        const val EXTRA_SESSION_MINUTES = "sessionMinutes"
+        const val EXTRA_SESSIONS_PER_DAY = "sessionsPerDay"
+        const val EXTRA_SESSIONS_USED = "sessionsUsed"
+        const val EXTRA_UNLOCK_TEXT = "unlockText"
+        const val EXTRA_UNLOCK_AT_MS = "unlockAtMs"
     }
 
     private var timer: CountDownTimer? = null
+    private var breathingAnim: ObjectAnimator? = null
     private var targetPkg: String = ""
     private var mode: String = "pause"
 
@@ -37,17 +53,26 @@ class WellbeingOverlayActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         if (intent != null) {
+            setIntent(intent)
             renderFromIntent(intent)
         }
     }
 
     private fun renderFromIntent(intent: Intent) {
         timer?.cancel()
+        breathingAnim?.cancel()
+
         mode = intent.getStringExtra(EXTRA_MODE) ?: "pause"
         targetPkg = intent.getStringExtra(EXTRA_PACKAGE) ?: ""
         val appName = intent.getStringExtra(EXTRA_APP_NAME) ?: targetPkg
         val canExtend = intent.getBooleanExtra(EXTRA_CAN_EXTEND, false)
         val isFocusLock = intent.getBooleanExtra(EXTRA_IS_FOCUS_LOCK, false)
+        val pauseSeconds = intent.getIntExtra(EXTRA_PAUSE_SECONDS, 5).coerceAtLeast(1)
+        val sessionMinutes = intent.getIntExtra(EXTRA_SESSION_MINUTES, 10).coerceAtLeast(1)
+        val sessionsPerDay = intent.getIntExtra(EXTRA_SESSIONS_PER_DAY, 10).coerceAtLeast(1)
+        val sessionsUsed = intent.getIntExtra(EXTRA_SESSIONS_USED, 0).coerceAtLeast(0)
+        val unlockText = intent.getStringExtra(EXTRA_UNLOCK_TEXT) ?: "تفتح غدًا"
+        val unlockAtMs = intent.getLongExtra(EXTRA_UNLOCK_AT_MS, 0L)
 
         val dp = resources.displayMetrics.density
         fun px(v: Int): Int = (v * dp).toInt()
@@ -55,144 +80,389 @@ class WellbeingOverlayActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#0F131A"))
-            setPadding(px(28), px(32), px(28), px(32))
+            setBackgroundColor(Color.parseColor("#0D1017"))
+            setPadding(px(28), px(36), px(28), px(36))
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
 
-        val badge = TextView(this).apply {
-            text = if (mode == "pause") "⏸️" else "⏳"
-            textSize = 46f
-            gravity = Gravity.CENTER
+        if (mode == "pause") {
+            renderMindfulPauseScreen(
+                root = root,
+                appName = appName,
+                pauseSeconds = pauseSeconds,
+                sessionMinutes = sessionMinutes,
+                sessionsPerDay = sessionsPerDay,
+                sessionsUsed = sessionsUsed,
+                px = ::px
+            )
+        } else {
+            renderCalmBlockScreen(
+                root = root,
+                appName = appName,
+                isFocusLock = isFocusLock,
+                canExtend = canExtend,
+                unlockText = unlockText,
+                unlockAtMs = unlockAtMs,
+                px = ::px
+            )
         }
-        root.addView(badge)
+
+        setContentView(root)
+    }
+
+    private fun renderCalmBlockScreen(
+        root: LinearLayout,
+        appName: String,
+        isFocusLock: Boolean,
+        canExtend: Boolean,
+        unlockText: String,
+        unlockAtMs: Long,
+        px: (Int) -> Int
+    ) {
+        val iconFrame = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1D2233"))
+                setStroke(px(2), Color.parseColor("#3B355C"))
+            }
+            setPadding(px(18), px(18), px(18), px(18))
+        }
+        val appDrawable = try {
+            if (targetPkg.isNotEmpty()) packageManager.getApplicationIcon(targetPkg) else null
+        } catch (_: Exception) {
+            null
+        }
+        if (appDrawable != null) {
+            val iconImg = ImageView(this).apply {
+                setImageDrawable(appDrawable)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            iconFrame.addView(iconImg, FrameLayout.LayoutParams(px(54), px(54), Gravity.CENTER))
+        } else {
+            val fallbackEmoji = TextView(this).apply {
+                text = "🔒"
+                textSize = 32f
+                gravity = Gravity.CENTER
+            }
+            iconFrame.addView(fallbackEmoji, FrameLayout.LayoutParams(px(54), px(54), Gravity.CENTER))
+        }
+        root.addView(
+            iconFrame,
+            LinearLayout.LayoutParams(px(92), px(92)).apply { bottomMargin = px(24) }
+        )
 
         val title = TextView(this).apply {
-            text = if (mode == "pause") {
-                "خذ نفسًا"
-            } else if (isFocusLock) {
-                "تطبيق $appName مقفل أثناء التركيز"
+            text = if (isFocusLock) {
+                "تطبيق «$appName» مقفل الآن"
             } else {
-                "انتهى وقتك اليوم لتطبيق $appName"
+                "انتهى الوقت المحدد لـ «$appName»"
             }
-            textSize = 24f
-            setTextColor(Color.parseColor("#EFF3F8"))
+            textSize = 23f
+            setTextColor(Color.parseColor("#F1F5F9"))
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding(0, px(16), 0, px(10))
+            setPadding(0, 0, 0, px(12))
         }
         root.addView(title)
 
-        val subtitle = TextView(this).apply {
-            text = if (mode == "pause") {
-                "هل تود حقًا فتح «$appName» الآن؟ تمهّل 5 ثوانٍ قبل المتابعة."
+        val unlockTv = TextView(this).apply {
+            text = if (isFocusLock) {
+                "جلسة التركيز قيد التشغيل. ركّز على ما يهمك الآن."
             } else {
-                "لقد استنفدت الحد اليومي المحدد لهذا التطبيق. حافظ على توازن يومك."
+                unlockText
             }
             textSize = 15f
-            setTextColor(Color.parseColor("#AEC0D4"))
+            setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, px(28))
+            setPadding(px(16), px(10), px(16), px(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#171C28"))
+                cornerRadius = px(20).toFloat()
+            }
         }
-        root.addView(subtitle)
-
-        if (mode == "pause") {
-            val continueBtn = Button(this).apply {
-                text = "متابعة (5)"
-                isEnabled = false
-                textSize = 16f
-                setTextColor(Color.WHITE)
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#3B3F54"))
-                    cornerRadius = px(14).toFloat()
-                }
-                setPadding(px(20), px(14), px(20), px(14))
-            }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+        root.addView(
+            unlockTv,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = px(12)
-            }
-            root.addView(continueBtn, lp)
+            ).apply { bottomMargin = px(32) }
+        )
 
-            continueBtn.setOnClickListener {
-                val prefs = getSharedPreferences(
-                    WellbeingMonitorService.PREFS_NAME,
-                    Context.MODE_PRIVATE
-                )
-                // Allow a brief window so the monitor doesn't immediately re-trigger
-                prefs.edit()
-                    .putLong("pass_until_$targetPkg", System.currentTimeMillis() + 30_000L)
-                    .apply()
-                finish()
-            }
-
-            timer = object : CountDownTimer(5000L, 1000L) {
+        if (!isFocusLock && unlockAtMs > System.currentTimeMillis()) {
+            val remaining = unlockAtMs - System.currentTimeMillis()
+            timer = object : CountDownTimer(remaining, 1000L) {
                 override fun onTick(millisUntilFinished: Long) {
-                    val secs = ((millisUntilFinished + 999) / 1000).toInt()
-                    continueBtn.text = "متابعة ($secs)"
+                    val totalSecs = ((millisUntilFinished + 999) / 1000).toInt()
+                    val h = totalSecs / 3600
+                    val m = (totalSecs % 3600) / 60
+                    val s = totalSecs % 60
+                    unlockTv.text = when {
+                        h > 0 -> "يُفتح بعد $h س $m د"
+                        m > 0 -> "يُفتح بعد $m د $s ث"
+                        else -> "يُفتح بعد $s ث"
+                    }
                 }
 
                 override fun onFinish() {
-                    continueBtn.text = "متابعة"
-                    continueBtn.isEnabled = true
-                    continueBtn.background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#5B4BDB"))
-                        cornerRadius = px(14).toFloat()
-                    }
+                    finish()
                 }
             }.start()
-        } else if (canExtend) {
+        }
+
+        if (canExtend) {
             val extendBtn = Button(this).apply {
                 text = "تمديد 5 دقائق (مرة واحدة اليوم)"
                 textSize = 15f
-                setTextColor(Color.parseColor("#EFF3F8"))
+                isAllCaps = false
+                setTextColor(Color.parseColor("#E2E8F0"))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#1E3A52"))
-                    cornerRadius = px(14).toFloat()
+                    setColor(Color.parseColor("#1E293B"))
+                    cornerRadius = px(28).toFloat()
                 }
-                setPadding(px(20), px(14), px(20), px(14))
+                setPadding(px(24), px(14), px(24), px(14))
+                setOnClickListener {
+                    val prefs = getSharedPreferences(
+                        WellbeingMonitorService.PREFS_NAME,
+                        Context.MODE_PRIVATE
+                    )
+                    prefs.edit()
+                        .putString("ext_used_$targetPkg", WellbeingMonitorService.todayKey())
+                        .apply()
+                    finish()
+                }
             }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = px(12)
-            }
-            extendBtn.setOnClickListener {
-                val prefs = getSharedPreferences(
-                    WellbeingMonitorService.PREFS_NAME,
-                    Context.MODE_PRIVATE
-                )
-                prefs.edit()
-                    .putString("ext_used_$targetPkg", WellbeingMonitorService.todayKey())
-                    .apply()
-                finish()
-            }
-            root.addView(extendBtn, lp)
+            root.addView(
+                extendBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = px(12) }
+            )
         }
 
-        val closeBtn = Button(this).apply {
-            text = "إغلاق"
+        val homeBtn = Button(this).apply {
+            text = "العودة إلى الرئيسية"
             textSize = 16f
+            isAllCaps = false
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#D94F30"))
-                cornerRadius = px(14).toFloat()
+                setColor(Color.parseColor("#7C6AF2"))
+                cornerRadius = px(28).toFloat()
             }
-            setPadding(px(20), px(14), px(20), px(14))
+            setPadding(px(24), px(16), px(24), px(16))
+            setOnClickListener { goHomeAndFinish() }
         }
-        closeBtn.setOnClickListener { goHomeAndFinish() }
         root.addView(
-            closeBtn,
+            homeBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+    }
+
+    private fun renderMindfulPauseScreen(
+        root: LinearLayout,
+        appName: String,
+        pauseSeconds: Int,
+        sessionMinutes: Int,
+        sessionsPerDay: Int,
+        sessionsUsed: Int,
+        px: (Int) -> Int
+    ) {
+        val title = TextView(this).apply {
+            text = "خذ نفسًا قبل فتح «$appName»"
+            textSize = 21f
+            setTextColor(Color.parseColor("#F1F5F9"))
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, px(8))
+        }
+        root.addView(title)
+
+        val remainingSessions = (sessionsPerDay - sessionsUsed).coerceAtLeast(0)
+        val quietSessions = TextView(this).apply {
+            text = "تبقّت $remainingSessions من أصل $sessionsPerDay جلسات اليوم · مدة الجلسة $sessionMinutes د"
+            textSize = 13f
+            setTextColor(Color.parseColor("#94A3B8"))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, px(28))
+        }
+        root.addView(quietSessions)
+
+        val circleHost = FrameLayout(this).apply {
+            clipChildren = false
+        }
+        val haloView = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#338A76F9"))
+                setStroke(px(2), Color.parseColor("#6E5AE6"))
+            }
+        }
+        val innerCircle = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1D1B30"))
+                setStroke(px(2), Color.parseColor("#9D8BF8"))
+            }
+        }
+        val countdownTv = TextView(this).apply {
+            text = pauseSeconds.toString()
+            textSize = 40f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#EDE9FE"))
+            gravity = Gravity.CENTER
+        }
+        circleHost.addView(haloView, FrameLayout.LayoutParams(px(172), px(172), Gravity.CENTER))
+        circleHost.addView(innerCircle, FrameLayout.LayoutParams(px(126), px(126), Gravity.CENTER))
+        circleHost.addView(countdownTv, FrameLayout.LayoutParams(px(126), px(126), Gravity.CENTER))
+
+        root.addView(
+            circleHost,
+            LinearLayout.LayoutParams(px(196), px(196)).apply { bottomMargin = px(20) }
+        )
+
+        val breathHint = TextView(this).apply {
+            text = "شهيق هادئ... وزفير بطيء"
+            textSize = 14f
+            setTextColor(Color.parseColor("#A5B4FC"))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, px(28))
+        }
+        root.addView(breathHint)
+
+        breathingAnim = ObjectAnimator.ofPropertyValuesHolder(
+            haloView,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 0.92f, 1.16f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.92f, 1.16f)
+        ).apply {
+            duration = 2800L
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = AccelerateDecelerateInterpolator()
+            start()
+        }
+
+        val enterBtn = Button(this).apply {
+            text = "دخول ($pauseSeconds)"
+            isEnabled = false
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Color.parseColor("#94A3B8"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#232838"))
+                cornerRadius = px(28).toFloat()
+            }
+            setPadding(px(24), px(15), px(24), px(15))
+        }
+        root.addView(
+            enterBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = px(12) }
+        )
+
+        enterBtn.setOnClickListener {
+            startMindfulSessionAndFinish(
+                sessionMinutes = sessionMinutes,
+                sessionsPerDay = sessionsPerDay
+            )
+        }
+
+        val exitBtn = Button(this).apply {
+            text = "خروج"
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#181C26"))
+                cornerRadius = px(28).toFloat()
+            }
+            setPadding(px(24), px(15), px(24), px(15))
+            setOnClickListener { goHomeAndFinish() }
+        }
+        root.addView(
+            exitBtn,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         )
 
-        setContentView(root)
+        timer = object : CountDownTimer(pauseSeconds * 1000L, 1000L) {
+            override fun onTick(millisUntilFinished: Long) {
+                val secs = ((millisUntilFinished + 999) / 1000).toInt()
+                countdownTv.text = secs.toString()
+                enterBtn.text = "دخول ($secs)"
+            }
+
+            override fun onFinish() {
+                countdownTv.text = "✓"
+                breathHint.text = "هل ما زلت ترغب في المتابعة؟"
+                enterBtn.text = "دخول الجلسة"
+                enterBtn.isEnabled = true
+                enterBtn.setTextColor(Color.WHITE)
+                enterBtn.background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#7C6AF2"))
+                    cornerRadius = px(28).toFloat()
+                }
+            }
+        }.start()
+    }
+
+    private fun startMindfulSessionAndFinish(sessionMinutes: Int, sessionsPerDay: Int) {
+        val prefs = getSharedPreferences(
+            WellbeingMonitorService.PREFS_NAME,
+            Context.MODE_PRIVATE
+        )
+        val today = WellbeingMonitorService.todayKey()
+        val rawState = prefs.getString("state_v3_$targetPkg", null)
+        val obj = try {
+            if (rawState != null) JSONObject(rawState) else JSONObject()
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val prevDate = obj.optString("sessionDateKey", "")
+        val used = if (prevDate == today) obj.optDouble("sessionsUsedToday", 0.0) else 0.0
+        val newUsed = used + 1.0
+        val remSec = sessionMinutes * 60
+
+        obj.put("sessionDateKey", today)
+        obj.put("sessionsUsedToday", newUsed)
+        obj.put("activeSessionRemainingSec", remSec)
+        obj.put("activeSessionTotalSec", remSec)
+        obj.put("activeSessionElapsedSec", 0)
+        obj.put("lastLeftSessionMs", 0L)
+
+        prefs.edit()
+            .putString("state_v3_$targetPkg", obj.toString())
+            .putLong("pass_until_$targetPkg", System.currentTimeMillis() + 5_000L)
+            .apply()
+
+        if (Settings.canDrawOverlays(this)) {
+            val usedInt = newUsed.toInt().coerceAtMost(sessionsPerDay)
+            FloatingSessionBubbleService.show(
+                context = this,
+                packageName = targetPkg,
+                remainingSec = remSec,
+                remainingSessions = "$usedInt/$sessionsPerDay"
+            )
+        }
+        val notifySvc = Intent(this, WellbeingMonitorService::class.java).apply {
+            action = WellbeingMonitorService.ACTION_FOREGROUND_CHANGED
+            putExtra(WellbeingMonitorService.EXTRA_FOREGROUND_PKG, targetPkg)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(notifySvc)
+            } else {
+                startService(notifySvc)
+            }
+        } catch (_: Exception) {
+        }
+        finish()
     }
 
     private fun goHomeAndFinish() {
@@ -211,6 +481,7 @@ class WellbeingOverlayActivity : Activity() {
 
     override fun onDestroy() {
         timer?.cancel()
+        breathingAnim?.cancel()
         super.onDestroy()
     }
 }
