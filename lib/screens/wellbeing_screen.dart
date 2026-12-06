@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../l10n/app_localizations.dart';
 import '../models/app_usage_info.dart';
+import '../services/permission_service.dart';
 import '../services/wellbeing_service.dart';
 import '../theme/colors.dart';
 
@@ -31,6 +32,15 @@ class _WellbeingScreenState extends State<WellbeingScreen>
   bool _hasOverlayPerm = true;
   bool _hasFullScreenPerm = true;
   bool _isBatteryIgnored = true;
+  bool _hasNotifPerm = true;
+  bool _hasExactAlarmPerm = true;
+
+  int _usageSubTab = 0; // 0: Screen Time, 1: App Launches, 2: Browsing Time
+  bool _showBarChart = true;
+  int? _selectedBucketIndex;
+  String _searchQuery = '';
+  String _limitsSearchQuery = '';
+  bool _limitsOnlyConfigured = false;
 
   @override
   void initState() {
@@ -59,6 +69,8 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     final hasOverlay = await widget.wellbeingService.hasOverlayPermission();
     final hasFull = await widget.wellbeingService.hasFullScreenIntentPermission();
     final isBattery = await widget.wellbeingService.isIgnoringBatteryOptimizations();
+    final hasNotif = await widget.wellbeingService.hasNotificationPermission();
+    final hasExactAlarm = await widget.wellbeingService.hasExactAlarmPermission();
     final rangeRes = await widget.wellbeingService.getUsageForRange(_selectedRange, _dateOffset);
     final buckets = await widget.wellbeingService.getUsageBuckets(_selectedRange, _dateOffset);
     final installed = await widget.wellbeingService.getInstalledApps();
@@ -69,6 +81,8 @@ class _WellbeingScreenState extends State<WellbeingScreen>
         _hasOverlayPerm = hasOverlay;
         _hasFullScreenPerm = hasFull;
         _isBatteryIgnored = isBattery;
+        _hasNotifPerm = hasNotif;
+        _hasExactAlarmPerm = hasExactAlarm;
         _usageApps = rangeRes.apps;
         _excludedApps = rangeRes.excludedApps;
         _chartBuckets = buckets;
@@ -91,23 +105,32 @@ class _WellbeingScreenState extends State<WellbeingScreen>
   }
 
   Widget _buildAppAvatar(AppUsageInfo app, bool isDark) {
-    return CircleAvatar(
-      backgroundColor: isDark ? MizanColors.darkSurface : MizanColors.lightSurface,
-      child: app.iconBytes != null
-          ? ClipOval(
+    final iconBytes =
+        app.iconBytes ?? WellbeingService.cachedIconFor(app.packageName);
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      alignment: Alignment.center,
+      child: iconBytes != null
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(9),
               child: Image.memory(
-                app.iconBytes!,
-                width: 28,
-                height: 28,
+                iconBytes,
+                width: 32,
+                height: 32,
                 fit: BoxFit.cover,
+                gaplessPlayback: true,
               ),
             )
           : Icon(
               app.icon,
-              size: 19,
-              color: isDark
-                  ? MizanColors.primaryLavenderDark
-                  : MizanColors.primaryLavender,
+              size: 20,
+              color: scheme.primary,
             ),
     );
   }
@@ -624,17 +647,25 @@ class _WellbeingScreenState extends State<WellbeingScreen>
   }
 
   Widget _buildPermissionsCard(AppLocalizations l10n, bool isDark) {
-    final allGranted = _hasUsagePerm && _hasOverlayPerm && _hasFullScreenPerm && _isBatteryIgnored;
+    final allGranted = _hasUsagePerm &&
+        _hasOverlayPerm &&
+        _hasFullScreenPerm &&
+        _isBatteryIgnored &&
+        _hasNotifPerm &&
+        _hasExactAlarmPerm;
+    if (allGranted) {
+      return const SizedBox.shrink();
+    }
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
     return Container(
+      key: const Key('wellbeing_permissions_card'),
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: allGranted
-              ? MizanColors.oliveSagePrimary.withValues(alpha: 0.45)
-              : MizanColors.clayTerracotta.withValues(alpha: 0.5),
+          color: MizanColors.clayTerracotta.withValues(alpha: 0.5),
         ),
       ),
       child: Column(
@@ -642,10 +673,10 @@ class _WellbeingScreenState extends State<WellbeingScreen>
         children: [
           Row(
             children: [
-              Icon(
-                allGranted ? Icons.verified_user_rounded : Icons.security_rounded,
+              const Icon(
+                Icons.security_rounded,
                 size: 18,
-                color: allGranted ? MizanColors.oliveSagePrimary : MizanColors.clayTerracotta,
+                color: MizanColors.clayTerracotta,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -662,38 +693,72 @@ class _WellbeingScreenState extends State<WellbeingScreen>
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          _buildPermissionRow(
-            title: l10n.translate('perm_usage_access'),
-            granted: _hasUsagePerm,
-            onTap: () => widget.wellbeingService.requestUsagePermission(),
-            l10n: l10n,
-            isDark: isDark,
-          ),
-          const SizedBox(height: 6),
-          _buildPermissionRow(
-            title: l10n.translate('perm_overlay_access'),
-            granted: _hasOverlayPerm,
-            onTap: () => widget.wellbeingService.requestOverlayPermission(),
-            l10n: l10n,
-            isDark: isDark,
-          ),
-          const SizedBox(height: 6),
-          _buildPermissionRow(
-            title: l10n.translate('perm_fullscreen_intent'),
-            granted: _hasFullScreenPerm,
-            onTap: () => widget.wellbeingService.requestFullScreenIntentPermission(),
-            l10n: l10n,
-            isDark: isDark,
-          ),
-          const SizedBox(height: 6),
-          _buildPermissionRow(
-            title: l10n.translate('perm_battery_opt'),
-            granted: _isBatteryIgnored,
-            onTap: () => widget.wellbeingService.requestIgnoreBatteryOptimizations(),
-            l10n: l10n,
-            isDark: isDark,
-          ),
+          if (!_hasUsagePerm) ...[
+            const SizedBox(height: 8),
+            _buildPermissionRow(
+              title: l10n.translate('perm_usage_access'),
+              granted: false,
+              onTap: () => widget.wellbeingService.requestUsagePermission(),
+              l10n: l10n,
+              isDark: isDark,
+            ),
+          ],
+          if (!_hasOverlayPerm) ...[
+            const SizedBox(height: 6),
+            _buildPermissionRow(
+              title: l10n.translate('perm_overlay_access'),
+              granted: false,
+              onTap: () => widget.wellbeingService.requestOverlayPermission(),
+              l10n: l10n,
+              isDark: isDark,
+            ),
+          ],
+          if (!_hasFullScreenPerm) ...[
+            const SizedBox(height: 6),
+            _buildPermissionRow(
+              title: l10n.translate('perm_fullscreen_intent'),
+              granted: false,
+              onTap: () => widget.wellbeingService.requestFullScreenIntentPermission(),
+              l10n: l10n,
+              isDark: isDark,
+            ),
+          ],
+          if (!_isBatteryIgnored) ...[
+            const SizedBox(height: 6),
+            _buildPermissionRow(
+              title: l10n.translate('perm_battery_opt'),
+              granted: false,
+              onTap: () => widget.wellbeingService.requestIgnoreBatteryOptimizations(),
+              l10n: l10n,
+              isDark: isDark,
+            ),
+          ],
+          if (!_hasNotifPerm) ...[
+            const SizedBox(height: 6),
+            _buildPermissionRow(
+              title: isAr ? 'صلاحية الإشعارات' : 'Notifications',
+              granted: false,
+              onTap: () async {
+                await PermissionService.instance.request(MizanPermission.notifications);
+                await _loadAll();
+              },
+              l10n: l10n,
+              isDark: isDark,
+            ),
+          ],
+          if (!_hasExactAlarmPerm) ...[
+            const SizedBox(height: 6),
+            _buildPermissionRow(
+              title: isAr ? 'صلاحية المنبّهات الدقيقة' : 'Exact Alarms',
+              granted: false,
+              onTap: () async {
+                await PermissionService.instance.request(MizanPermission.exactAlarms);
+                await _loadAll();
+              },
+              l10n: l10n,
+              isDark: isDark,
+            ),
+          ],
         ],
       ),
     );
@@ -781,315 +846,815 @@ class _WellbeingScreenState extends State<WellbeingScreen>
   }
 
   Widget _buildScreenTimeTab(AppLocalizations l10n, bool isDark) {
-    final totalMinutes = _usageApps.fold<int>(0, (sum, a) => sum + a.usedMinutesToday);
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+    final scheme = Theme.of(context).colorScheme;
+    final totalMinutes =
+        _usageApps.fold<int>(0, (sum, a) => sum + a.usedMinutesToday);
+    final query = _searchQuery.trim().toLowerCase();
+    final filteredUsageApps = query.isEmpty
+        ? _usageApps
+        : _usageApps
+            .where((a) =>
+                a.appName.toLowerCase().contains(query) ||
+                a.packageName.toLowerCase().contains(query))
+            .toList();
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 108),
-      children: [
-        if (widget.wellbeingService.isAndroidNative)
-          _buildPermissionsCard(l10n, isDark),
+    final maxBucket = _chartBuckets.isEmpty
+        ? 0.0
+        : _chartBuckets.reduce(math.max);
+    final avgBucket = _chartBuckets.isEmpty
+        ? 0.0
+        : _chartBuckets.reduce((a, b) => a + b) / _chartBuckets.length;
 
-        if (!_hasUsagePerm) ...[
-          Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                children: [
-                  const Icon(Icons.query_stats_rounded, size: 40),
-                  const SizedBox(height: 10),
-                  Text(
-                    l10n.translate('perm_usage_access'),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (widget.wellbeingService.isAndroidNative)
+                  _buildPermissionsCard(l10n, isDark),
+
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _UsageSubTabPill(
+                        label: isAr ? 'وقت الشاشة' : 'Screen Time',
+                        selected: _usageSubTab == 0,
+                        onTap: () => setState(() => _usageSubTab = 0),
+                      ),
+                      const SizedBox(width: 8),
+                      _UsageSubTabPill(
+                        label: isAr ? 'فتح التطبيقات' : 'App Launches',
+                        selected: _usageSubTab == 1,
+                        onTap: () => setState(() => _usageSubTab = 1),
+                      ),
+                      const SizedBox(width: 8),
+                      _UsageSubTabPill(
+                        label: isAr ? 'تصفح الويب' : 'Browsing Time',
+                        selected: _usageSubTab == 2,
+                        onTap: () => setState(() => _usageSubTab = 2),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 10),
-                  ElevatedButton(
-                    onPressed: () => widget.wellbeingService.requestUsagePermission(),
-                    child: Text(l10n.translate('perm_grant_btn')),
+                ),
+                const SizedBox(height: 12),
+
+                if (!_hasUsagePerm)
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        children: [
+                          Icon(
+                            Icons.query_stats_rounded,
+                            size: 40,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            l10n.translate('perm_usage_access'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          ElevatedButton(
+                            onPressed: () =>
+                                widget.wellbeingService.requestUsagePermission(),
+                            child: Text(l10n.translate('perm_grant_btn')),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else ...[
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: isDark
+                            ? MizanColors.borderDark
+                            : MizanColors.borderLight,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [scheme.primary, scheme.secondary],
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.alarm_rounded,
+                            color: scheme.onPrimary,
+                            size: 24,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _formatMinutes(totalMinutes),
+                                style: const TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              Text(
+                                _usageSubTab == 0
+                                    ? (isAr
+                                        ? 'إجمالي وقت الشاشة'
+                                        : 'Total Screen Time')
+                                    : _usageSubTab == 1
+                                        ? (isAr
+                                            ? 'نشاط التطبيقات'
+                                            : 'App Activity')
+                                        : (isAr
+                                            ? 'تصفح الويب'
+                                            : 'Browsing Time'),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  TextField(
+                    decoration: InputDecoration(
+                      hintText: isAr
+                          ? 'ابحث عن تطبيق...'
+                          : 'Search apps...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      isDense: true,
+                      filled: true,
+                      fillColor: scheme.surfaceContainerHighest
+                          .withValues(alpha: 0.4),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                    onChanged: (v) => setState(() => _searchQuery = v),
+                  ),
+                  const SizedBox(height: 12),
+
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: isDark
+                            ? MizanColors.borderDark
+                            : MizanColors.borderLight,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            _CompactRangeChip(
+                              label: l10n.translate('view_daily'),
+                              selected: _selectedRange == 'day',
+                              isDark: isDark,
+                              onTap: () {
+                                setState(() {
+                                  _selectedRange = 'day';
+                                  _dateOffset = 0;
+                                  _selectedBucketIndex = null;
+                                });
+                                _reloadRange();
+                              },
+                            ),
+                            const SizedBox(width: 4),
+                            _CompactRangeChip(
+                              label: l10n.translate('view_weekly'),
+                              selected: _selectedRange == 'week',
+                              isDark: isDark,
+                              onTap: () {
+                                setState(() {
+                                  _selectedRange = 'week';
+                                  _dateOffset = 0;
+                                  _selectedBucketIndex = null;
+                                });
+                                _reloadRange();
+                              },
+                            ),
+                            const SizedBox(width: 4),
+                            _CompactRangeChip(
+                              label: l10n.translate('view_monthly'),
+                              selected: _selectedRange == 'month',
+                              isDark: isDark,
+                              onTap: () {
+                                setState(() {
+                                  _selectedRange = 'month';
+                                  _dateOffset = 0;
+                                  _selectedBucketIndex = null;
+                                });
+                                _reloadRange();
+                              },
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
+                              tooltip: _showBarChart
+                                  ? (isAr ? 'مخطط خطي' : 'Line Chart')
+                                  : (isAr ? 'مخطط أعمدة' : 'Bar Chart'),
+                              icon: Icon(
+                                _showBarChart
+                                    ? Icons.show_chart_rounded
+                                    : Icons.bar_chart_rounded,
+                                size: 19,
+                                color: scheme.primary,
+                              ),
+                              onPressed: () => setState(
+                                () => _showBarChart = !_showBarChart,
+                              ),
+                            ),
+                            InkWell(
+                              onTap: () {
+                                setState(() => _dateOffset--);
+                                _reloadRange();
+                              },
+                              child:
+                                  const Icon(Icons.chevron_left_rounded, size: 18),
+                            ),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 4),
+                              child: Text(
+                                _rangeDateLabel(l10n),
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            InkWell(
+                              onTap: _dateOffset < 0
+                                  ? () {
+                                      setState(() => _dateOffset++);
+                                      _reloadRange();
+                                    }
+                                  : null,
+                              child: Icon(
+                                Icons.chevron_right_rounded,
+                                size: 18,
+                                color: _dateOffset < 0
+                                    ? null
+                                    : (isDark
+                                        ? MizanColors.borderDark
+                                        : MizanColors.borderLight),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_selectedBucketIndex != null &&
+                            _selectedBucketIndex! < _chartBuckets.length) ...[
+                          const SizedBox(height: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.primary.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '${(_selectedBucketIndex! ~/ 2).toString().padLeft(2, '0')}:${_selectedBucketIndex!.isOdd ? '30' : '00'} • ${_formatMinutes(_chartBuckets[_selectedBucketIndex!].round())}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: SizedBox(
+                                height: 136,
+                                child: GestureDetector(
+                                  onTapDown: (details) {
+                                    if (_chartBuckets.isEmpty) return;
+                                    final box = context.findRenderObject()
+                                        as RenderBox?;
+                                    final width = (box?.size.width ?? 280) - 64;
+                                    if (width <= 0) return;
+                                    final idx = ((details.localPosition.dx /
+                                                width) *
+                                            _chartBuckets.length)
+                                        .floor()
+                                        .clamp(0, _chartBuckets.length - 1);
+                                    setState(() => _selectedBucketIndex = idx);
+                                  },
+                                  child: CustomPaint(
+                                    painter: _showBarChart
+                                        ? _HourlyBarChartPainter(
+                                            buckets: _chartBuckets,
+                                            avgValue: avgBucket,
+                                            isDark: isDark,
+                                            primaryColor: scheme.primary,
+                                            accentColor: scheme.secondary,
+                                          )
+                                        : _CatmullRomAreaPainter(
+                                            buckets: _chartBuckets,
+                                            isDark: isDark,
+                                            primaryColor: scheme.primary,
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            SizedBox(
+                              height: 136,
+                              child: Column(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(
+                                    '${(maxBucket / 60).ceil()}h',
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${((maxBucket / 60) / 2).toStringAsFixed(0)}h',
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  Text(
+                                    '0h',
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: const [
+                            Text('12 AM', style: TextStyle(fontSize: 9.5)),
+                            Text('04 AM', style: TextStyle(fontSize: 9.5)),
+                            Text('08 AM', style: TextStyle(fontSize: 9.5)),
+                            Text('12 PM', style: TextStyle(fontSize: 9.5)),
+                            Text('04 PM', style: TextStyle(fontSize: 9.5)),
+                            Text('08 PM', style: TextStyle(fontSize: 9.5)),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            _LegendDot(
+                              color: scheme.primary,
+                              label: l10n.translate('legend_mobile_apps'),
+                            ),
+                            const SizedBox(width: 14),
+                            _LegendDot(
+                              color: scheme.secondary,
+                              label: l10n.translate('legend_web_browsing'),
+                            ),
+                            const Spacer(),
+                            Text(
+                              '${l10n.translate('total_usage')}: ${_formatMinutes(totalMinutes)}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.arrow_forward_ios_rounded,
+                              size: 11,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    isAr ? 'نظرة عامة على الاستخدام' : 'Usage Overview',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (_hasUsagePerm)
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.builder(
+              itemCount: filteredUsageApps.length,
+              itemBuilder: (context, index) {
+                final app = filteredUsageApps[index];
+                final pct = totalMinutes > 0
+                    ? ((app.usedMinutesToday / totalMinutes) * 100)
+                        .toStringAsFixed(1)
+                    : '0.0';
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => _showUsageAppSheet(app),
+                      child: Row(
+                        children: [
+                          _buildAppAvatar(app, isDark),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        app.appName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 13.8,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      _formatMinutes(app.usedMinutesToday),
+                                      style: const TextStyle(
+                                        fontSize: 12.8,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: LinearProgressIndicator(
+                                          value: totalMinutes > 0
+                                              ? (app.usedMinutesToday /
+                                                      totalMinutes)
+                                                  .clamp(0.04, 1.0)
+                                              : 0.04,
+                                          minHeight: 5,
+                                          backgroundColor: isDark
+                                              ? MizanColors.borderDark
+                                              : MizanColors.borderLight,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '$pct%',
+                                      style: GoogleFonts.robotoMono(
+                                        fontSize: 10.5,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          PopupMenuButton<String>(
+                            icon: Icon(
+                              Icons.more_vert_rounded,
+                              size: 19,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            onSelected: (value) async {
+                              if (value == 'limit') {
+                                _showAppLimitDialog(app);
+                              } else if (value == 'exclude') {
+                                await _confirmExcludeApp(app);
+                              }
+                            },
+                            itemBuilder: (_) => [
+                              PopupMenuItem(
+                                value: 'limit',
+                                child: Text(
+                                  isAr ? 'تحديد حد يومي' : 'Set Daily Limit',
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'exclude',
+                                child: Text(
+                                  isAr ? 'استبعاد من الإحصاء' : 'Exclude App',
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        if (_hasUsagePerm && _excludedApps.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l10n.translate('excluded_apps_section'),
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: isDark
+                          ? MizanColors.textSecondaryDark
+                          : MizanColors.textSecondaryLight,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  ..._excludedApps.map(
+                    (app) => Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        leading: _buildAppAvatar(app, isDark),
+                        title: Text(
+                          app.appName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(_formatMinutes(app.usedMinutesToday)),
+                        trailing: TextButton(
+                          onPressed: () async {
+                            await widget.wellbeingService
+                                .restorePackage(app.packageName);
+                            await _loadAll();
+                          },
+                          child: Text(l10n.translate('restore_count_btn')),
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
           ),
-        ] else ...[
-          // Real-Data-Driven Topographic Chart Card with Compact Range Chips at Header Start (Right in RTL)
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: isDark ? MizanColors.borderDark : MizanColors.borderLight),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    // Compact Day / Week / Month chips at right edge (start in RTL)
-                    _CompactRangeChip(
-                      label: l10n.translate('view_daily'),
-                      selected: _selectedRange == 'day',
-                      isDark: isDark,
-                      onTap: () {
-                        setState(() {
-                          _selectedRange = 'day';
-                          _dateOffset = 0;
-                        });
-                        _reloadRange();
-                      },
-                    ),
-                    const SizedBox(width: 4),
-                    _CompactRangeChip(
-                      label: l10n.translate('view_weekly'),
-                      selected: _selectedRange == 'week',
-                      isDark: isDark,
-                      onTap: () {
-                        setState(() {
-                          _selectedRange = 'week';
-                          _dateOffset = 0;
-                        });
-                        _reloadRange();
-                      },
-                    ),
-                    const SizedBox(width: 4),
-                    _CompactRangeChip(
-                      label: l10n.translate('view_monthly'),
-                      selected: _selectedRange == 'month',
-                      isDark: isDark,
-                      onTap: () {
-                        setState(() {
-                          _selectedRange = 'month';
-                          _dateOffset = 0;
-                        });
-                        _reloadRange();
-                      },
-                    ),
-                    const Spacer(),
-                    InkWell(
-                      onTap: () {
-                        setState(() => _dateOffset--);
-                        _reloadRange();
-                      },
-                      child: const Icon(Icons.chevron_left_rounded, size: 18),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Text(
-                        _rangeDateLabel(l10n),
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    InkWell(
-                      onTap: _dateOffset < 0
-                          ? () {
-                              setState(() => _dateOffset++);
-                              _reloadRange();
-                            }
-                          : null,
-                      child: Icon(
-                        Icons.chevron_right_rounded,
-                        size: 18,
-                        color: _dateOffset < 0
-                            ? null
-                            : (isDark ? MizanColors.borderDark : MizanColors.borderLight),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '${l10n.translate('total_usage')}: ${_formatMinutes(totalMinutes)}',
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 130,
-                  width: double.infinity,
-                  child: CustomPaint(
-                    painter: _CatmullRomAreaPainter(
-                      buckets: _chartBuckets,
-                      isDark: isDark,
-                      primaryColor: isDark
-                          ? MizanColors.primaryLavenderDark
-                          : MizanColors.primaryLavender,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: const [
-                    Text('00:00', style: TextStyle(fontSize: 9.5)),
-                    Text('03:00', style: TextStyle(fontSize: 9.5)),
-                    Text('06:00', style: TextStyle(fontSize: 9.5)),
-                    Text('09:00', style: TextStyle(fontSize: 9.5)),
-                    Text('12:00', style: TextStyle(fontSize: 9.5)),
-                    Text('15:00', style: TextStyle(fontSize: 9.5)),
-                    Text('18:00', style: TextStyle(fontSize: 9.5)),
-                    Text('21:00', style: TextStyle(fontSize: 9.5)),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          ..._usageApps.map((app) {
-            final percentage = totalMinutes > 0
-                ? ((app.usedMinutesToday / totalMinutes) * 100).toStringAsFixed(1)
-                : '0';
-            return Card(
-              child: ListTile(
-                onTap: () => _showUsageAppSheet(app),
-                leading: _buildAppAvatar(app, isDark),
-                title: Text(
-                  app.appName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                ),
-                subtitle: ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: totalMinutes > 0
-                        ? (app.usedMinutesToday / totalMinutes).clamp(0.05, 1.0)
-                        : 0.05,
-                    minHeight: 4,
-                    backgroundColor: isDark ? MizanColors.borderDark : MizanColors.borderLight,
-                  ),
-                ),
-                trailing: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(_formatMinutes(app.usedMinutesToday),
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                    Text('$percentage%',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
-                        )),
-                  ],
-                ),
-              ),
-            );
-          }),
-          if (_excludedApps.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-              child: Text(
-                l10n.translate('excluded_apps_section'),
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: isDark
-                      ? MizanColors.textSecondaryDark
-                      : MizanColors.textSecondaryLight,
-                ),
-              ),
-            ),
-            ..._excludedApps.map((app) {
-              return Card(
-                child: ListTile(
-                  leading: _buildAppAvatar(app, isDark),
-                  title: Text(
-                    app.appName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(_formatMinutes(app.usedMinutesToday)),
-                  trailing: TextButton(
-                    onPressed: () async {
-                      await widget.wellbeingService.restorePackage(app.packageName);
-                      await _loadAll();
-                    },
-                    child: Text(l10n.translate('restore_count_btn')),
-                  ),
-                ),
-              );
-            }),
-          ],
-        ],
-        const SizedBox(height: 20),
+        const SliverPadding(padding: EdgeInsets.only(bottom: 108)),
       ],
     );
   }
 
   Widget _buildLimitsTab(AppLocalizations l10n, bool isDark) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 108),
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Text(
-            l10n.translate('tap_to_customize'),
-            style: TextStyle(
-              fontSize: 12,
-              color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+    final scheme = Theme.of(context).colorScheme;
+    final query = _limitsSearchQuery.trim().toLowerCase();
+    final filtered = _installedApps.where((app) {
+      if (_limitsOnlyConfigured &&
+          !app.hasLimit &&
+          !app.isFocusLocked &&
+          app.protectionMode != ProtectionMode.mindfulPause) {
+        return false;
+      }
+      if (query.isEmpty) return true;
+      return app.appName.toLowerCase().contains(query) ||
+          app.packageName.toLowerCase().contains(query);
+    }).toList();
+
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (widget.wellbeingService.isAndroidNative)
+                  _buildPermissionsCard(l10n, isDark),
+                TextField(
+                  decoration: InputDecoration(
+                    hintText: isAr
+                        ? 'ابحث عن تطبيق لتقييده...'
+                        : 'Search apps to limit...',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    isDense: true,
+                    filled: true,
+                    fillColor:
+                        scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                  onChanged: (v) => setState(() => _limitsSearchQuery = v),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    FilterChip(
+                      label: Text(isAr ? 'المقيّدة فقط' : 'Active Limits'),
+                      selected: _limitsOnlyConfigured,
+                      onSelected: (v) =>
+                          setState(() => _limitsOnlyConfigured = v),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        l10n.translate('tap_to_customize'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),
-        ..._installedApps.map((app) {
-          final hasConfig = app.hasLimit || app.isFocusLocked || app.protectionMode == ProtectionMode.mindfulPause;
-          return Card(
-            child: ListTile(
-              onTap: () => _showAppLimitDialog(app),
-              leading: CircleAvatar(
-                backgroundColor: isDark ? MizanColors.darkSurface : MizanColors.lightSurface,
-                child: Icon(
-                  app.icon,
-                  size: 19,
-                  color: app.hasLimit || app.isFocusLocked
-                      ? MizanColors.clayTerracotta
-                      : (isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender),
-                ),
-              ),
-              title: Text(
-                app.appName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-              ),
-              subtitle: Text(
-                app.hasLimit
-                    ? '${l10n.translate('daily_time_limit')}: ${_formatMinutes(app.dailyLimitMinutes)}'
-                    : l10n.translate('no_limit'),
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: app.hasLimit
-                      ? MizanColors.clayTerracotta
-                      : (isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight),
-                ),
-              ),
-              trailing: hasConfig
-                  ? Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: (app.hasLimit
-                                ? MizanColors.clayTerracotta
-                                : MizanColors.primaryLavender)
-                            .withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        app.hasLimit ? _formatMinutes(app.dailyLimitMinutes) : '${app.pauseSeconds}s',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: app.hasLimit
-                              ? MizanColors.clayTerracotta
-                              : (isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverList.builder(
+            itemCount: filtered.length,
+            itemBuilder: (context, index) {
+              final app = filtered[index];
+              final hasConfig = app.hasLimit ||
+                  app.isFocusLocked ||
+                  app.protectionMode == ProtectionMode.mindfulPause;
+              final progress = app.hasLimit && app.dailyLimitMinutes > 0
+                  ? (app.usedMinutesToday / app.dailyLimitMinutes)
+                      .clamp(0.04, 1.0)
+                  : 0.0;
+
+              return Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => _showAppLimitDialog(app),
+                    child: Row(
+                      children: [
+                        _buildAppAvatar(app, isDark),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      app.appName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13.8,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  if (hasConfig)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: (app.hasLimit
+                                                ? MizanColors.clayTerracotta
+                                                : scheme.primary)
+                                            .withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        app.hasLimit
+                                            ? _formatMinutes(
+                                                app.dailyLimitMinutes)
+                                            : (app.isFocusLocked
+                                                ? (isAr ? 'مقفل' : 'Locked')
+                                                : '${app.pauseSeconds}s'),
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: app.hasLimit
+                                              ? MizanColors.clayTerracotta
+                                              : scheme.primary,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                app.hasLimit
+                                    ? '${_formatMinutes(app.usedMinutesToday)} / ${_formatMinutes(app.dailyLimitMinutes)}'
+                                    : l10n.translate('no_limit'),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: app.hasLimit
+                                      ? MizanColors.clayTerracotta
+                                      : scheme.onSurfaceVariant,
+                                ),
+                              ),
+                              if (app.hasLimit) ...[
+                                const SizedBox(height: 6),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: LinearProgressIndicator(
+                                    value: progress,
+                                    minHeight: 4,
+                                    color: MizanColors.clayTerracotta,
+                                    backgroundColor: isDark
+                                        ? MizanColors.borderDark
+                                        : MizanColors.borderLight,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
-                      ),
-                    )
-                  : const Icon(Icons.chevron_right_rounded, size: 18),
-            ),
-          );
-        }),
-        const SizedBox(height: 20),
+                        IconButton(
+                          icon: Icon(
+                            Icons.more_vert_rounded,
+                            size: 19,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          onPressed: () => _showAppLimitDialog(app),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SliverPadding(padding: EdgeInsets.only(bottom: 108)),
       ],
     );
   }
@@ -1368,4 +1933,149 @@ class _ScreenZenPauseDialogState extends State<_ScreenZenPauseDialog> {
       ),
     );
   }
+}
+
+class _UsageSubTabPill extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _UsageSubTabPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected
+              ? scheme.primary
+              : scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+            color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LegendDot extends StatelessWidget {
+  final Color color;
+  final String label;
+
+  const _LegendDot({required this.color, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 5),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HourlyBarChartPainter extends CustomPainter {
+  final List<double> buckets;
+  final double avgValue;
+  final bool isDark;
+  final Color primaryColor;
+  final Color accentColor;
+
+  const _HourlyBarChartPainter({
+    required this.buckets,
+    required this.avgValue,
+    required this.isDark,
+    required this.primaryColor,
+    required this.accentColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (buckets.isEmpty) return;
+    final maxVal = math.max(1.0, buckets.reduce(math.max));
+    final count = buckets.length;
+    final step = size.width / count;
+    final barWidth = math.max(2.5, step * 0.58);
+
+    final gridPaint = Paint()
+      ..color = (isDark ? Colors.white : Colors.black).withValues(alpha: 0.06)
+      ..strokeWidth = 1;
+    for (var i = 0; i <= 2; i++) {
+      final y = size.height * (i / 2);
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+    for (var i = 0; i < count; i++) {
+      final val = buckets[i];
+      if (val <= 0) continue;
+      final barHeight = ((val / maxVal) * (size.height - 6)).clamp(3.0, size.height);
+      final left = i * step + (step - barWidth) / 2;
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(left, size.height - barHeight, barWidth, barHeight),
+        const Radius.circular(3),
+      );
+      final paint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.bottomCenter,
+          end: Alignment.topCenter,
+          colors: [primaryColor, accentColor],
+        ).createShader(rect.outerRect);
+      canvas.drawRRect(rect, paint);
+    }
+
+    if (avgValue > 0) {
+      final avgY = size.height -
+          ((avgValue / maxVal) * (size.height - 6)).clamp(3.0, size.height);
+      final dashPaint = Paint()
+        ..color = accentColor.withValues(alpha: 0.75)
+        ..strokeWidth = 1.2;
+      const dashW = 4.0;
+      const gapW = 4.0;
+      double x = 0;
+      while (x < size.width) {
+        canvas.drawLine(
+          Offset(x, avgY),
+          Offset(math.min(x + dashW, size.width), avgY),
+          dashPaint,
+        );
+        x += dashW + gapW;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_HourlyBarChartPainter oldDelegate) =>
+      oldDelegate.buckets != buckets ||
+      oldDelegate.avgValue != avgValue ||
+      oldDelegate.isDark != isDark ||
+      oldDelegate.primaryColor != primaryColor;
 }

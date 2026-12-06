@@ -131,14 +131,32 @@ class MizanWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.btn_widget_refresh, refreshPending)
 
-            // Wire RemoteViewsService for scrollable ListView
+            // Wire RemoteViewsService for scrollable ListView (unique URI per widget + period)
             val serviceIntent = Intent(context, MizanWidgetService::class.java).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-                data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
+                putExtra(EXTRA_PERIOD, selectedPeriod)
+                data = Uri.parse("mizan://widget/$appWidgetId/$selectedPeriod")
             }
             @Suppress("DEPRECATION")
             views.setRemoteAdapter(R.id.widget_habits_list, serviceIntent)
             views.setEmptyView(R.id.widget_habits_list, R.id.widget_empty_text)
+
+            // Tapping the empty state opens Mizan
+            val launchIntent = context.packageManager
+                .getLaunchIntentForPackage(context.packageName)
+                ?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                ?: Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+            val openAppPending = PendingIntent.getActivity(
+                context,
+                106,
+                launchIntent,
+                immutableFlags()
+            )
+            views.setOnClickPendingIntent(R.id.widget_empty_text, openAppPending)
 
             // PendingIntentTemplate for ListView item clicks (checkbox toggle OR habit title open)
             val clickTemplate = Intent(context, MizanWidgetProvider::class.java).apply {

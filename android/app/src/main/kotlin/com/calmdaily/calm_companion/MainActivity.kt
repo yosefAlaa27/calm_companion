@@ -8,6 +8,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -16,8 +18,10 @@ import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.util.Calendar
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -332,6 +336,28 @@ class MainActivity : FlutterActivity() {
         startActivity(intent)
     }
 
+    private val iconCache = ConcurrentHashMap<String, ByteArray>()
+
+    private fun getAppIconBytes(pkg: String): ByteArray? {
+        iconCache[pkg]?.let { return it }
+        return try {
+            val drawable = packageManager.getApplicationIcon(pkg)
+            val size = 72
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            drawable.setBounds(0, 0, size, size)
+            drawable.draw(canvas)
+            val stream = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.PNG, 90, stream)
+            bitmap.recycle()
+            val bytes = stream.toByteArray()
+            iconCache[pkg] = bytes
+            bytes
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun queryInstalledLaunchableApps(): List<Map<String, Any>> {
         val pm = packageManager
         val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
@@ -350,12 +376,12 @@ class MainActivity : FlutterActivity() {
             val pkg = info.activityInfo.packageName ?: continue
             if (pkg == packageName || !seen.add(pkg)) continue
             val label = info.loadLabel(pm)?.toString() ?: pkg
-            apps.add(
-                mapOf(
-                    "packageName" to pkg,
-                    "appName" to label
-                )
+            val entry = mutableMapOf<String, Any>(
+                "packageName" to pkg,
+                "appName" to label
             )
+            getAppIconBytes(pkg)?.let { entry["iconBytes"] = it }
+            apps.add(entry)
         }
         return apps.sortedBy { (it["appName"] as String).lowercase() }
     }
@@ -440,13 +466,13 @@ class MainActivity : FlutterActivity() {
                 pkg
             }
 
-            results.add(
-                mapOf(
-                    "packageName" to pkg,
-                    "appName" to appName,
-                    "usedMinutes" to usedMinutes
-                )
+            val entry = mutableMapOf<String, Any>(
+                "packageName" to pkg,
+                "appName" to appName,
+                "usedMinutes" to usedMinutes
             )
+            getAppIconBytes(pkg)?.let { entry["iconBytes"] = it }
+            results.add(entry)
         }
 
         val sortedApps = results.sortedByDescending { (it["usedMinutes"] as? Int) ?: 0 }

@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 import 'package:calm_companion/l10n/app_localizations.dart';
 import 'package:calm_companion/main.dart';
+import 'package:calm_companion/models/app_usage_info.dart';
 import 'package:calm_companion/screens/settings_screen.dart';
+import 'package:calm_companion/screens/wellbeing_screen.dart';
 import 'package:calm_companion/services/auth_service.dart';
 import 'package:calm_companion/services/storage_service.dart';
 import 'package:calm_companion/services/wellbeing_service.dart';
@@ -274,5 +276,102 @@ void main() {
       expect(find.text('Me'), findsAtLeastNWidgets(2));
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+        'WellbeingScreen hides permission card when all granted and shows it when revoked',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final fakeWellbeing = _FakeWellbeingService(prefs, hasUsage: false);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          localizationsDelegates: const [
+            AppLocalizationsDelegate(),
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: WellbeingScreen(wellbeingService: fakeWellbeing),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('wellbeing_permissions_card')),
+        findsOneWidget,
+      );
+
+      fakeWellbeing.hasUsage = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('wellbeing_permissions_card')),
+        findsNothing,
+      );
+      expect(find.text('Screen Time'), findsAtLeastNWidgets(1));
+      expect(find.text('Usage Overview'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
+}
+
+class _FakeWellbeingService extends WellbeingService {
+  bool hasUsage;
+
+  _FakeWellbeingService(super.prefs, {required this.hasUsage});
+
+  @override
+  bool get isAndroidNative => true;
+
+  @override
+  Future<bool> hasUsagePermission() async => hasUsage;
+
+  @override
+  Future<bool> hasOverlayPermission() async => true;
+
+  @override
+  Future<bool> hasFullScreenIntentPermission() async => true;
+
+  @override
+  Future<bool> isIgnoringBatteryOptimizations() async => true;
+
+  @override
+  Future<bool> hasNotificationPermission() async => true;
+
+  @override
+  Future<bool> hasExactAlarmPermission() async => true;
+
+  @override
+  Future<UsageRangeResult> getUsageForRange(String range, int offset) async {
+    return UsageRangeResult(
+      apps: [
+        AppUsageInfo(
+          packageName: 'com.whatsapp',
+          appName: 'WhatsApp',
+          icon: Icons.chat_bubble_outline_rounded,
+          usedMinutesToday: 45,
+        ),
+      ],
+      excludedApps: const [],
+      chartPoints: const [10, 20, 15],
+    );
+  }
+
+  @override
+  Future<List<double>> getUsageBuckets(String range, int offset) async =>
+      List<double>.filled(48, 5.0);
+
+  @override
+  Future<List<AppUsageInfo>> getInstalledApps() async => [
+        AppUsageInfo(
+          packageName: 'com.whatsapp',
+          appName: 'WhatsApp',
+          icon: Icons.chat_bubble_outline_rounded,
+          usedMinutesToday: 45,
+        ),
+      ];
 }
