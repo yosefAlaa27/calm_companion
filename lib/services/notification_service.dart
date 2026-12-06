@@ -230,7 +230,9 @@ class AndroidNotificationScheduler implements NotificationScheduler {
         isAlarm: isAlarm,
         withHabitActions: withHabitActions,
       ),
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      androidScheduleMode: isAlarm
+          ? AndroidScheduleMode.alarmClock
+          : AndroidScheduleMode.exactAllowWhileIdle,
       matchDateTimeComponents: matchDateTimeComponents,
       payload: payload,
     );

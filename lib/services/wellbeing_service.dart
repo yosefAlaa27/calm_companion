@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/app_usage_info.dart';
+import 'permission_service.dart';
 import 'wellbeing_buckets.dart';
 
 class WellbeingService {
@@ -16,6 +17,13 @@ class WellbeingService {
   static const String _keyExcludedPackages = 'mizan_excluded_packages_v1';
 
   final SharedPreferences _prefs;
+
+  /// In-memory cache of decoded real app icons keyed by packageName so
+  /// scrolling through large installed/usage lists stays smooth.
+  static final Map<String, Uint8List> _iconCache = {};
+
+  static Uint8List? cachedIconFor(String packageName) =>
+      _iconCache[packageName];
 
   /// Optional hook invoked after local wellbeing mutations so [CloudSyncService]
   /// can push updates to Firestore without blocking the UI.
@@ -195,6 +203,16 @@ class WellbeingService {
       debugPrint('isIgnoringBatteryOptimizations error: $e');
       return true;
     }
+  }
+
+  Future<bool> hasNotificationPermission() async {
+    if (!isAndroidNative) return true;
+    return PermissionService.instance.isGranted(MizanPermission.notifications);
+  }
+
+  Future<bool> hasExactAlarmPermission() async {
+    if (!isAndroidNative) return true;
+    return PermissionService.instance.isGranted(MizanPermission.exactAlarms);
   }
 
   Future<void> requestIgnoreBatteryOptimizations() async {
@@ -445,11 +463,13 @@ class WellbeingService {
             final name = map['appName'] as String? ?? pkg;
             final used = (map['usedMinutes'] as num?)?.toInt() ?? 0;
             final rawIcon = map['iconBytes'];
-            Uint8List? iconBytes;
+            Uint8List? iconBytes = _iconCache[pkg];
             if (rawIcon is Uint8List) {
               iconBytes = rawIcon;
+              _iconCache[pkg] = rawIcon;
             } else if (rawIcon is List) {
               iconBytes = Uint8List.fromList(rawIcon.cast<int>());
+              _iconCache[pkg] = iconBytes;
             }
             return AppUsageInfo(
               packageName: pkg,
@@ -533,11 +553,13 @@ class WellbeingService {
             final pkg = map['packageName'] as String? ?? 'unknown';
             final name = map['appName'] as String? ?? pkg;
             final rawIcon = map['iconBytes'];
-            Uint8List? iconBytes;
+            Uint8List? iconBytes = _iconCache[pkg];
             if (rawIcon is Uint8List) {
               iconBytes = rawIcon;
+              _iconCache[pkg] = rawIcon;
             } else if (rawIcon is List) {
               iconBytes = Uint8List.fromList(rawIcon.cast<int>());
+              _iconCache[pkg] = iconBytes;
             }
             return AppUsageInfo(
               packageName: pkg,

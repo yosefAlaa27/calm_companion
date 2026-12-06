@@ -166,7 +166,10 @@ private class MizanWidgetRemoteViewsFactory(
 
     override fun getViewTypeCount(): Int = 1
 
-    override fun getItemId(position: Int): Long = position.toLong()
+    override fun getItemId(position: Int): Long {
+        if (position < 0 || position >= items.size) return position.toLong()
+        return items[position].id.hashCode().toLong()
+    }
 
     override fun hasStableIds(): Boolean = true
 }
