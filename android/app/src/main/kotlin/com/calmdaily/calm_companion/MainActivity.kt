@@ -107,6 +107,49 @@ class MainActivity : FlutterActivity() {
                         startActivity(intent)
                         result.success(true)
                     }
+                    "openAppInfoSettings" -> {
+                        val intent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:$packageName")
+                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        startActivity(intent)
+                        result.success(true)
+                    }
+                    "hasAccessibilityPermission" -> {
+                        result.success(isAccessibilityServiceEnabled())
+                    }
+                    "requestAccessibilityPermission" -> {
+                        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(intent)
+                        result.success(true)
+                    }
+                    "setAppRule" -> {
+                        val pkg = call.argument<String>("packageName")?.trim()
+                        if (pkg.isNullOrEmpty()) {
+                            result.error("INVALID_ARGUMENT", "packageName required", null)
+                            return@setMethodCallHandler
+                        }
+                        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        val json = org.json.JSONObject(call.arguments as Map<*, *>).toString()
+                        prefs.edit().putString("rule_v3_$pkg", json).apply()
+                        WellbeingMonitorService.startIfNeeded(this)
+                        result.success(true)
+                    }
+                    "deleteAppRule" -> {
+                        val pkg = call.argument<String>("packageName")?.trim()
+                        if (!pkg.isNullOrEmpty()) {
+                            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            prefs.edit()
+                                .remove("rule_v3_$pkg")
+                                .remove("limit_$pkg")
+                                .remove("pause_$pkg")
+                                .apply()
+                            WellbeingMonitorService.startIfNeeded(this)
+                        }
+                        result.success(true)
+                    }
                     "getInstalledApps" -> {
                         result.success(queryInstalledLaunchableApps())
                     }
@@ -264,6 +307,15 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        val expected = ComponentName(this, MizanAccessibilityService::class.java).flattenToString()
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+    }
+
     private fun getCurrentEnabledAliasKey(): String {
         val pm = packageManager
         for ((key, className) in ICON_ALIASES) {
@@ -386,6 +438,17 @@ class MainActivity : FlutterActivity() {
         return apps.sortedBy { (it["appName"] as String).lowercase() }
     }
 
+    private fun resolveDefaultLauncherPackage(): String? {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.resolveActivity(intent, 0)
+        }
+        return info?.activityInfo?.packageName
+    }
+
     private fun queryUsageStatsForRange(range: String, offset: Int): Map<String, Any> {
         if (!hasUsageStatsPermission()) {
             return mapOf(
@@ -402,7 +465,6 @@ class MainActivity : FlutterActivity() {
             set(Calendar.MILLISECOND, 0)
         }
 
-        val interval: Int
         val startTime: Long
         val endTime: Long
 
@@ -413,47 +475,106 @@ class MainActivity : FlutterActivity() {
                 startTime = cal.timeInMillis
                 cal.add(Calendar.DAY_OF_YEAR, 7)
                 endTime = minOf(cal.timeInMillis, System.currentTimeMillis())
-                interval = UsageStatsManager.INTERVAL_WEEKLY
-            }
-            "month" -> {
-                cal.add(Calendar.MONTH, offset)
-                cal.set(Calendar.DAY_OF_MONTH, 1)
-                startTime = cal.timeInMillis
-                cal.add(Calendar.MONTH, 1)
-                endTime = minOf(cal.timeInMillis, System.currentTimeMillis())
-                interval = UsageStatsManager.INTERVAL_MONTHLY
             }
             else -> {
                 cal.add(Calendar.DAY_OF_YEAR, offset)
                 startTime = cal.timeInMillis
                 cal.add(Calendar.DAY_OF_YEAR, 1)
                 endTime = minOf(cal.timeInMillis, System.currentTimeMillis())
-                interval = UsageStatsManager.INTERVAL_DAILY
             }
         }
 
-        val stats = usm.queryUsageStats(interval, startTime, endTime)
-            ?: return mapOf("apps" to emptyList<Map<String, Any>>(), "chartPoints" to emptyList<Int>())
+        if (endTime <= startTime) {
+            return mapOf(
+                "apps" to emptyList<Map<String, Any>>(),
+                "chartPoints" to emptyList<Int>()
+            )
+        }
 
+        val launcherPkg = resolveDefaultLauncherPackage()
         val pm = packageManager
-        val aggregated = mutableMapOf<String, Long>()
-        for (usageStat in stats) {
-            val totalMs = usageStat.totalTimeInForeground
-            if (totalMs > 0) {
-                val pkg = usageStat.packageName
-                aggregated[pkg] = (aggregated[pkg] ?: 0L) + totalMs
-            }
+        val aggregatedMs = mutableMapOf<String, Long>()
+        val launchCounts = mutableMapOf<String, Int>()
+        val lastLeftAtMs = mutableMapOf<String, Long>()
+        val launchDebounceMs = 10_000L
+
+        val events = usm.queryEvents(startTime, endTime)
+        val event = UsageEvents.Event()
+
+        var activePkg: String? = null
+        var activeStartMs = 0L
+        var screenOn = true
+
+        fun isExcludedSystemPkg(pkg: String?): Boolean {
+            if (pkg.isNullOrEmpty()) return true
+            if (pkg == packageName) return true
+            if (pkg == "com.android.systemui") return true
+            if (launcherPkg != null && pkg == launcherPkg) return true
+            return false
         }
 
+        fun closeSession(endMs: Long) {
+            val pkg = activePkg ?: return
+            val s = maxOf(activeStartMs, startTime)
+            val e = minOf(endMs, endTime)
+            if (e > s && !isExcludedSystemPkg(pkg)) {
+                aggregatedMs[pkg] = (aggregatedMs[pkg] ?: 0L) + (e - s)
+            }
+            lastLeftAtMs[pkg] = endMs
+            activePkg = null
+        }
+
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            when (event.eventType) {
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                UsageEvents.Event.KEYGUARD_SHOWN -> {
+                    closeSession(event.timeStamp)
+                    screenOn = false
+                }
+                UsageEvents.Event.SCREEN_INTERACTIVE -> {
+                    screenOn = true
+                }
+                UsageEvents.Event.ACTIVITY_RESUMED -> {
+                    if (activePkg != null && activePkg != event.packageName) {
+                        closeSession(event.timeStamp)
+                    }
+                    if (screenOn && !isExcludedSystemPkg(event.packageName)) {
+                        val pkg = event.packageName
+                        if (activePkg != pkg) {
+                            val lastLeft = lastLeftAtMs[pkg] ?: 0L
+                            if (lastLeft == 0L || (event.timeStamp - lastLeft) >= launchDebounceMs) {
+                                launchCounts[pkg] = (launchCounts[pkg] ?: 0) + 1
+                            }
+                        }
+                        activePkg = pkg
+                        activeStartMs = event.timeStamp
+                    } else {
+                        activePkg = null
+                    }
+                }
+                UsageEvents.Event.ACTIVITY_PAUSED -> {
+                    if (activePkg == event.packageName) {
+                        closeSession(event.timeStamp)
+                    }
+                }
+            }
+        }
+        if (screenOn) {
+            closeSession(endTime)
+        }
+
+        val maxPeriodMinutes = if (range == "week") 7 * 24 * 60 else 24 * 60
         val results = mutableListOf<Map<String, Any>>()
         var totalMinutesAll = 0
-        for ((pkg, totalMs) in aggregated) {
-            if (pkg == packageName) continue
+        for ((pkg, totalMs) in aggregatedMs) {
             pm.getLaunchIntentForPackage(pkg) ?: continue
-            val usedMinutes = (totalMs / 60000L).toInt()
-            if (usedMinutes <= 0) continue
+            val launches = launchCounts[pkg] ?: 0
+            val usedSeconds = (totalMs / 1000L).toInt()
+            val usedMinutes = (totalMs / 60000L).toInt().coerceAtMost(maxPeriodMinutes)
+            if (launches <= 0 || usedSeconds <= 0) continue
 
-            totalMinutesAll += usedMinutes
+            totalMinutesAll = (totalMinutesAll + usedMinutes).coerceAtMost(maxPeriodMinutes)
             val appName = try {
                 val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
@@ -469,27 +590,18 @@ class MainActivity : FlutterActivity() {
             val entry = mutableMapOf<String, Any>(
                 "packageName" to pkg,
                 "appName" to appName,
-                "usedMinutes" to usedMinutes
+                "usedMinutes" to usedMinutes,
+                "usedSeconds" to usedSeconds,
+                "launchCount" to launches
             )
             getAppIconBytes(pkg)?.let { entry["iconBytes"] = it }
             results.add(entry)
         }
 
         val sortedApps = results.sortedByDescending { (it["usedMinutes"] as? Int) ?: 0 }
-
-        // Build real-data-driven chart buckets
-        val bucketCount = when (range) {
-            "week" -> 7
-            "month" -> 6
-            else -> 7
-        }
-        val chartPoints = List(bucketCount) { i ->
-            if (totalMinutesAll == 0) 0 else ((totalMinutesAll / bucketCount) * (0.6 + ((i % 3) * 0.25))).toInt()
-        }
-
         return mapOf(
             "apps" to sortedApps,
-            "chartPoints" to chartPoints
+            "chartPoints" to emptyList<Int>()
         )
     }
 

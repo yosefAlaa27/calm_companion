@@ -1,5 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:vibration/vibration.dart';
 import '../models/habit.dart';
 import '../services/notification_action_handler.dart';
 import '../services/notification_service.dart';
@@ -27,10 +31,69 @@ class HabitFullScreenAlert extends StatefulWidget {
 
 class _HabitFullScreenAlertState extends State<HabitFullScreenAlert> {
   bool _processing = false;
+  AudioPlayer? _alarmPlayer;
+  Timer? _vibrateTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _startAlarmAudioAndVibration();
+  }
+
+  Future<void> _startAlarmAudioAndVibration() async {
+    if (kIsWeb) return;
+    try {
+      final player = AudioPlayer();
+      _alarmPlayer = player;
+      await player.setAudioContext(
+        AudioContext(
+          android: const AudioContextAndroid(
+            isSpeakerphoneOn: true,
+            stayAwake: true,
+            contentType: AndroidContentType.sonification,
+            usageType: AndroidUsageType.alarm,
+            audioFocus: AndroidAudioFocus.gainTransient,
+          ),
+        ),
+      );
+      await player.setReleaseMode(ReleaseMode.loop);
+      await player.play(AssetSource('sounds/chime.wav'));
+    } catch (_) {}
+
+    try {
+      final hasVib = await Vibration.hasVibrator();
+      if (hasVib == true) {
+        Vibration.vibrate(duration: 600);
+        _vibrateTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+          Vibration.vibrate(duration: 600);
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _stopAlarmAudioAndVibration() async {
+    _vibrateTimer?.cancel();
+    _vibrateTimer = null;
+    try {
+      await _alarmPlayer?.stop();
+      await _alarmPlayer?.dispose();
+      _alarmPlayer = null;
+    } catch (_) {}
+    try {
+      await Vibration.cancel();
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _stopAlarmAudioAndVibration();
+    super.dispose();
+  }
 
   Future<void> _markDone() async {
     if (_processing) return;
     setState(() => _processing = true);
+    await _stopAlarmAudioAndVibration();
     if (!widget.habit.isCompletedOn(widget.occurrenceDate)) {
       final updated = widget.habit.toggleForDate(widget.occurrenceDate);
       await widget.storageService.saveHabit(updated);
@@ -44,6 +107,7 @@ class _HabitFullScreenAlertState extends State<HabitFullScreenAlert> {
   Future<void> _snooze15() async {
     if (_processing) return;
     setState(() => _processing = true);
+    await _stopAlarmAudioAndVibration();
     final snoozeAt = DateTime.now().add(const Duration(minutes: 15));
     await NotificationService.instance.scheduleOneShotReminder(
       id: deterministicNotificationId(widget.habit.id, suffix: 'snooze'),
@@ -63,6 +127,7 @@ class _HabitFullScreenAlertState extends State<HabitFullScreenAlert> {
   Future<void> _skipToday() async {
     if (_processing) return;
     setState(() => _processing = true);
+    await _stopAlarmAudioAndVibration();
     await NotificationService.instance.cancelById(
       deterministicNotificationId(widget.habit.id),
     );

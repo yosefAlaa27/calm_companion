@@ -167,12 +167,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String _getGreeting(AppLocalizations l10n) {
     final hour = DateTime.now().hour;
-    final userName = widget.storageService.loadUserName();
+    final userName = widget.storageService.loadUserName().trim();
     final greeting = hour < 12
         ? l10n.translate('greeting_morning')
         : (hour < 18
             ? l10n.translate('greeting_afternoon')
             : l10n.translate('greeting_evening'));
+    if (userName.isEmpty) return greeting;
     return '$greeting، $userName';
   }
 

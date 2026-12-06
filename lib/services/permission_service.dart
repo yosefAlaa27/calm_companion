@@ -11,12 +11,14 @@ enum MizanPermission {
   usageAccess,
   overlayAccess,
   batteryOptimization,
+  accessibility,
 }
 
 abstract class PermissionGateway {
   bool get isSupported;
   Future<bool> isGranted(MizanPermission permission);
   Future<bool> request(MizanPermission permission);
+  Future<void> openAppInfoSettings();
 }
 
 class WebNoOpPermissionGateway implements PermissionGateway {
@@ -28,6 +30,9 @@ class WebNoOpPermissionGateway implements PermissionGateway {
 
   @override
   Future<bool> request(MizanPermission permission) async => false;
+
+  @override
+  Future<void> openAppInfoSettings() async {}
 }
 
 class AndroidPermissionGateway implements PermissionGateway {
@@ -63,6 +68,10 @@ class AndroidPermissionGateway implements PermissionGateway {
           final res = await _wellbeingChannel
               .invokeMethod<bool>('isIgnoringBatteryOptimizations');
           return res ?? true;
+        case MizanPermission.accessibility:
+          final res = await _wellbeingChannel
+              .invokeMethod<bool>('hasAccessibilityPermission');
+          return res ?? false;
       }
     } catch (e) {
       debugPrint('Permission isGranted error ($permission): $e');
@@ -98,10 +107,24 @@ class AndroidPermissionGateway implements PermissionGateway {
           await _wellbeingChannel
               .invokeMethod('requestIgnoreBatteryOptimizations');
           return await isGranted(MizanPermission.batteryOptimization);
+        case MizanPermission.accessibility:
+          await _wellbeingChannel
+              .invokeMethod('requestAccessibilityPermission');
+          return await isGranted(MizanPermission.accessibility);
       }
     } catch (e) {
       debugPrint('Permission request error ($permission): $e');
       return false;
+    }
+  }
+
+  @override
+  Future<void> openAppInfoSettings() async {
+    if (!isSupported) return;
+    try {
+      await _wellbeingChannel.invokeMethod('openAppInfoSettings');
+    } catch (e) {
+      debugPrint('openAppInfoSettings error: $e');
     }
   }
 }
@@ -130,6 +153,8 @@ class PermissionService {
   Future<bool> request(MizanPermission permission) =>
       _gateway.request(permission);
 
+  Future<void> openAppInfoSettings() => _gateway.openAppInfoSettings();
+
   Future<Map<MizanPermission, bool>> checkAll() async {
     return {
       MizanPermission.notifications:
@@ -144,6 +169,8 @@ class PermissionService {
           await _gateway.isGranted(MizanPermission.overlayAccess),
       MizanPermission.batteryOptimization:
           await _gateway.isGranted(MizanPermission.batteryOptimization),
+      MizanPermission.accessibility:
+          await _gateway.isGranted(MizanPermission.accessibility),
     };
   }
 
@@ -184,6 +211,10 @@ class PermissionService {
       MizanPermission.batteryOptimization => (
           'perm_battery_opt',
           'perm_battery_opt_desc',
+        ),
+      MizanPermission.accessibility => (
+          'perm_accessibility_title',
+          'perm_accessibility_desc',
         ),
     };
 

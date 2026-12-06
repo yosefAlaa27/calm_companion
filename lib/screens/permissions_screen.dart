@@ -25,6 +25,7 @@ class _PermissionsScreenState extends State<PermissionsScreen>
     MizanPermission.usageAccess: false,
     MizanPermission.overlayAccess: false,
     MizanPermission.batteryOptimization: false,
+    MizanPermission.accessibility: false,
   };
   bool _loading = true;
 
@@ -143,12 +144,37 @@ class _PermissionsScreenState extends State<PermissionsScreen>
                 ),
                 const SizedBox(height: 10),
                 _PermissionTile(
+                  icon: Icons.accessibility_new_rounded,
+                  title: l10n.translate('perm_accessibility_title'),
+                  subtitle: l10n.translate('perm_accessibility_desc'),
+                  granted: _status[MizanPermission.accessibility] ?? false,
+                  enabled: _service.isSupported,
+                  onGrant: () => _grant(MizanPermission.accessibility),
+                ),
+                const SizedBox(height: 10),
+                _PermissionTile(
                   icon: Icons.battery_saver_outlined,
                   title: l10n.translate('perm_battery_opt'),
                   subtitle: l10n.translate('perm_battery_opt_desc'),
                   granted: _status[MizanPermission.batteryOptimization] ?? false,
                   enabled: _service.isSupported,
                   onGrant: () => _grant(MizanPermission.batteryOptimization),
+                ),
+                const SizedBox(height: 16),
+                _GuideCard(
+                  icon: Icons.admin_panel_settings_outlined,
+                  title: l10n.translate('perm_restricted_guide_title'),
+                  body: l10n.translate('perm_restricted_guide_body'),
+                  actionLabel: l10n.translate('perm_restricted_open_app_info'),
+                  onAction: _service.isSupported
+                      ? () => _service.openAppInfoSettings()
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                _GuideCard(
+                  icon: Icons.bolt_rounded,
+                  title: l10n.translate('perm_samsung_guide_title'),
+                  body: l10n.translate('perm_samsung_guide_body'),
                 ),
               ],
             ),
@@ -180,8 +206,9 @@ class _PermissionTile extends StatelessWidget {
 
     return Card(
       margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -231,8 +258,89 @@ class _PermissionTile extends StatelessWidget {
               Align(
                 alignment: AlignmentDirectional.centerEnd,
                 child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 10,
+                    ),
+                  ),
                   onPressed: enabled ? onGrant : null,
                   child: Text(l10n.translate('perm_grant_btn')),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GuideCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String body;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  const _GuideCard({
+    required this.icon,
+    required this.title,
+    required this.body,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 22, color: scheme.primary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              body,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.45,
+                color: Theme.of(context).textTheme.bodyMedium?.color,
+              ),
+            ),
+            if (actionLabel != null && onAction != null) ...[
+              const SizedBox(height: 12),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                  ),
+                  onPressed: onAction,
+                  child: Text(actionLabel!),
                 ),
               ),
             ],

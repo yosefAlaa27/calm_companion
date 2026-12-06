@@ -229,7 +229,6 @@ class FocusTimerScreen extends StatelessWidget {
       animation: focusController,
       builder: (context, _) {
         final fc = focusController;
-        final categories = fc.categories;
         final isBreak = fc.phaseType != FocusPhaseType.focus;
 
         return Scaffold(
@@ -464,23 +463,54 @@ class FocusTimerScreen extends StatelessWidget {
                                         : MizanColors.textPrimaryLight),
                               ),
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: (isDark
-                                        ? MizanColors.primaryLavenderDark
-                                        : MizanColors.primaryLavender)
-                                    .withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(10),
+                            InkWell(
+                              key: const Key('focus_timer_category_pill'),
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => _showCategoryPickerSheet(
+                                context,
+                                fc,
+                                l10n.locale.languageCode == 'ar',
                               ),
-                              child: Text(
-                                fc.selectedCategoryName,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: isDark
-                                      ? MizanColors.primaryLavenderDark
-                                      : MizanColors.primaryLavender,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: (isDark
+                                          ? MizanColors.primaryLavenderDark
+                                          : MizanColors.primaryLavender)
+                                      .withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      fc.selectedCategoryId.isEmpty ||
+                                              fc.selectedCategoryId ==
+                                                  'uncategorized'
+                                          ? (l10n.locale.languageCode == 'ar'
+                                              ? 'التصنيف'
+                                              : 'Category')
+                                          : fc.selectedCategoryName,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: isDark
+                                            ? MizanColors.primaryLavenderDark
+                                            : MizanColors.primaryLavender,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 16,
+                                      color: isDark
+                                          ? MizanColors.primaryLavenderDark
+                                          : MizanColors.primaryLavender,
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
@@ -490,23 +520,7 @@ class FocusTimerScreen extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(height: 22),
-
-                // Category Selector
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: categories.map((cat) {
-                    final selected = cat.id == fc.selectedCategoryId;
-                    return ChoiceChip(
-                      label: Text(cat.name),
-                      selected: selected,
-                      onSelected: (_) => fc.selectCategory(cat.id),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 28),
 
                 // Controls: Reset, Center Action (ابدأ التركيز / إيقاف / انتقال للفترة التالية), Next
                 Row(
@@ -629,4 +643,127 @@ class _FocusRingPainter extends CustomPainter {
         oldDelegate.isOvertime != isOvertime ||
         oldDelegate.isDark != isDark;
   }
+}
+
+Future<void> _showCategoryPickerSheet(
+  BuildContext context,
+  FocusController fc,
+  bool isAr,
+) async {
+  final searchController = TextEditingController();
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (ctx) {
+      return StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final query = searchController.text.trim();
+          final queryLower = query.toLowerCase();
+          final categories = fc.categories;
+          final filtered = queryLower.isEmpty
+              ? categories
+              : categories
+                  .where((c) => c.name.toLowerCase().contains(queryLower))
+                  .toList();
+          final exactExists = categories.any(
+            (c) => c.name.trim().toLowerCase() == queryLower,
+          );
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              4,
+              16,
+              MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  isAr ? 'اختر التصنيف' : 'Select Category',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: searchController,
+                  decoration: InputDecoration(
+                    hintText: isAr
+                        ? 'ابحث أو اكتب اسماً لإنشاء تصنيف جديد...'
+                        : 'Search or type a new category...',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    isDense: true,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onChanged: (_) => setSheetState(() {}),
+                ),
+                const SizedBox(height: 10),
+                if (query.isNotEmpty && !exactExists)
+                  ListTile(
+                    key: const Key('focus_create_category_action'),
+                    leading: const Icon(Icons.add_circle_outline_rounded),
+                    title: Text(
+                      isAr
+                          ? 'إنشاء تصنيف جديد: «$query»'
+                          : 'Create new category: "$query"',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    onTap: () async {
+                      final created = await fc.addCategory(query);
+                      if (created != null) {
+                        fc.selectCategory(created.id);
+                      }
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+                  ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 280),
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.label_off_outlined),
+                        title: Text(isAr ? 'غير مصنّف' : 'Uncategorized'),
+                        trailing: fc.selectedCategoryId.isEmpty ||
+                                fc.selectedCategoryId == 'uncategorized'
+                            ? const Icon(Icons.check_rounded)
+                            : null,
+                        onTap: () {
+                          fc.selectCategory('');
+                          Navigator.of(ctx).pop();
+                        },
+                      ),
+                      ...filtered.map((cat) {
+                        final selected = cat.id == fc.selectedCategoryId;
+                        return ListTile(
+                          leading: Icon(
+                            Icons.circle,
+                            size: 12,
+                            color: Color(cat.colorValue),
+                          ),
+                          title: Text(cat.name),
+                          trailing: selected ? const Icon(Icons.check_rounded) : null,
+                          onTap: () {
+                            fc.selectCategory(cat.id);
+                            Navigator.of(ctx).pop();
+                          },
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    },
+  );
+  searchController.dispose();
 }

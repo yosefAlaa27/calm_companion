@@ -287,27 +287,19 @@ class _MainNavigationShellState extends State<MainNavigationShell>
         tooltip: l10n.translate('add_item'),
         child: const Icon(Symbols.add, size: 30),
       ),
-      // Translucent blurred Bottom Bar with 2 items left, 2 items right, and center dock notch
-      bottomNavigationBar: ClipRect(
+      // Translucent blurred Bottom Bar with curved notch cutout on every tab
+      bottomNavigationBar: ClipPath(
+        clipper: const _NotchedBottomBarClipper(notchMargin: 8),
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(
-                  color: scheme.outlineVariant.withValues(alpha: 0.55),
-                  width: 0.75,
-                ),
-              ),
-            ),
-            child: BottomAppBar(
-              shape: const CircularNotchedRectangle(),
-              notchMargin: 8,
-              color: scheme.surface.withValues(alpha: 0.72),
-              surfaceTintColor: Colors.transparent,
-              elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Row(
+          child: BottomAppBar(
+            shape: const CircularNotchedRectangle(),
+            notchMargin: 8,
+            color: scheme.surface.withValues(alpha: 0.72),
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   // Left Group: Today & Focus
@@ -401,8 +393,7 @@ class _MainNavigationShellState extends State<MainNavigationShell>
             ),
           ),
         ),
-      ),
-    );
+      );
 
     return PhoneFrame(child: navContent);
   }
@@ -454,4 +445,28 @@ class _NavButton extends StatelessWidget {
       ),
     );
   }
+}
+
+class _NotchedBottomBarClipper extends CustomClipper<Path> {
+  final double notchMargin;
+
+  const _NotchedBottomBarClipper({this.notchMargin = 8});
+
+  @override
+  Path getClip(Size size) {
+    const fabDiameter = 56.0;
+    final guestRect = Rect.fromCenter(
+      center: Offset(size.width / 2, 0),
+      width: fabDiameter + notchMargin * 2,
+      height: fabDiameter + notchMargin * 2,
+    );
+    return const CircularNotchedRectangle().getOuterPath(
+      Offset.zero & size,
+      guestRect,
+    );
+  }
+
+  @override
+  bool shouldReclip(_NotchedBottomBarClipper oldClipper) =>
+      oldClipper.notchMargin != notchMargin;
 }

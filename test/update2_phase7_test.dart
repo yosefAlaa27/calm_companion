@@ -133,6 +133,9 @@ class FakePermissionGateway implements PermissionGateway {
     grantedMap[permission] = true;
     return true;
   }
+
+  @override
+  Future<void> openAppInfoSettings() async {}
 }
 
 double _relativeLuminance(Color c) {

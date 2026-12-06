@@ -193,6 +193,10 @@ class AndroidNotificationScheduler implements NotificationScheduler {
       category: isAlarm
           ? AndroidNotificationCategory.alarm
           : AndroidNotificationCategory.reminder,
+      audioAttributesUsage: isAlarm
+          ? AudioAttributesUsage.alarm
+          : AudioAttributesUsage.notification,
+      additionalFlags: isAlarm ? Int32List.fromList(<int>[4]) : null,
       visibility: NotificationVisibility.public,
       playSound: true,
       enableVibration: true,
