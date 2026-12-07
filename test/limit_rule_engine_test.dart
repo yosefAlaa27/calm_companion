@@ -308,7 +308,7 @@ void main() {
       expect(blocked.remainingSessions, 0.0);
     });
 
-    test('leave without return before half -> after SESSION_AWAY_TIMEOUT (10 min) counts 0.5 and re-opens mindful pause', () {
+    test('leave without return before half -> after SESSION_AWAY_TIMEOUT (30 min) counts 0.5 and re-opens mindful pause', () {
       const rule = AppLimitRule(
         packageName: 'com.example.app',
         method: LimitMethod.mindfulPause,
@@ -334,11 +334,11 @@ void main() {
         RuleEvent(type: RuleEventType.appLeftForeground, now: monday.add(const Duration(minutes: 2))),
       ).nextState;
 
-      // 11 minutes later (> 10 min SESSION_AWAY_TIMEOUT), re-open app -> previous session closed as 0.5, 2.5 left, shows pause
+      // 35 minutes later (> 30 min SESSION_AWAY_TIMEOUT), re-open app -> previous session closed as 0.5, 2.5 left, shows pause
       final reopen = LimitRuleEngine.evaluate(
         rule,
         state,
-        RuleEvent(type: RuleEventType.appEnteredForeground, now: monday.add(const Duration(minutes: 13))),
+        RuleEvent(type: RuleEventType.appEnteredForeground, now: monday.add(const Duration(minutes: 37))),
       );
       expect(reopen.type, RuleDecisionType.showMindfulPause);
       expect(reopen.refundedHalf, isTrue);
@@ -346,7 +346,7 @@ void main() {
       expect(reopen.nextState.activeSessionRemainingSec, 0);
     });
 
-    test('leave without return after half -> after SESSION_AWAY_TIMEOUT (10 min) counts full 1.0 and re-opens mindful pause', () {
+    test('leave without return after half -> after SESSION_AWAY_TIMEOUT (30 min) counts full 1.0 and re-opens mindful pause', () {
       const rule = AppLimitRule(
         packageName: 'com.example.app',
         method: LimitMethod.mindfulPause,
@@ -372,11 +372,11 @@ void main() {
         RuleEvent(type: RuleEventType.appLeftForeground, now: monday.add(const Duration(minutes: 6))),
       ).nextState;
 
-      // 10 minutes later -> previous session closed as full 1.0, 2.0 left, shows pause
+      // 30 minutes later -> previous session closed as full 1.0, 2.0 left, shows pause
       final reopen = LimitRuleEngine.evaluate(
         rule,
         state,
-        RuleEvent(type: RuleEventType.appEnteredForeground, now: monday.add(const Duration(minutes: 16))),
+        RuleEvent(type: RuleEventType.appEnteredForeground, now: monday.add(const Duration(minutes: 36))),
       );
       expect(reopen.type, RuleDecisionType.showMindfulPause);
       expect(reopen.refundedHalf, isFalse);
@@ -384,7 +384,7 @@ void main() {
       expect(reopen.nextState.activeSessionRemainingSec, 0);
     });
 
-    test('return within SESSION_AWAY_TIMEOUT (10 min) resumes active session seamlessly', () {
+    test('return within SESSION_AWAY_TIMEOUT (30 min) resumes active session seamlessly', () {
       const rule = AppLimitRule(
         packageName: 'com.example.app',
         method: LimitMethod.mindfulPause,
@@ -409,11 +409,11 @@ void main() {
         RuleEvent(type: RuleEventType.appLeftForeground, now: monday.add(const Duration(minutes: 2))),
       ).nextState;
 
-      // Return 8 minutes later (< 10 min timeout) -> resumes same session with 480s left
+      // Return 20 minutes later (< 30 min timeout) -> resumes same session with 480s left
       final resume = LimitRuleEngine.evaluate(
         rule,
         state,
-        RuleEvent(type: RuleEventType.appEnteredForeground, now: monday.add(const Duration(minutes: 10))),
+        RuleEvent(type: RuleEventType.appEnteredForeground, now: monday.add(const Duration(minutes: 22))),
       );
       expect(resume.type, RuleDecisionType.updateSessionBubble);
       expect(resume.nextState.activeSessionRemainingSec, 480);
