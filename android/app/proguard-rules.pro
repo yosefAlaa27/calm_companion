@@ -1,0 +1,13 @@
+-keep class com.calmdaily.calm_companion.MizanWidgetProvider { *; }
+-keep class com.calmdaily.calm_companion.MizanWidgetService { *; }
+-keep class com.calmdaily.calm_companion.MizanWidgetRemoteViewsFactory { *; }
+-keep class com.calmdaily.calm_companion.HabitIconMapper { *; }
+-keep class com.calmdaily.calm_companion.HabitAlarmManager { *; }
+-keep class com.calmdaily.calm_companion.HabitAlarmReceiver { *; }
+-keep class com.calmdaily.calm_companion.HabitAlarmService { *; }
+-keep class com.calmdaily.calm_companion.HabitAlarmActivity { *; }
+-keep class com.calmdaily.calm_companion.BootCompletedReceiver { *; }
+-keep class com.calmdaily.calm_companion.WellbeingMonitorService { *; }
+-keep class com.calmdaily.calm_companion.FloatingSessionBubbleService { *; }
+-keep class com.calmdaily.calm_companion.MizanAccessibilityService { *; }
+-keep class com.calmdaily.calm_companion.WellbeingOverlayActivity { *; }

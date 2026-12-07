@@ -5,21 +5,25 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg_black"
     android:orientation="vertical"
-    android:paddingHorizontal="14dp"
-    android:paddingVertical="12dp">
+    android:paddingLeft="14dp"
+    android:paddingTop="12dp"
+    android:paddingRight="14dp"
+    android:paddingBottom="12dp">
 
-    <!-- Top row: 3 neutral period icons at one corner, refresh icon at the opposite corner -->
+    <!-- Top row: 3 period icons on start edge, refresh icon on end edge -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:baselineAligned="false"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingBottom="10dp">
 
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
+            android:layout_weight="1"
+            android:gravity="center_vertical|start"
             android:orientation="horizontal">
 
             <ImageView
@@ -48,11 +52,6 @@
                 android:padding="6dp"
                 android:src="@drawable/ic_period_evening" />
         </LinearLayout>
-
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
 
         <ImageView
             android:id="@+id/btn_widget_refresh"

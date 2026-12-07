@@ -3,7 +3,9 @@ import '../models/app_limit_rule.dart';
 enum RuleEventType {
   appEnteredForeground,
   foregroundTick,
+  backgroundTick,
   appLeftForeground,
+  appClosedFromRecents,
   mindfulPauseEnter,
   mindfulPauseExit,
   endSessionTapped,
@@ -51,7 +53,8 @@ class RuleDecision {
 /// Pure, testable rule evaluation engine for Digital Wellbeing Limits.
 class LimitRuleEngine {
   static const int launchDebounceMs = 10 * 1000;
-  static const int sessionLeaveGraceMs = 15 * 1000;
+  static const Duration sessionAwayTimeout = Duration(minutes: 10);
+  static const int sessionAwayTimeoutMs = 10 * 60 * 1000;
   static const int limitWarningLeadSeconds = 60;
 
   static String dayKey(DateTime dt) =>
@@ -277,12 +280,30 @@ class LimitRuleEngine {
     switch (event.type) {
       case RuleEventType.appEnteredForeground:
         if (s.hasActiveSession) {
-          // Check 15s grace period if user left the app earlier
+          // Check SESSION_AWAY_TIMEOUT (5 minutes) if user left the app earlier
           if (s.lastLeftSessionMs > 0 &&
-              (nowMs - s.lastLeftSessionMs) >= sessionLeaveGraceMs) {
-            return _endActiveSession(rule, s, now);
+              (nowMs - s.lastLeftSessionMs) >= sessionAwayTimeoutMs) {
+            final closed = _closeActiveSession(rule, s);
+            s = closed.nextState;
+            final remAfterClose =
+                (rule.sessionsPerDay - s.sessionsUsedToday).clamp(0.0, 999.0);
+            if (remAfterClose <= 0.0) {
+              return RuleDecision(
+                type: RuleDecisionType.block,
+                nextState: s,
+                unlocksAtMs: nextDayStartMs(now),
+                remainingSessions: 0.0,
+                refundedHalf: closed.refundedHalf,
+              );
+            }
+            return RuleDecision(
+              type: RuleDecisionType.showMindfulPause,
+              nextState: s,
+              remainingSessions: remAfterClose,
+              refundedHalf: closed.refundedHalf,
+            );
           }
-          // Returned within 15s -> resume session
+          // Returned within SESSION_AWAY_TIMEOUT -> resume same session
           s = s.copyWith(lastLeftSessionMs: 0);
           return RuleDecision(
             type: RuleDecisionType.updateSessionBubble,
@@ -320,12 +341,10 @@ class LimitRuleEngine {
             remainingSessions: 0.0,
           );
         }
-        // If only 0.5 remains, last session lasts half of sessionMinutes
-        final isHalfOnly = (remaining - 0.5).abs() < 0.001 || remaining < 1.0;
-        final consume = isHalfOnly ? remaining : 1.0;
-        final totalSec = isHalfOnly
-            ? ((rule.sessionMinutes * 60) / 2).round().clamp(1, 86400)
-            : rule.sessionMinutes * 60;
+        // Fractional remaining (e.g. 0.5) makes this final session last proportionally shorter
+        final consume = remaining < 1.0 ? remaining : 1.0;
+        final totalSec =
+            (rule.sessionMinutes * 60 * consume).round().clamp(1, 86400);
         final nextUsed = s.sessionsUsedToday + consume;
         final nextRem =
             (rule.sessionsPerDay - nextUsed).clamp(0.0, 999.0);
@@ -335,6 +354,7 @@ class LimitRuleEngine {
           activeSessionTotalSec: totalSec,
           activeSessionElapsedSec: 0,
           lastLeftSessionMs: 0,
+          activeSessionReserved: consume,
         );
         return RuleDecision(
           type: RuleDecisionType.updateSessionBubble,
@@ -359,6 +379,7 @@ class LimitRuleEngine {
             activeSessionTotalSec: 0,
             activeSessionElapsedSec: 0,
             lastLeftSessionMs: 0,
+            activeSessionReserved: 0.0,
           );
           return RuleDecision(
             type: RuleDecisionType.endSessionAndGoHome,
@@ -372,43 +393,57 @@ class LimitRuleEngine {
           remainingSessions: remaining,
         );
 
+      case RuleEventType.backgroundTick:
+        if (s.hasActiveSession &&
+            s.lastLeftSessionMs > 0 &&
+            (nowMs - s.lastLeftSessionMs) >= sessionAwayTimeoutMs) {
+          return _closeActiveSession(rule, s);
+        }
+        return RuleDecision(type: RuleDecisionType.allow, nextState: s);
+
       case RuleEventType.appLeftForeground:
         if (s.hasActiveSession) {
           s = s.copyWith(lastLeftSessionMs: nowMs);
         }
         return RuleDecision(type: RuleDecisionType.allow, nextState: s);
 
+      case RuleEventType.appClosedFromRecents:
+        return _closeActiveSession(rule, s);
+
       case RuleEventType.endSessionTapped:
-        return _endActiveSession(rule, s, now);
+        return _closeActiveSession(rule, s);
     }
   }
 
-  static RuleDecision _endActiveSession(
+  static RuleDecision _closeActiveSession(
     AppLimitRule rule,
     AppRuleState s,
-    DateTime now,
   ) {
     if (!s.hasActiveSession) {
       return RuleDecision(type: RuleDecisionType.allow, nextState: s);
     }
-    final halfSec = s.activeSessionTotalSec / 2.0;
-    final endedBeforeHalf = s.activeSessionElapsedSec < halfSec;
-    final nextUsed = endedBeforeHalf
-        ? (s.sessionsUsedToday - 0.5).clamp(0.0, rule.sessionsPerDay.toDouble())
-        : s.sessionsUsedToday;
+    final reserved =
+        s.activeSessionReserved > 0.0 ? s.activeSessionReserved : 1.0;
+    final halfNormalSec = (rule.sessionMinutes * 60) / 2.0;
+    final endedBeforeHalf = s.activeSessionElapsedSec < halfNormalSec;
+    final actualCost = endedBeforeHalf && reserved >= 1.0 ? 0.5 : reserved;
+    final refund = (reserved - actualCost).clamp(0.0, 1.0);
+    final nextUsed =
+        (s.sessionsUsedToday - refund).clamp(0.0, rule.sessionsPerDay.toDouble());
     final nextState = s.copyWith(
       sessionsUsedToday: nextUsed,
       activeSessionRemainingSec: 0,
       activeSessionTotalSec: 0,
       activeSessionElapsedSec: 0,
       lastLeftSessionMs: 0,
+      activeSessionReserved: 0.0,
     );
     final rem = (rule.sessionsPerDay - nextUsed).clamp(0.0, 999.0);
     return RuleDecision(
       type: RuleDecisionType.endSessionAndGoHome,
       nextState: nextState,
       remainingSessions: rem,
-      refundedHalf: endedBeforeHalf,
+      refundedHalf: refund > 0.0,
     );
   }
 }

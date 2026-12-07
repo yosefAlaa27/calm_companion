@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../l10n/app_localizations.dart';
 import '../models/habit.dart';
 import '../models/habit_icon_catalog.dart';
+import '../services/notification_service.dart';
 import '../services/permission_service.dart';
 import '../theme/colors.dart';
 import '../widgets/full_screen_alert_dialog.dart';
@@ -158,6 +159,45 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
       habit: dummyHabit,
       onComplete: () {},
       onSnooze: () {},
+    );
+  }
+
+  Future<void> _scheduleTestAlarm10s() async {
+    await PermissionService.instance.requestWithExplanationIfNeeded(
+      context,
+      MizanPermission.notifications,
+    );
+    if (mounted) {
+      await PermissionService.instance.requestWithExplanationIfNeeded(
+        context,
+        MizanPermission.exactAlarms,
+      );
+    }
+    if (mounted) {
+      await PermissionService.instance.requestWithExplanationIfNeeded(
+        context,
+        MizanPermission.fullScreenIntent,
+      );
+    }
+    final title = _titleController.text.trim().isNotEmpty
+        ? _titleController.text.trim()
+        : _currentHabit.title;
+    await NotificationService.instance.scheduleTestHabitAlarm(
+      title: title,
+      iconKey: _iconKey,
+      accentColor: _accentColor ?? _colorValue,
+      seconds: 10,
+    );
+    if (!mounted) return;
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          isAr
+              ? 'تم ضبط منبّه تجريبي بعد 10 ثوانٍ — يمكنك قفل الشاشة الآن للاختبار.'
+              : 'Test alarm scheduled in 10 seconds — lock your phone to test.',
+        ),
+      ),
     );
   }
 
@@ -1072,10 +1112,35 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
             ),
             if (_isFullScreenAlarm) ...[
               const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: _previewFullScreenAlert,
-                icon: const Icon(Icons.visibility_rounded, size: 16),
-                label: Text(l10n.translate('preview_fullscreen_alert')),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                    ),
+                    onPressed: _previewFullScreenAlert,
+                    icon: const Icon(Icons.visibility_rounded, size: 16),
+                    label: Text(l10n.translate('preview_fullscreen_alert')),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                    ),
+                    onPressed: _scheduleTestAlarm10s,
+                    icon: const Icon(Icons.alarm_on_rounded, size: 16),
+                    label: Text(
+                      l10n.locale.languageCode == 'ar'
+                          ? 'تجربة المنبّه (10 ثوانٍ)'
+                          : 'Test alarm (10s)',
+                    ),
+                  ),
+                ],
               ),
             ],
           ],

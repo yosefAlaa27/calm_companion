@@ -21,6 +21,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import androidx.annotation.Keep
 import androidx.core.app.NotificationCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,6 +30,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+@Keep
 class WellbeingMonitorService : Service() {
     companion object {
         const val CHANNEL_ID = "mizan_wellbeing_monitor"
@@ -43,9 +45,11 @@ class WellbeingMonitorService : Service() {
         const val ACTION_FOREGROUND_CHANGED = "com.calmdaily.calm_companion.FOREGROUND_CHANGED"
         const val EXTRA_FOREGROUND_PKG = "foregroundPackage"
         const val ACTION_END_SESSION = "com.calmdaily.calm_companion.END_SESSION"
+        const val ACTION_RECENTS_OPENED = "com.calmdaily.calm_companion.RECENTS_OPENED"
         const val EXTRA_SESSION_PKG = "sessionPackage"
 
         private const val POLL_INTERVAL_MS = 500L
+        const val SESSION_AWAY_TIMEOUT_MS = 10 * 60 * 1000L
 
         fun hasAnyActiveRules(context: Context): Boolean {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -106,6 +110,7 @@ class WellbeingMonitorService : Service() {
     private var lastTickMs: Long = 0L
     private var lastOverlayShownAt = 0L
     private var activeSessionPkg: String? = null
+    private var showingIndicatorPkg: String? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -114,7 +119,7 @@ class WellbeingMonitorService : Service() {
                     isScreenInteractive = false
                     lastTickMs = 0L
                     handler.removeCallbacks(pollRunnable)
-                    pauseActiveSessionIndicator()
+                    hideForegroundIndicatorOnly()
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     isScreenInteractive = true
@@ -165,10 +170,16 @@ class WellbeingMonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_END_SESSION) {
-            val sessionPkg = intent.getStringExtra(EXTRA_SESSION_PKG) ?: activeSessionPkg
-            if (!sessionPkg.isNullOrEmpty()) {
-                endActiveSession(sessionPkg)
+        when (intent?.action) {
+            ACTION_END_SESSION -> {
+                val sessionPkg = intent.getStringExtra(EXTRA_SESSION_PKG) ?: activeSessionPkg
+                if (!sessionPkg.isNullOrEmpty()) {
+                    endActiveSession(sessionPkg, goHome = true)
+                }
+            }
+            ACTION_RECENTS_OPENED -> {
+                // Hide foreground indicator while Recents is visible; check if target was destroyed below
+                hideForegroundIndicatorOnly()
             }
         }
 
@@ -209,12 +220,7 @@ class WellbeingMonitorService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(pollRunnable)
-        FloatingSessionBubbleService.hide(this)
-        try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.cancel(SESSION_NOTIFICATION_ID)
-        } catch (_: Exception) {
-        }
+        hideForegroundIndicatorOnly()
         try {
             unregisterReceiver(screenReceiver)
         } catch (_: Exception) {
@@ -255,6 +261,54 @@ class WellbeingMonitorService : Service() {
             packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
         }
         return resolveInfo?.activityInfo?.packageName
+    }
+
+    private fun checkRecentsClosedAndAwayTimeouts(now: Long, currentPkg: String?) {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val destroyedPkgs = recentDestroyedPackages(now)
+
+        for ((key, value) in prefs.all) {
+            if (!key.startsWith("state_v3_") || value !is String) continue
+            val pkg = key.removePrefix("state_v3_")
+            if (pkg == currentPkg) continue
+            val state = try {
+                JSONObject(value)
+            } catch (_: Exception) {
+                continue
+            }
+            val remSec = state.optInt("activeSessionRemainingSec", 0)
+            if (remSec <= 0) continue
+
+            val leftAt = state.optLong("lastLeftSessionMs", 0L)
+            val expiredAway = leftAt > 0L && (now - leftAt) >= SESSION_AWAY_TIMEOUT_MS
+            val destroyed = destroyedPkgs.contains(pkg)
+            if (expiredAway || destroyed) {
+                closeMindfulSessionInPrefs(prefs, pkg)
+                if (activeSessionPkg == pkg) activeSessionPkg = null
+            }
+        }
+    }
+
+    private fun recentDestroyedPackages(now: Long): Set<String> {
+        if (!hasUsageAccess() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return emptySet()
+        }
+        val set = mutableSetOf<String>()
+        try {
+            val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val events = usm.queryEvents(now - 3_000L, now)
+            val ev = UsageEvents.Event()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(ev)
+                if (ev.eventType == UsageEvents.Event.ACTIVITY_DESTROYED &&
+                    !ev.packageName.isNullOrEmpty()
+                ) {
+                    set.add(ev.packageName)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return set
     }
 
     private fun getForegroundPackage(overridePkg: String?): String? {
@@ -323,27 +377,23 @@ class WellbeingMonitorService : Service() {
         return (totalMs / 1000L).toInt()
     }
 
-    private fun isoWeekday(): Int {
-        return when (Calendar.getInstance().get(Calendar.DAY_OF_WEEK)) {
-            Calendar.MONDAY -> 1
-            Calendar.TUESDAY -> 2
-            Calendar.WEDNESDAY -> 3
-            Calendar.THURSDAY -> 4
-            Calendar.FRIDAY -> 5
-            Calendar.SATURDAY -> 6
-            Calendar.SUNDAY -> 7
-            else -> 1
-        }
+    private fun isoWeekday(): Int = when (Calendar.getInstance().get(Calendar.DAY_OF_WEEK)) {
+        Calendar.MONDAY -> 1
+        Calendar.TUESDAY -> 2
+        Calendar.WEDNESDAY -> 3
+        Calendar.THURSDAY -> 4
+        Calendar.FRIDAY -> 5
+        Calendar.SATURDAY -> 6
+        Calendar.SUNDAY -> 7
+        else -> 1
     }
 
-    private fun nextHourTimestampMs(): Long {
-        return Calendar.getInstance().apply {
-            add(Calendar.HOUR_OF_DAY, 1)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-    }
+    private fun nextHourTimestampMs(): Long = Calendar.getInstance().apply {
+        add(Calendar.HOUR_OF_DAY, 1)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
 
     private fun checkForegroundApp(overridePkg: String?) {
         val now = System.currentTimeMillis()
@@ -356,17 +406,19 @@ class WellbeingMonitorService : Service() {
             lastTickMs = now
         }
 
-        val pkg = getForegroundPackage(overridePkg) ?: return
+        val pkg = getForegroundPackage(overridePkg)
         val prevPkg = lastForegroundPkg
         if (prevPkg != null && prevPkg != pkg && prevPkg != packageName) {
             recordLeftForeground(prevPkg, now)
         }
 
+        checkRecentsClosedAndAwayTimeouts(now, pkg)
+
+        if (pkg == null) return
+
         val launcherPkg = defaultLauncherPackage()
         if (pkg == packageName || pkg == "com.android.systemui" || pkg == launcherPkg) {
-            if (activeSessionPkg != null && pkg != activeSessionPkg) {
-                pauseActiveSessionIndicator()
-            }
+            hideForegroundIndicatorOnly()
             lastForegroundPkg = pkg
             return
         }
@@ -376,6 +428,7 @@ class WellbeingMonitorService : Service() {
         val appName = resolveAppName(prefs, pkg)
 
         if (isFocusLocked) {
+            hideForegroundIndicatorOnly()
             if (now - lastOverlayShownAt >= 1800L) {
                 lastOverlayShownAt = now
                 launchOverlay(
@@ -406,54 +459,8 @@ class WellbeingMonitorService : Service() {
             return
         }
 
-        // Legacy fallback keys if any remain
-        val limitMins = prefs.getInt("limit_$pkg", 0)
-        val pauseEnabled = prefs.getBoolean("pause_$pkg", false)
-        if (limitMins <= 0 && !pauseEnabled) {
-            if (activeSessionPkg == pkg) {
-                clearSessionIndicators()
-            }
-            lastForegroundPkg = pkg
-            return
-        }
-
-        if (now - lastOverlayShownAt < 2000L) {
-            return
-        }
-
-        val today = todayKey()
-        val extUsedToday = prefs.getString("ext_used_$pkg", null) == today
-        val allowExtension = prefs.getBoolean("ext_allow_$pkg", true)
-
-        if (limitMins > 0) {
-            val usedMins = getUsageSecondsInPeriod(pkg, "day") / 60
-            val effectiveLimit = limitMins + if (extUsedToday) 5 else 0
-            if (usedMins >= effectiveLimit) {
-                lastOverlayShownAt = now
-                launchOverlay(
-                    mode = "blocked",
-                    pkg = pkg,
-                    appName = appName,
-                    canExtend = allowExtension && !extUsedToday,
-                    isFocusLock = false,
-                    unlockText = "تفتح غدًا"
-                )
-                lastForegroundPkg = pkg
-                return
-            }
-        }
-
-        val passUntil = prefs.getLong("pass_until_$pkg", 0L)
-        if (pauseEnabled && pkg != prevPkg && now > passUntil) {
-            lastOverlayShownAt = now
-            launchOverlay(
-                mode = "pause",
-                pkg = pkg,
-                appName = appName,
-                canExtend = false,
-                isFocusLock = false
-            )
-        }
+        // No rule on current foreground app -> hide bubble & session notification immediately
+        hideForegroundIndicatorOnly()
         lastForegroundPkg = pkg
     }
 
@@ -477,11 +484,60 @@ class WellbeingMonitorService : Service() {
             return
         }
         obj.put("lastLeftForegroundMs", now)
-        if (obj.optInt("activeSessionRemainingSec", 0) > 0) {
+        if (obj.optInt("activeSessionRemainingSec", 0) > 0 &&
+            obj.optLong("lastLeftSessionMs", 0L) == 0L
+        ) {
             obj.put("lastLeftSessionMs", now)
-            pauseActiveSessionIndicator()
         }
         prefs.edit().putString("state_v3_$pkg", obj.toString()).apply()
+        if (showingIndicatorPkg == pkg) {
+            hideForegroundIndicatorOnly()
+        }
+    }
+
+    private fun closeMindfulSessionInPrefs(
+        prefs: android.content.SharedPreferences,
+        pkg: String
+    ) {
+        val rawState = prefs.getString("state_v3_$pkg", null) ?: return
+        val rawRule = prefs.getString("rule_v3_$pkg", null) ?: return
+        val state = try {
+            JSONObject(rawState)
+        } catch (_: Exception) {
+            return
+        }
+        val rule = try {
+            JSONObject(rawRule)
+        } catch (_: Exception) {
+            return
+        }
+        if (state.optInt("activeSessionRemainingSec", 0) <= 0) return
+
+        val sessionMinutes = rule.optInt("sessionMinutes", 10).coerceAtLeast(1)
+        val sessionsPerDay = rule.optInt("sessionsPerDay", 10).coerceAtLeast(1)
+        val reserved = state.optDouble("activeSessionReserved", 1.0).coerceIn(0.0, 1.0)
+        val elapsed = state.optInt("activeSessionElapsedSec", 0)
+        val halfNormalSec = (sessionMinutes * 60) / 2.0
+        val endedBeforeHalf = elapsed < halfNormalSec
+        val actualCost = if (endedBeforeHalf && reserved >= 1.0) 0.5 else reserved
+        val refund = (reserved - actualCost).coerceIn(0.0, 1.0)
+        val nextUsed = (state.optDouble("sessionsUsedToday", 0.0) - refund)
+            .coerceIn(0.0, sessionsPerDay.toDouble())
+
+        state.put("sessionsUsedToday", nextUsed)
+        state.put("activeSessionRemainingSec", 0)
+        state.put("activeSessionTotalSec", 0)
+        state.put("activeSessionElapsedSec", 0)
+        state.put("lastLeftSessionMs", 0L)
+        state.put("activeSessionReserved", 0.0)
+        prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
+    }
+
+    private fun formatShortRemaining(seconds: Int): String {
+        val mins = ((seconds + 59) / 60).coerceAtLeast(1)
+        val h = mins / 60
+        val m = mins % 60
+        return if (h > 0) "$h س $m د" else "$m د"
     }
 
     private fun evaluateV3Rule(
@@ -499,7 +555,7 @@ class WellbeingMonitorService : Service() {
             return
         }
         if (!rule.optBoolean("enabled", true)) {
-            if (activeSessionPkg == pkg) clearSessionIndicators()
+            hideForegroundIndicatorOnly()
             return
         }
 
@@ -514,7 +570,7 @@ class WellbeingMonitorService : Service() {
                 }
             }
             if (!dayActive) {
-                if (activeSessionPkg == pkg) clearSessionIndicators()
+                hideForegroundIndicatorOnly()
                 return
             }
         }
@@ -530,7 +586,6 @@ class WellbeingMonitorService : Service() {
         val newlyEntered = pkg != prevPkg
         when (method) {
             "useLimit" -> {
-                if (activeSessionPkg == pkg) clearSessionIndicators()
                 val period = rule.optString("period", "day")
                 val pKey = if (period == "hour") "hour:${hourKey()}" else "day:${todayKey()}"
                 if (state.optString("periodKey", "") != pKey) {
@@ -544,7 +599,7 @@ class WellbeingMonitorService : Service() {
                 state.put("usedSecondsInPeriod", usedSecs)
 
                 val allowedSecs = rule.optInt("allowedMinutes", 30).coerceAtLeast(1) * 60
-                val remainingSecs = allowedSecs - usedSecs
+                val remainingSecs = (allowedSecs - usedSecs).coerceAtLeast(0)
 
                 if (remainingSecs in 1..60 && !state.optBoolean("warn60Sent", false)) {
                     state.put("warn60Sent", true)
@@ -552,24 +607,37 @@ class WellbeingMonitorService : Service() {
                 }
                 prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
 
-                if (remainingSecs <= 0 && now - lastOverlayShownAt >= 1500L) {
-                    lastOverlayShownAt = now
-                    val unlockAt = if (period == "hour") nextHourTimestampMs() else 0L
-                    val unlockText = if (period == "hour") "تفتح عند رأس الساعة" else "تفتح غدًا"
-                    launchOverlay(
-                        mode = "blocked",
+                if (remainingSecs <= 0) {
+                    hideForegroundIndicatorOnly()
+                    if (now - lastOverlayShownAt >= 1500L) {
+                        lastOverlayShownAt = now
+                        val unlockAt = if (period == "hour") nextHourTimestampMs() else 0L
+                        val unlockText = if (period == "hour") "تفتح عند رأس الساعة" else "تفتح غدًا"
+                        launchOverlay(
+                            mode = "blocked",
+                            pkg = pkg,
+                            appName = appName,
+                            canExtend = false,
+                            isFocusLock = false,
+                            unlockText = unlockText,
+                            unlockAtMs = unlockAt
+                        )
+                    }
+                } else {
+                    val periodLabel = if (period == "hour") "هذه الساعة" else "اليوم"
+                    showForegroundIndicator(
                         pkg = pkg,
                         appName = appName,
-                        canExtend = false,
-                        isFocusLock = false,
-                        unlockText = unlockText,
-                        unlockAtMs = unlockAt
+                        method = "useLimit",
+                        remainingSec = remainingSecs,
+                        totalSec = allowedSecs,
+                        primaryLabel = "متبقي ${formatShortRemaining(remainingSecs)} $periodLabel",
+                        secondaryLabel = appName
                     )
                 }
             }
 
             "launchCount" -> {
-                if (activeSessionPkg == pkg) clearSessionIndicators()
                 val period = rule.optString("period", "day")
                 val pKey = if (period == "hour") "hour:${hourKey()}" else "day:${todayKey()}"
                 if (state.optString("periodKey", "") != pKey) {
@@ -586,24 +654,40 @@ class WellbeingMonitorService : Service() {
                 prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
 
                 val allowedLaunches = rule.optInt("allowedLaunches", 5).coerceAtLeast(1)
-                if (launches > allowedLaunches && now - lastOverlayShownAt >= 1500L) {
-                    lastOverlayShownAt = now
-                    val unlockAt = if (period == "hour") nextHourTimestampMs() else 0L
-                    val unlockText = if (period == "hour") "تفتح عند رأس الساعة" else "تفتح غدًا"
-                    launchOverlay(
-                        mode = "blocked",
+                if (launches > allowedLaunches) {
+                    hideForegroundIndicatorOnly()
+                    if (now - lastOverlayShownAt >= 1500L) {
+                        lastOverlayShownAt = now
+                        val unlockAt = if (period == "hour") nextHourTimestampMs() else 0L
+                        val unlockText = if (period == "hour") "تفتح عند رأس الساعة" else "تفتح غدًا"
+                        launchOverlay(
+                            mode = "blocked",
+                            pkg = pkg,
+                            appName = appName,
+                            canExtend = false,
+                            isFocusLock = false,
+                            unlockText = unlockText,
+                            unlockAtMs = unlockAt
+                        )
+                    }
+                } else {
+                    val periodLabel = if (period == "hour") "هذه الساعة" else "اليوم"
+                    val leftCount = (allowedLaunches - launches).coerceAtLeast(0)
+                    showForegroundIndicator(
                         pkg = pkg,
                         appName = appName,
-                        canExtend = false,
-                        isFocusLock = false,
-                        unlockText = unlockText,
-                        unlockAtMs = unlockAt
+                        method = "launchCount",
+                        remainingSec = 0,
+                        totalSec = 1,
+                        primaryLabel = "الفتحة $launches من $allowedLaunches $periodLabel",
+                        secondaryLabel = "تبقّت $leftCount فتحات",
+                        launchUsed = launches,
+                        launchAllowed = allowedLaunches
                     )
                 }
             }
 
             "waitTimer" -> {
-                if (activeSessionPkg == pkg) clearSessionIndicators()
                 var phase = state.optString("waitPhase", "useWindow")
                 var useSecs = state.optInt("waitUseSeconds", 0)
                 var waitUntil = state.optLong("waitUntilMs", 0L)
@@ -630,16 +714,30 @@ class WellbeingMonitorService : Service() {
                 state.put("waitUntilMs", waitUntil)
                 prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
 
-                if (phase == "waitWindow" && now < waitUntil && now - lastOverlayShownAt >= 1500L) {
-                    lastOverlayShownAt = now
-                    launchOverlay(
-                        mode = "blocked",
+                if (phase == "waitWindow" && now < waitUntil) {
+                    hideForegroundIndicatorOnly()
+                    if (now - lastOverlayShownAt >= 1500L) {
+                        lastOverlayShownAt = now
+                        launchOverlay(
+                            mode = "blocked",
+                            pkg = pkg,
+                            appName = appName,
+                            canExtend = false,
+                            isFocusLock = false,
+                            unlockText = "فترة انتظار قصيرة قبل المتابعة",
+                            unlockAtMs = waitUntil
+                        )
+                    }
+                } else {
+                    val leftSecs = (useLimitSecs - useSecs).coerceAtLeast(0)
+                    showForegroundIndicator(
                         pkg = pkg,
                         appName = appName,
-                        canExtend = false,
-                        isFocusLock = false,
-                        unlockText = "فترة انتظار قصيرة قبل المتابعة",
-                        unlockAtMs = waitUntil
+                        method = "waitTimer",
+                        remainingSec = leftSecs,
+                        totalSec = useLimitSecs,
+                        primaryLabel = "متبقي ${formatShortRemaining(leftSecs)} من الاستخدام",
+                        secondaryLabel = appName
                     )
                 }
             }
@@ -652,42 +750,88 @@ class WellbeingMonitorService : Service() {
                     state.put("activeSessionRemainingSec", 0)
                     state.put("activeSessionTotalSec", 0)
                     state.put("activeSessionElapsedSec", 0)
+                    state.put("activeSessionReserved", 0.0)
+                    state.put("lastLeftSessionMs", 0L)
                 }
 
                 val pauseSecs = rule.optInt("pauseSeconds", 5).coerceAtLeast(1)
                 val sessionMins = rule.optInt("sessionMinutes", 10).coerceAtLeast(1)
                 val sessionsPerDay = rule.optInt("sessionsPerDay", 10).coerceAtLeast(1)
-                val usedSessions = state.optDouble("sessionsUsedToday", 0.0)
                 var activeRem = state.optInt("activeSessionRemainingSec", 0)
 
+                if (activeRem > 0) {
+                    val leftAt = state.optLong("lastLeftSessionMs", 0L)
+                    if (leftAt > 0L && (now - leftAt) >= SESSION_AWAY_TIMEOUT_MS) {
+                        prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
+                        closeMindfulSessionInPrefs(prefs, pkg)
+                        // Re-read state after timeout closure and discard remaining time
+                        val updatedRaw = prefs.getString("state_v3_$pkg", null)
+                        val updatedState = try {
+                            if (updatedRaw != null) JSONObject(updatedRaw) else JSONObject()
+                        } catch (_: Exception) {
+                            JSONObject()
+                        }
+                        activeRem = 0
+                        for (k in updatedState.keys()) state.put(k, updatedState.get(k))
+                    } else {
+                        // Return within SESSION_AWAY_TIMEOUT -> clear away marker and resume
+                        state.put("lastLeftSessionMs", 0L)
+                    }
+                }
+
+                val usedSessions = state.optDouble("sessionsUsedToday", 0.0)
                 if (activeRem > 0) {
                     activeSessionPkg = pkg
                     activeRem = (activeRem - elapsedSec).coerceAtLeast(0)
                     val activeElapsed = state.optInt("activeSessionElapsedSec", 0) + elapsedSec
+                    val totalSec = state.optInt("activeSessionTotalSec", sessionMins * 60).coerceAtLeast(1)
                     state.put("activeSessionRemainingSec", activeRem)
                     state.put("activeSessionElapsedSec", activeElapsed)
                     prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
 
-                    val usedInt = usedSessions.toInt().coerceAtMost(sessionsPerDay)
+                    val remSessions = (sessionsPerDay.toDouble() - usedSessions).coerceAtLeast(0.0)
+                    val remFmt = if (kotlin.math.abs(remSessions - remSessions.toInt()) < 0.05) {
+                        "${remSessions.toInt()}"
+                    } else {
+                        String.format(Locale.US, "%.1f", remSessions)
+                    }
+
                     if (activeRem > 0) {
-                        updateActiveSessionIndicator(
+                        val halfNormalSec = (sessionMins * 60) / 2.0
+                        val hintText = if (activeElapsed < halfNormalSec) {
+                            "الإنهاء الآن يُحتسب نصف جلسة"
+                        } else {
+                            "الإنهاء الآن يُحتسب جلسة كاملة"
+                        }
+                        showForegroundIndicator(
                             pkg = pkg,
                             appName = appName,
+                            method = "mindfulPause",
                             remainingSec = activeRem,
-                            sessionsLabel = "$usedInt/$sessionsPerDay"
+                            totalSec = totalSec,
+                            primaryLabel = "متبقي $remFmt من $sessionsPerDay",
+                            secondaryLabel = appName,
+                            hintLabel = hintText
                         )
                         return
                     } else {
-                        clearSessionIndicators()
+                        state.put("activeSessionTotalSec", 0)
+                        state.put("activeSessionElapsedSec", 0)
+                        state.put("activeSessionReserved", 0.0)
+                        prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
+                        activeSessionPkg = null
+                        hideForegroundIndicatorOnly()
                     }
+                } else {
+                    prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
                 }
-
-                prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
 
                 val passUntil = prefs.getLong("pass_until_$pkg", 0L)
                 if (now <= passUntil) return
 
-                if (usedSessions >= sessionsPerDay.toDouble()) {
+                val remainingSessions = (sessionsPerDay.toDouble() - usedSessions).coerceAtLeast(0.0)
+                if (remainingSessions <= 0.0) {
+                    hideForegroundIndicatorOnly()
                     if (now - lastOverlayShownAt >= 1500L) {
                         lastOverlayShownAt = now
                         launchOverlay(
@@ -703,7 +847,9 @@ class WellbeingMonitorService : Service() {
                 }
 
                 if ((newlyEntered || activeRem <= 0) && now - lastOverlayShownAt >= 2000L) {
+                    hideForegroundIndicatorOnly()
                     lastOverlayShownAt = now
+                    val cost = if (remainingSessions < 1.0) remainingSessions else 1.0
                     launchOverlay(
                         mode = "pause",
                         pkg = pkg,
@@ -713,71 +859,57 @@ class WellbeingMonitorService : Service() {
                         pauseSeconds = pauseSecs,
                         sessionMinutes = sessionMins,
                         sessionsPerDay = sessionsPerDay,
-                        sessionsUsed = usedSessions.toInt()
+                        sessionsUsed = usedSessions.toInt(),
+                        sessionCost = cost
                     )
                 }
             }
         }
     }
 
-    private fun updateActiveSessionIndicator(
+    private fun showForegroundIndicator(
         pkg: String,
         appName: String,
+        method: String,
         remainingSec: Int,
-        sessionsLabel: String
+        totalSec: Int,
+        primaryLabel: String,
+        secondaryLabel: String = "",
+        hintLabel: String = "",
+        launchUsed: Int = 0,
+        launchAllowed: Int = 0
     ) {
+        showingIndicatorPkg = pkg
         if (Settings.canDrawOverlays(this)) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.cancel(SESSION_NOTIFICATION_ID)
-            FloatingSessionBubbleService.show(
+            FloatingSessionBubbleService.showForRule(
                 context = this,
                 packageName = pkg,
+                method = method,
                 remainingSec = remainingSec,
-                remainingSessions = sessionsLabel
+                totalSec = totalSec,
+                primaryLabel = primaryLabel,
+                secondaryLabel = secondaryLabel,
+                hintLabel = hintLabel,
+                launchUsed = launchUsed,
+                launchAllowed = launchAllowed
             )
         } else {
             FloatingSessionBubbleService.hide(this)
-            postOngoingSessionNotification(
+            postOngoingIndicatorNotification(
                 pkg = pkg,
                 appName = appName,
+                method = method,
                 remainingSec = remainingSec,
-                sessionsLabel = sessionsLabel,
-                paused = false
+                primaryLabel = primaryLabel,
+                hintLabel = hintLabel
             )
         }
     }
 
-    private fun pauseActiveSessionIndicator() {
-        FloatingSessionBubbleService.hide(this)
-        val pkg = activeSessionPkg ?: return
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString("state_v3_$pkg", null) ?: return
-        val obj = try {
-            JSONObject(raw)
-        } catch (_: Exception) {
-            return
-        }
-        val rem = obj.optInt("activeSessionRemainingSec", 0)
-        if (rem <= 0) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.cancel(SESSION_NOTIFICATION_ID)
-            return
-        }
-        if (!Settings.canDrawOverlays(this)) {
-            val appName = resolveAppName(prefs, pkg)
-            val used = obj.optDouble("sessionsUsedToday", 0.0).toInt()
-            postOngoingSessionNotification(
-                pkg = pkg,
-                appName = appName,
-                remainingSec = rem,
-                sessionsLabel = "$used",
-                paused = true
-            )
-        }
-    }
-
-    private fun clearSessionIndicators() {
-        activeSessionPkg = null
+    private fun hideForegroundIndicatorOnly() {
+        showingIndicatorPkg = null
         FloatingSessionBubbleService.hide(this)
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -786,66 +918,65 @@ class WellbeingMonitorService : Service() {
         }
     }
 
-    private fun endActiveSession(pkg: String) {
+    private fun endActiveSession(pkg: String, goHome: Boolean) {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString("state_v3_$pkg", null)
-        if (raw != null) {
+        closeMindfulSessionInPrefs(prefs, pkg)
+        activeSessionPkg = null
+        hideForegroundIndicatorOnly()
+        if (goHome) {
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
             try {
-                val obj = JSONObject(raw)
-                obj.put("activeSessionRemainingSec", 0)
-                obj.put("activeSessionElapsedSec", 0)
-                prefs.edit().putString("state_v3_$pkg", obj.toString()).apply()
+                startActivity(homeIntent)
             } catch (_: Exception) {
             }
         }
-        clearSessionIndicators()
-        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_HOME)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        try {
-            startActivity(homeIntent)
-        } catch (_: Exception) {
-        }
     }
 
-    private fun postOngoingSessionNotification(
+    private fun postOngoingIndicatorNotification(
         pkg: String,
         appName: String,
+        method: String,
         remainingSec: Int,
-        sessionsLabel: String,
-        paused: Boolean
+        primaryLabel: String,
+        hintLabel: String
     ) {
-        val mins = remainingSec / 60
-        val secs = remainingSec % 60
-        val timeFormatted = String.format(Locale.US, "%02d:%02d", mins, secs)
-
-        val endIntent = Intent(this, WellbeingMonitorService::class.java).apply {
-            action = ACTION_END_SESSION
-            putExtra(EXTRA_SESSION_PKG, pkg)
-        }
-        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
-        val endPi = PendingIntent.getService(this, 9208, endIntent, piFlags)
-
-        val body = if (paused) {
-            "متوقف مؤقتًا ($timeFormatted متبقي)"
+        val timeFormatted = if (remainingSec > 0) {
+            val mins = remainingSec / 60
+            val secs = remainingSec % 60
+            String.format(Locale.US, "%02d:%02d", mins, secs)
         } else {
-            "متبقي $timeFormatted · جلسات اليوم: $sessionsLabel"
+            ""
         }
 
-        val notif = NotificationCompat.Builder(this, SESSION_CHANNEL_ID)
+        val body = buildString {
+            if (timeFormatted.isNotEmpty()) append("$timeFormatted · ")
+            append(primaryLabel)
+            if (hintLabel.isNotBlank()) append(" · $hintLabel")
+        }
+
+        val builder = NotificationCompat.Builder(this, SESSION_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("جلسة $appName")
+            .setContentTitle("ميزان ٣٦٠ · $appName")
             .setContentText(body)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(0, "إنهاء الجلسة", endPi)
-            .build()
+
+        if (method == "mindfulPause") {
+            val endIntent = Intent(this, WellbeingMonitorService::class.java).apply {
+                action = ACTION_END_SESSION
+                putExtra(EXTRA_SESSION_PKG, pkg)
+            }
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val endPi = PendingIntent.getService(this, 9208, endIntent, piFlags)
+            builder.addAction(0, "إنهاء الجلسة", endPi)
+        }
 
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(SESSION_NOTIFICATION_ID, notif)
+        nm.notify(SESSION_NOTIFICATION_ID, builder.build())
     }
 
     private fun showOneMinuteWarning(appName: String) {
@@ -870,6 +1001,7 @@ class WellbeingMonitorService : Service() {
         sessionMinutes: Int = 10,
         sessionsPerDay: Int = 10,
         sessionsUsed: Int = 0,
+        sessionCost: Double = 1.0,
         unlockText: String = "تفتح غدًا",
         unlockAtMs: Long = 0L
     ) {
@@ -888,14 +1020,14 @@ class WellbeingMonitorService : Service() {
             putExtra(WellbeingOverlayActivity.EXTRA_SESSION_MINUTES, sessionMinutes)
             putExtra(WellbeingOverlayActivity.EXTRA_SESSIONS_PER_DAY, sessionsPerDay)
             putExtra(WellbeingOverlayActivity.EXTRA_SESSIONS_USED, sessionsUsed)
+            putExtra(WellbeingOverlayActivity.EXTRA_SESSION_COST, sessionCost)
             putExtra(WellbeingOverlayActivity.EXTRA_UNLOCK_TEXT, unlockText)
             putExtra(WellbeingOverlayActivity.EXTRA_UNLOCK_AT_MS, unlockAtMs)
         }
         try {
             startActivity(intent)
         } catch (_: Exception) {
-            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             val fullPi = PendingIntent.getActivity(this, 9209, intent, piFlags)
             val fallbackNotif = NotificationCompat.Builder(this, WARN_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
@@ -931,10 +1063,10 @@ class WellbeingMonitorService : Service() {
             }
             val session = NotificationChannel(
                 SESSION_CHANNEL_ID,
-                "مؤقت جلسة الاستخدام",
+                "مؤقت حدود التطبيقات",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "مؤقت الجلسة النشطة عند تعذّر عرض الفقاعة العائمة"
+                description = "مؤقت ومؤشر الحد النشط عند تعذّر عرض الفقاعة العائمة"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(monitor)
@@ -947,8 +1079,7 @@ class WellbeingMonitorService : Service() {
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pi = PendingIntent.getActivity(this, 9201, launchIntent, piFlags)
 
         return NotificationCompat.Builder(this, CHANNEL_ID)

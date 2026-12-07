@@ -273,6 +273,31 @@ class StorageService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> applyPendingAlarmActions() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      const channel = MethodChannel('com.calmdaily.mizan/alarms');
+      final raw = await channel.invokeMethod<List<dynamic>>(
+        'consumePendingAlarmActions',
+      );
+      if (raw == null || raw.isEmpty) return;
+      final habits = loadHabits();
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final id = item['habitId']?.toString();
+        final dateStr = item['date']?.toString();
+        final action = item['action']?.toString();
+        if (id == null || id.isEmpty || action != 'done') continue;
+        final date = (dateStr != null ? DateTime.tryParse(dateStr) : null) ??
+            DateTime.now();
+        final idx = habits.indexWhere((h) => h.id == id);
+        if (idx >= 0 && !habits[idx].isCompletedOn(date)) {
+          await toggleHabitForDate(id, date);
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<void> saveHabit(Habit habit) async {
     final list = loadHabits();
     final index = list.indexWhere((h) => h.id == habit.id);

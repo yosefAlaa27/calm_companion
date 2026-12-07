@@ -28,6 +28,7 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "com.calmdaily.mizan/wellbeing"
         private const val FOCUS_CHANNEL = "com.calmdaily.mizan/focus"
         private const val LAUNCHER_ICON_CHANNEL = "com.calmdaily.mizan/launcher_icon"
+        private const val ALARMS_CHANNEL = "com.calmdaily.mizan/alarms"
         private const val PREFS_NAME = "mizan_native_wellbeing"
 
         private val ICON_ALIASES = mapOf(
@@ -156,12 +157,14 @@ class MainActivity : FlutterActivity() {
                     "getUsageStats" -> {
                         val range = call.argument<String>("range") ?: "day"
                         val offset = call.argument<Int>("offset") ?: 0
-                        result.success(queryUsageStatsForRange(range, offset))
+                        val firstWeekday = call.argument<Int>("firstWeekday")
+                        result.success(queryUsageStatsForRange(range, offset, firstWeekday))
                     }
                     "getUsageEvents" -> {
                         val range = call.argument<String>("range") ?: "day"
                         val offset = call.argument<Int>("offset") ?: 0
-                        result.success(queryUsageEventsForRange(range, offset))
+                        val firstWeekday = call.argument<Int>("firstWeekday")
+                        result.success(queryUsageEventsForRange(range, offset, firstWeekday))
                     }
                     "getForegroundApp" -> {
                         result.success(getCurrentForegroundPackage())
@@ -301,6 +304,45 @@ class MainActivity : FlutterActivity() {
                     "setLauncherIcon" -> {
                         val themeKey = call.argument<String>("themeKey") ?: "mizan"
                         result.success(switchLauncherAlias(themeKey))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ALARMS_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "scheduleHabitAlarm" -> {
+                        val args = call.arguments as? Map<*, *>
+                        if (args != null) {
+                            HabitAlarmManager.scheduleHabitAlarm(this, args)
+                        }
+                        result.success(true)
+                    }
+                    "cancelHabitAlarms" -> {
+                        val habitId = call.argument<String>("habitId") ?: ""
+                        if (habitId.isNotEmpty()) {
+                            HabitAlarmManager.cancelHabitAlarms(this, habitId)
+                        }
+                        result.success(true)
+                    }
+                    "scheduleTestAlarm" -> {
+                        val title = call.argument<String>("title") ?: "تجربة منبّه العادة"
+                        val iconKey = call.argument<String>("iconKey") ?: "alarm"
+                        val accentColor = (call.argument<Number>("accentColor")?.toInt())
+                            ?: 0xFF7C6AF2.toInt()
+                        val seconds = (call.argument<Number>("seconds")?.toInt()) ?: 10
+                        val triggerMs = HabitAlarmManager.scheduleTestAlarmInSeconds(
+                            this,
+                            title,
+                            iconKey,
+                            accentColor,
+                            seconds
+                        )
+                        result.success(triggerMs)
+                    }
+                    "consumePendingAlarmActions" -> {
+                        result.success(HabitAlarmManager.consumePendingActions(this))
                     }
                     else -> result.notImplemented()
                 }
@@ -449,7 +491,65 @@ class MainActivity : FlutterActivity() {
         return info?.activityInfo?.packageName
     }
 
-    private fun queryUsageStatsForRange(range: String, offset: Int): Map<String, Any> {
+    private fun calendarDayOfWeekFromIso(isoWeekday: Int): Int = when (isoWeekday) {
+        1 -> Calendar.MONDAY
+        2 -> Calendar.TUESDAY
+        3 -> Calendar.WEDNESDAY
+        4 -> Calendar.THURSDAY
+        5 -> Calendar.FRIDAY
+        6 -> Calendar.SATURDAY
+        7 -> Calendar.SUNDAY
+        else -> Calendar.SUNDAY
+    }
+
+    private fun computeRangeBounds(
+        range: String,
+        offset: Int,
+        firstIsoWeekday: Int?
+    ): Pair<Long, Long> {
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val nowMs = System.currentTimeMillis()
+        val startTime: Long
+        val endTime: Long
+        when (range) {
+            "week" -> {
+                val targetFirstDay = firstIsoWeekday?.let { calendarDayOfWeekFromIso(it) }
+                    ?: cal.firstDayOfWeek
+                while (cal.get(Calendar.DAY_OF_WEEK) != targetFirstDay) {
+                    cal.add(Calendar.DAY_OF_YEAR, -1)
+                }
+                cal.add(Calendar.DAY_OF_YEAR, offset * 7)
+                startTime = cal.timeInMillis
+                cal.add(Calendar.DAY_OF_YEAR, 7)
+                endTime = minOf(cal.timeInMillis, nowMs)
+            }
+            "month" -> {
+                cal.add(Calendar.MONTH, offset)
+                cal.set(Calendar.DAY_OF_MONTH, 1)
+                startTime = cal.timeInMillis
+                cal.add(Calendar.MONTH, 1)
+                endTime = minOf(cal.timeInMillis, nowMs)
+            }
+            else -> {
+                cal.add(Calendar.DAY_OF_YEAR, offset)
+                startTime = cal.timeInMillis
+                cal.add(Calendar.DAY_OF_YEAR, 1)
+                endTime = minOf(cal.timeInMillis, nowMs)
+            }
+        }
+        return Pair(startTime, maxOf(startTime, endTime))
+    }
+
+    private fun queryUsageStatsForRange(
+        range: String,
+        offset: Int,
+        firstIsoWeekday: Int? = null
+    ): Map<String, Any> {
         if (!hasUsageStatsPermission()) {
             return mapOf(
                 "apps" to emptyList<Map<String, Any>>(),
@@ -458,31 +558,7 @@ class MainActivity : FlutterActivity() {
         }
 
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        val cal = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-
-        val startTime: Long
-        val endTime: Long
-
-        when (range) {
-            "week" -> {
-                cal.add(Calendar.DAY_OF_YEAR, offset * 7)
-                cal.set(Calendar.DAY_OF_WEEK, cal.firstDayOfWeek)
-                startTime = cal.timeInMillis
-                cal.add(Calendar.DAY_OF_YEAR, 7)
-                endTime = minOf(cal.timeInMillis, System.currentTimeMillis())
-            }
-            else -> {
-                cal.add(Calendar.DAY_OF_YEAR, offset)
-                startTime = cal.timeInMillis
-                cal.add(Calendar.DAY_OF_YEAR, 1)
-                endTime = minOf(cal.timeInMillis, System.currentTimeMillis())
-            }
-        }
+        val (startTime, endTime) = computeRangeBounds(range, offset, firstIsoWeekday)
 
         if (endTime <= startTime) {
             return mapOf(
@@ -605,57 +681,96 @@ class MainActivity : FlutterActivity() {
         )
     }
 
-    private fun queryUsageEventsForRange(range: String, offset: Int): List<Map<String, Any>> {
+    private fun queryUsageEventsForRange(
+        range: String,
+        offset: Int,
+        firstIsoWeekday: Int? = null
+    ): List<Map<String, Any>> {
         if (!hasUsageStatsPermission()) {
             return emptyList()
         }
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        val cal = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val startTime: Long
-        val endTime: Long
-        when (range) {
-            "week" -> {
-                cal.add(Calendar.DAY_OF_YEAR, offset * 7)
-                cal.set(Calendar.DAY_OF_WEEK, cal.firstDayOfWeek)
-                startTime = cal.timeInMillis
-                cal.add(Calendar.DAY_OF_YEAR, 7)
-                endTime = minOf(cal.timeInMillis, System.currentTimeMillis())
-            }
-            "month" -> {
-                cal.add(Calendar.MONTH, offset)
-                cal.set(Calendar.DAY_OF_MONTH, 1)
-                startTime = cal.timeInMillis
-                cal.add(Calendar.MONTH, 1)
-                endTime = minOf(cal.timeInMillis, System.currentTimeMillis())
-            }
-            else -> {
-                cal.add(Calendar.DAY_OF_YEAR, offset)
-                startTime = cal.timeInMillis
-                cal.add(Calendar.DAY_OF_YEAR, 1)
-                endTime = minOf(cal.timeInMillis, System.currentTimeMillis())
-            }
-        }
+        val (startTime, endTime) = computeRangeBounds(range, offset, firstIsoWeekday)
+        val launcherPkg = resolveDefaultLauncherPackage()
         val events = usm.queryEvents(startTime, endTime)
         val event = UsageEvents.Event()
         val list = mutableListOf<Map<String, Any>>()
+        var activePkg: String? = null
+        var screenOn = true
+
+        fun isExcluded(pkg: String?): Boolean {
+            if (pkg.isNullOrEmpty()) return true
+            if (pkg == packageName || pkg == "com.android.systemui") return true
+            if (launcherPkg != null && pkg == launcherPkg) return true
+            return false
+        }
+
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
-                event.eventType == UsageEvents.Event.ACTIVITY_PAUSED
-            ) {
-                list.add(
-                    mapOf(
-                        "packageName" to event.packageName,
-                        "timestampMs" to event.timeStamp,
-                        "isResumed" to (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED)
-                    )
-                )
+            when (event.eventType) {
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                UsageEvents.Event.KEYGUARD_SHOWN -> {
+                    activePkg?.let {
+                        list.add(
+                            mapOf(
+                                "packageName" to it,
+                                "timestampMs" to event.timeStamp,
+                                "isResumed" to false
+                            )
+                        )
+                    }
+                    activePkg = null
+                    screenOn = false
+                }
+                UsageEvents.Event.SCREEN_INTERACTIVE -> {
+                    screenOn = true
+                }
+                UsageEvents.Event.ACTIVITY_RESUMED -> {
+                    val prevActive = activePkg
+                    if (prevActive != null && prevActive != event.packageName) {
+                        list.add(
+                            mapOf(
+                                "packageName" to prevActive,
+                                "timestampMs" to event.timeStamp,
+                                "isResumed" to false
+                            )
+                        )
+                        activePkg = null
+                    }
+                    if (screenOn && !isExcluded(event.packageName)) {
+                        activePkg = event.packageName
+                        list.add(
+                            mapOf(
+                                "packageName" to event.packageName,
+                                "timestampMs" to event.timeStamp,
+                                "isResumed" to true
+                            )
+                        )
+                    }
+                }
+                UsageEvents.Event.ACTIVITY_PAUSED -> {
+                    if (activePkg == event.packageName) {
+                        list.add(
+                            mapOf(
+                                "packageName" to event.packageName,
+                                "timestampMs" to event.timeStamp,
+                                "isResumed" to false
+                            )
+                        )
+                        activePkg = null
+                    }
+                }
             }
+        }
+        val remainingActive = activePkg
+        if (screenOn && remainingActive != null) {
+            list.add(
+                mapOf(
+                    "packageName" to remainingActive,
+                    "timestampMs" to endTime,
+                    "isResumed" to false
+                )
+            )
         }
         return list
     }

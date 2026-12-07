@@ -10,12 +10,14 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.widget.RemoteViews
+import androidx.annotation.Keep
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@Keep
 class MizanWidgetProvider : AppWidgetProvider() {
 
     companion object {
@@ -32,11 +34,15 @@ class MizanWidgetProvider : AppWidgetProvider() {
         const val EXTRA_ITEM_ACTION = "extra_item_action"
 
         fun getWidgetColorTheme(context: Context): String {
-            val flutterPrefs = context.getSharedPreferences(
-                "FlutterSharedPreferences",
-                Context.MODE_PRIVATE
-            )
-            return flutterPrefs.getString("flutter.widget_color", "black") ?: "black"
+            return try {
+                val flutterPrefs = context.getSharedPreferences(
+                    "FlutterSharedPreferences",
+                    Context.MODE_PRIVATE
+                )
+                flutterPrefs.getString("flutter.widget_color", "black") ?: "black"
+            } catch (_: Exception) {
+                "black"
+            }
         }
 
         fun updateAllWidgets(context: Context) {
@@ -47,7 +53,10 @@ class MizanWidgetProvider : AppWidgetProvider() {
             for (id in ids) {
                 updateAppWidget(context, manager, id)
             }
-            manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_habits_list)
+            try {
+                manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_habits_list)
+            } catch (_: Exception) {
+            }
         }
 
         fun updateAppWidget(
@@ -55,127 +64,143 @@ class MizanWidgetProvider : AppWidgetProvider() {
             appWidgetManager: AppWidgetManager,
             appWidgetId: Int
         ) {
-            val prefs = context.getSharedPreferences(PREFS_WIDGET, Context.MODE_PRIVATE)
-            val selectedPeriod = prefs.getString(KEY_SELECTED_PERIOD, "all") ?: "all"
-            val colorTheme = getWidgetColorTheme(context)
-            val isLight = colorTheme == "lightBlue"
-
             val views = RemoteViews(context.packageName, R.layout.mizan_widget_layout)
+            try {
+                val prefs = context.getSharedPreferences(PREFS_WIDGET, Context.MODE_PRIVATE)
+                val selectedPeriod = prefs.getString(KEY_SELECTED_PERIOD, "all") ?: "all"
+                val colorTheme = getWidgetColorTheme(context)
+                val isLight = colorTheme == "lightBlue"
 
-            val bgRes = when (colorTheme) {
-                "darkBlue" -> R.drawable.widget_bg_dark_blue
-                "lightBlue" -> R.drawable.widget_bg_light_blue
-                else -> R.drawable.widget_bg_black
-            }
-            views.setInt(R.id.widget_root, "setBackgroundResource", bgRes)
+                val bgRes = when (colorTheme) {
+                    "darkBlue" -> R.drawable.widget_bg_dark_blue
+                    "lightBlue" -> R.drawable.widget_bg_light_blue
+                    else -> R.drawable.widget_bg_black
+                }
+                views.setInt(R.id.widget_root, "setBackgroundResource", bgRes)
 
-            val neutralIconColor = if (isLight) {
-                Color.parseColor("#FF0F172A")
-            } else {
-                Color.parseColor("#FFFFFFFF")
-            }
-            val emptyTextColor = if (isLight) {
-                Color.parseColor("#FF475569")
-            } else {
-                Color.parseColor("#FFA1A1AA")
-            }
-            views.setTextColor(R.id.widget_empty_text, emptyTextColor)
+                val activeTint = if (isLight) {
+                    Color.argb(255, 15, 23, 42)
+                } else {
+                    Color.argb(255, 255, 255, 255)
+                }
+                val dimmedTint = if (isLight) {
+                    Color.argb(115, 15, 23, 42)
+                } else {
+                    Color.argb(120, 255, 255, 255)
+                }
+                val refreshTint = if (isLight) {
+                    Color.argb(190, 15, 23, 42)
+                } else {
+                    Color.argb(190, 255, 255, 255)
+                }
+                val emptyTextColor = if (isLight) {
+                    Color.parseColor("#FF475569")
+                } else {
+                    Color.parseColor("#FFA1A1AA")
+                }
+                views.setTextColor(R.id.widget_empty_text, emptyTextColor)
 
-            val pillDrawable = if (isLight) {
-                R.drawable.widget_period_pill_light
-            } else {
-                R.drawable.widget_period_pill_dark
-            }
+                val pillDrawable = if (isLight) {
+                    R.drawable.widget_period_pill_light
+                } else {
+                    R.drawable.widget_period_pill_dark
+                }
 
-            fun stylePeriodIcon(viewId: Int, periodKey: String) {
-                val active = selectedPeriod == periodKey
-                views.setInt(
-                    viewId,
-                    "setBackgroundResource",
-                    if (active) pillDrawable else android.R.color.transparent
+                fun stylePeriodIcon(viewId: Int, periodKey: String) {
+                    val active = selectedPeriod == periodKey
+                    views.setInt(
+                        viewId,
+                        "setBackgroundResource",
+                        if (active) pillDrawable else 0
+                    )
+                    views.setInt(
+                        viewId,
+                        "setColorFilter",
+                        if (active) activeTint else dimmedTint
+                    )
+                }
+
+                stylePeriodIcon(R.id.btn_period_morning, "morning")
+                stylePeriodIcon(R.id.btn_period_afternoon, "afternoon")
+                stylePeriodIcon(R.id.btn_period_evening, "evening")
+
+                views.setInt(R.id.btn_widget_refresh, "setColorFilter", refreshTint)
+
+                views.setOnClickPendingIntent(
+                    R.id.btn_period_morning,
+                    periodPendingIntent(context, "morning", 101)
                 )
-                views.setInt(viewId, "setColorFilter", neutralIconColor)
-                views.setInt(viewId, "setImageAlpha", if (active) 255 else 110)
-            }
+                views.setOnClickPendingIntent(
+                    R.id.btn_period_afternoon,
+                    periodPendingIntent(context, "afternoon", 102)
+                )
+                views.setOnClickPendingIntent(
+                    R.id.btn_period_evening,
+                    periodPendingIntent(context, "evening", 103)
+                )
 
-            stylePeriodIcon(R.id.btn_period_morning, "morning")
-            stylePeriodIcon(R.id.btn_period_afternoon, "afternoon")
-            stylePeriodIcon(R.id.btn_period_evening, "evening")
-
-            views.setInt(R.id.btn_widget_refresh, "setColorFilter", neutralIconColor)
-            views.setInt(R.id.btn_widget_refresh, "setImageAlpha", 185)
-
-            // Wire period clicks
-            views.setOnClickPendingIntent(
-                R.id.btn_period_morning,
-                periodPendingIntent(context, "morning", 101)
-            )
-            views.setOnClickPendingIntent(
-                R.id.btn_period_afternoon,
-                periodPendingIntent(context, "afternoon", 102)
-            )
-            views.setOnClickPendingIntent(
-                R.id.btn_period_evening,
-                periodPendingIntent(context, "evening", 103)
-            )
-
-            // Wire refresh button
-            val refreshIntent = Intent(context, MizanWidgetProvider::class.java).apply {
-                action = ACTION_REFRESH
-            }
-            val refreshPending = PendingIntent.getBroadcast(
-                context,
-                104,
-                refreshIntent,
-                immutableFlags()
-            )
-            views.setOnClickPendingIntent(R.id.btn_widget_refresh, refreshPending)
-
-            // Wire RemoteViewsService for scrollable ListView (unique URI per widget + period)
-            val serviceIntent = Intent(context, MizanWidgetService::class.java).apply {
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-                putExtra(EXTRA_PERIOD, selectedPeriod)
-                data = Uri.parse("mizan://widget/$appWidgetId/$selectedPeriod")
-            }
-            @Suppress("DEPRECATION")
-            views.setRemoteAdapter(R.id.widget_habits_list, serviceIntent)
-            views.setEmptyView(R.id.widget_habits_list, R.id.widget_empty_text)
-
-            // Tapping the empty state opens Mizan
-            val launchIntent = context.packageManager
-                .getLaunchIntentForPackage(context.packageName)
-                ?.apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                val refreshIntent = Intent(context, MizanWidgetProvider::class.java).apply {
+                    action = ACTION_REFRESH
                 }
-                ?: Intent(context, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                val refreshPending = PendingIntent.getBroadcast(
+                    context,
+                    104,
+                    refreshIntent,
+                    immutableFlags()
+                )
+                views.setOnClickPendingIntent(R.id.btn_widget_refresh, refreshPending)
+
+                val serviceIntent = Intent(context, MizanWidgetService::class.java).apply {
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                    putExtra(EXTRA_PERIOD, selectedPeriod)
+                    data = Uri.parse("mizan://widget/$appWidgetId/$selectedPeriod")
                 }
-            val openAppPending = PendingIntent.getActivity(
-                context,
-                106,
-                launchIntent,
-                immutableFlags()
-            )
-            views.setOnClickPendingIntent(R.id.widget_empty_text, openAppPending)
+                @Suppress("DEPRECATION")
+                views.setRemoteAdapter(R.id.widget_habits_list, serviceIntent)
+                views.setEmptyView(R.id.widget_habits_list, R.id.widget_empty_text)
 
-            // PendingIntentTemplate for ListView item clicks (checkbox toggle OR habit title open)
-            val clickTemplate = Intent(context, MizanWidgetProvider::class.java).apply {
-                action = ACTION_WIDGET_ITEM_CLICK
-            }
-            val mutableFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
-            }
-            val templatePending = PendingIntent.getBroadcast(
-                context,
-                105,
-                clickTemplate,
-                mutableFlags
-            )
-            views.setPendingIntentTemplate(R.id.widget_habits_list, templatePending)
+                val launchIntent = context.packageManager
+                    .getLaunchIntentForPackage(context.packageName)
+                    ?.apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                    ?: Intent(context, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                val openAppPending = PendingIntent.getActivity(
+                    context,
+                    106,
+                    launchIntent,
+                    immutableFlags()
+                )
+                views.setOnClickPendingIntent(R.id.widget_empty_text, openAppPending)
 
-            appWidgetManager.updateAppWidget(appWidgetId, views)
+                val clickTemplate = Intent(context, MizanWidgetProvider::class.java).apply {
+                    action = ACTION_WIDGET_ITEM_CLICK
+                }
+                val mutableFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                } else {
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                }
+                val templatePending = PendingIntent.getBroadcast(
+                    context,
+                    105,
+                    clickTemplate,
+                    mutableFlags
+                )
+                views.setPendingIntentTemplate(R.id.widget_habits_list, templatePending)
+            } catch (_: Exception) {
+            }
+
+            try {
+                appWidgetManager.updateAppWidget(appWidgetId, views)
+            } catch (_: Exception) {
+                appWidgetManager.updateAppWidget(
+                    appWidgetId,
+                    RemoteViews(context.packageName, R.layout.mizan_widget_layout)
+                )
+            }
         }
 
         private fun periodPendingIntent(
@@ -206,7 +231,7 @@ class MizanWidgetProvider : AppWidgetProvider() {
             try {
                 val arr = JSONArray(raw)
                 for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
+                    val obj = arr.optJSONObject(i) ?: continue
                     out.add(
                         mapOf(
                             "id" to obj.optString("id"),
@@ -228,7 +253,10 @@ class MizanWidgetProvider : AppWidgetProvider() {
         for (appWidgetId in appWidgetIds) {
             updateAppWidget(context, appWidgetManager, appWidgetId)
         }
-        appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_habits_list)
+        try {
+            appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_habits_list)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -277,7 +305,7 @@ class MizanWidgetProvider : AppWidgetProvider() {
         try {
             val arr = JSONArray(rawSnapshot)
             for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
+                val obj = arr.optJSONObject(i) ?: continue
                 if (obj.optString("id") != habitId) continue
                 val wasDone = obj.optBoolean("done", false)
                 val streak = obj.optInt("streak", 0)
