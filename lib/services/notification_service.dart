@@ -296,9 +296,13 @@ class AndroidNotificationScheduler implements NotificationScheduler {
 
 class NotificationService {
   NotificationService({NotificationScheduler? scheduler})
-      : _scheduler = scheduler ?? _defaultScheduler();
+      : _scheduler = scheduler ?? _defaultScheduler(),
+        _useNativeAlarmChannel = scheduler == null;
 
   static final NotificationService instance = NotificationService();
+
+  static const MethodChannel _alarmsChannel =
+      MethodChannel('com.calmdaily.mizan/alarms');
 
   static const int rollingWindowTarget = 14;
   static const int maxPendingCap = 400;
@@ -306,6 +310,7 @@ class NotificationService {
   static const int focusStayInAppNotificationId = 9002;
 
   final NotificationScheduler _scheduler;
+  final bool _useNativeAlarmChannel;
   bool _initialized = false;
   bool _tzInitialized = false;
 
@@ -505,8 +510,36 @@ class NotificationService {
         await _scheduler
             .cancel(deterministicNotificationId(habitId, suffix: 'w$weekday'));
       }
+      if (_useNativeAlarmChannel && isSupportedAndroid) {
+        try {
+          await _alarmsChannel.invokeMethod('cancelHabitAlarms', {
+            'habitId': habitId,
+          });
+        } catch (e) {
+          debugPrint('Native cancelHabitAlarms error: $e');
+        }
+      }
     } catch (e) {
       debugPrint('Notification cancelHabitReminder error: $e');
+    }
+  }
+
+  Future<void> scheduleTestHabitAlarm({
+    required String title,
+    String iconKey = 'alarm',
+    int accentColor = 0xFF7C6AF2,
+    int seconds = 10,
+  }) async {
+    if (!isSupportedAndroid) return;
+    try {
+      await _alarmsChannel.invokeMethod('scheduleTestAlarm', {
+        'title': title,
+        'iconKey': iconKey,
+        'accentColor': accentColor,
+        'seconds': seconds,
+      });
+    } catch (e) {
+      debugPrint('scheduleTestAlarm error: $e');
     }
   }
 
@@ -519,6 +552,29 @@ class NotificationService {
     final currentNow = now ?? DateTime.now();
     final title = habitNotificationTitle(habit);
     final body = habitNotificationBody();
+
+    if (habit.isFullScreenAlarm && _useNativeAlarmChannel && isSupportedAndroid) {
+      try {
+        await _alarmsChannel.invokeMethod('scheduleHabitAlarm', {
+          'habitId': habit.id,
+          'alarmKey': habit.id,
+          'title': title,
+          'body': body,
+          'iconKey': habit.iconKey,
+          'accentColor': habit.accentColor ?? 0xFF7C6AF2,
+          'hour': habit.alertHour,
+          'minute': habit.alertMinute,
+          'frequencyType': habit.frequencyType.name,
+          'everyXDays': habit.repeatInterval,
+          'targetDateMs': (habit.startDate ?? habit.targetDate).millisecondsSinceEpoch,
+          'specificWeekdays': habit.specificWeekdays,
+          'oneShot': habit.frequencyType == FrequencyType.once,
+        });
+        return;
+      } catch (e) {
+        debugPrint('Native scheduleHabitAlarm fallback: $e');
+      }
+    }
 
     try {
       switch (habit.frequencyType) {

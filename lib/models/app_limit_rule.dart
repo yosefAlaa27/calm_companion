@@ -167,6 +167,7 @@ class AppRuleState {
   final int activeSessionTotalSec;
   final int activeSessionElapsedSec;
   final int lastLeftSessionMs;
+  final double activeSessionReserved;
 
   const AppRuleState({
     this.periodKey = '',
@@ -183,6 +184,7 @@ class AppRuleState {
     this.activeSessionTotalSec = 0,
     this.activeSessionElapsedSec = 0,
     this.lastLeftSessionMs = 0,
+    this.activeSessionReserved = 0.0,
   });
 
   bool get hasActiveSession => activeSessionRemainingSec > 0;
@@ -202,6 +204,7 @@ class AppRuleState {
     int? activeSessionTotalSec,
     int? activeSessionElapsedSec,
     int? lastLeftSessionMs,
+    double? activeSessionReserved,
   }) {
     return AppRuleState(
       periodKey: periodKey ?? this.periodKey,
@@ -221,6 +224,8 @@ class AppRuleState {
       activeSessionElapsedSec:
           activeSessionElapsedSec ?? this.activeSessionElapsedSec,
       lastLeftSessionMs: lastLeftSessionMs ?? this.lastLeftSessionMs,
+      activeSessionReserved:
+          activeSessionReserved ?? this.activeSessionReserved,
     );
   }
 }

@@ -75,6 +75,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     final hasExactAlarm = await widget.wellbeingService.hasExactAlarmPermission();
     final hasAcc = await widget.wellbeingService.hasAccessibilityPermission();
     final rules = widget.wellbeingService.loadLimitRules();
+    widget.wellbeingService.preferredFirstWeekday = _deviceFirstWeekday();
     final rangeRes = await widget.wellbeingService.getUsageForRange(_selectedRange, _dateOffset);
     final buckets = await widget.wellbeingService.getUsageBuckets(_selectedRange, _dateOffset);
     final installed = await widget.wellbeingService.getInstalledApps();
@@ -98,7 +99,14 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     }
   }
 
+  int _deviceFirstWeekday() {
+    if (!mounted) return DateTime.sunday;
+    final idx = MaterialLocalizations.of(context).firstDayOfWeekIndex;
+    return idx == 0 ? DateTime.sunday : idx;
+  }
+
   Future<void> _reloadRange() async {
+    widget.wellbeingService.preferredFirstWeekday = _deviceFirstWeekday();
     final rangeRes = await widget.wellbeingService.getUsageForRange(_selectedRange, _dateOffset);
     final buckets = await widget.wellbeingService.getUsageBuckets(_selectedRange, _dateOffset);
     if (mounted) {
@@ -243,23 +251,70 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     );
   }
 
-  String _formatMinutes(int minutes) {
+  String _formatMinutes(int minutes, {bool isAr = false}) {
     final h = minutes ~/ 60;
     final m = minutes % 60;
-    if (h > 0) return '${h}h ${m}m';
-    return '${m}m';
+    if (isAr) {
+      if (h > 0) return '$h س ${m.toString().padLeft(2, '0')} د';
+      return '$m د';
+    }
+    if (h > 0) return '$h hr ${m.toString().padLeft(2, '0')} min';
+    return '$m min';
+  }
+
+  static const List<String> _enMonths = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+
+  static const List<String> _arMonths = [
+    'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
+    'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
+  ];
+
+  String _formatShortDate(DateTime d, bool isAr) {
+    final m = isAr ? _arMonths[d.month - 1] : _enMonths[d.month - 1];
+    return isAr ? '${d.day} $m' : '$m ${d.day}';
   }
 
   String _rangeDateLabel(AppLocalizations l10n) {
+    final isAr = l10n.locale.languageCode == 'ar';
+    final now = DateTime.now();
+    if (_selectedRange == 'week') {
+      if (_dateOffset == 0) {
+        return isAr ? 'هذا الأسبوع' : 'This Week';
+      }
+      final firstW = _deviceFirstWeekday();
+      var start = DateTime(now.year, now.month, now.day);
+      while (start.weekday != firstW) {
+        start = start.subtract(const Duration(days: 1));
+      }
+      start = start.add(Duration(days: _dateOffset * 7));
+      final end = start.add(const Duration(days: 6));
+      return '${_formatShortDate(start, isAr)} – ${_formatShortDate(end, isAr)}';
+    }
+
     if (_dateOffset == 0) {
-      if (_selectedRange == 'week') return l10n.translate('view_weekly');
-      if (_selectedRange == 'month') return l10n.translate('view_monthly');
-      return l10n.translate('today');
+      return isAr ? 'اليوم' : 'Today';
     }
-    if (_dateOffset == -1 && _selectedRange == 'day') {
-      return l10n.translate('yesterday');
+    if (_dateOffset == -1) {
+      return isAr ? 'أمس' : 'Yesterday';
     }
-    return '${_dateOffset.abs()} ${_selectedRange == 'week' ? 'w' : (_selectedRange == 'month' ? 'mo' : 'd')}';
+    final target = DateTime(now.year, now.month, now.day).add(
+      Duration(days: _dateOffset),
+    );
+    return _formatShortDate(target, isAr);
+  }
+
+  List<String> _weekdayLabels(bool isAr) {
+    const enDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const arDays = ['إثن', 'ثلا', 'أرب', 'خمي', 'جمع', 'سبت', 'أحد'];
+    final firstW = _deviceFirstWeekday();
+    final labels = isAr ? arDays : enDays;
+    return List<String>.generate(7, (i) {
+      final wd = ((firstW - 1 + i) % 7);
+      return labels[wd];
+    });
   }
 
   void _showAppLimitDialog(AppUsageInfo app) {
@@ -910,86 +965,48 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                     ),
                   )
                 else ...[
-                  // Total screen time at top of page (replacing removed sub-tabs)
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(
-                        color: isDark
-                            ? MizanColors.borderDark
-                            : MizanColors.borderLight,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [scheme.primary, scheme.secondary],
-                            ),
-                          ),
-                          child: Icon(
-                            Icons.alarm_rounded,
-                            color: scheme.onPrimary,
-                            size: 24,
+                  // Single rounded pill Period Navigator: < label >
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
+                          borderRadius: BorderRadius.circular(28),
+                          border: Border.all(
+                            color: isDark
+                                ? MizanColors.borderDark
+                                : MizanColors.borderLight,
                           ),
                         ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _formatMinutes(totalMinutes),
-                                style: const TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              Text(
-                                isAr
-                                    ? 'إجمالي وقت الشاشة'
-                                    : 'Total Screen Time',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(
-                        color: isDark
-                            ? MizanColors.borderDark
-                            : MizanColors.borderLight,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            // Single Day / Week selector ("Today" / "This Week")
+                            IconButton(
+                              key: const Key('wellbeing_prev_period_btn'),
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 34,
+                                minHeight: 34,
+                              ),
+                              tooltip: isAr ? 'الفترة السابقة' : 'Previous',
+                              icon: const Icon(Icons.chevron_left_rounded, size: 22),
+                              onPressed: () {
+                                setState(() {
+                                  _dateOffset--;
+                                  _selectedBucketIndex = null;
+                                });
+                                _reloadRange();
+                              },
+                            ),
                             PopupMenuButton<String>(
                               key: const Key('wellbeing_period_selector'),
                               initialValue: _selectedRange,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20),
+                              ),
                               onSelected: (val) {
                                 setState(() {
                                   _selectedRange = val;
@@ -1008,71 +1025,34 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                   child: Text(isAr ? 'أسبوع' : 'Week'),
                                 ),
                               ],
-                              child: Container(
+                              child: Padding(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 10,
                                   vertical: 6,
                                 ),
-                                decoration: BoxDecoration(
-                                  color: scheme.primary.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      _rangeDateLabel(l10n),
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: scheme.primary,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 2),
-                                    Icon(
-                                      Icons.keyboard_arrow_down_rounded,
-                                      size: 16,
-                                      color: scheme.primary,
-                                    ),
-                                  ],
+                                child: Text(
+                                  _rangeDateLabel(l10n),
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 6),
                             IconButton(
+                              key: const Key('wellbeing_next_period_btn'),
                               padding: EdgeInsets.zero,
                               constraints: const BoxConstraints(
-                                minWidth: 28,
-                                minHeight: 28,
-                              ),
-                              tooltip: isAr ? 'الفترة السابقة' : 'Previous',
-                              icon: const Icon(
-                                Icons.chevron_left_rounded,
-                                size: 20,
-                              ),
-                              onPressed: () {
-                                setState(() {
-                                  _dateOffset--;
-                                  _selectedBucketIndex = null;
-                                });
-                                _reloadRange();
-                              },
-                            ),
-                            IconButton(
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                minWidth: 28,
-                                minHeight: 28,
+                                minWidth: 34,
+                                minHeight: 34,
                               ),
                               tooltip: isAr ? 'الفترة التالية' : 'Next',
                               icon: Icon(
                                 Icons.chevron_right_rounded,
-                                size: 20,
+                                size: 22,
                                 color: _dateOffset < 0
                                     ? null
-                                    : (isDark
-                                        ? MizanColors.borderDark
-                                        : MizanColors.borderLight),
+                                    : scheme.outline.withValues(alpha: 0.4),
                               ),
                               onPressed: _dateOffset < 0
                                   ? () {
@@ -1084,32 +1064,99 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                     }
                                   : null,
                             ),
-                            const Spacer(),
-                            IconButton(
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                minWidth: 28,
-                                minHeight: 28,
-                              ),
-                              tooltip: _showBarChart
-                                  ? (isAr ? 'مخطط خطي' : 'Line Chart')
-                                  : (isAr ? 'مخطط أعمدة' : 'Bar Chart'),
-                              icon: Icon(
-                                _showBarChart
-                                    ? Icons.show_chart_rounded
-                                    : Icons.bar_chart_rounded,
-                                size: 19,
-                                color: scheme.primary,
-                              ),
-                              onPressed: () => setState(
-                                () => _showBarChart = !_showBarChart,
-                              ),
-                            ),
                           ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
+                      borderRadius: BorderRadius.circular(26),
+                      border: Border.all(
+                        color: isDark
+                            ? MizanColors.borderDark
+                            : MizanColors.borderLight,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Total screen time block inside chart card, pinned to left side even in RTL
+                        Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 46,
+                                height: 46,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [scheme.primary, scheme.secondary],
+                                  ),
+                                ),
+                                child: Icon(
+                                  Icons.alarm_rounded,
+                                  color: scheme.onPrimary,
+                                  size: 24,
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _formatMinutes(totalMinutes, isAr: isAr),
+                                      style: const TextStyle(
+                                        fontSize: 21,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    Text(
+                                      isAr
+                                          ? 'إجمالي وقت الشاشة'
+                                          : 'Total Screen Time',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                tooltip: _showBarChart
+                                    ? (isAr ? 'مخطط خطي' : 'Line Chart')
+                                    : (isAr ? 'مخطط أعمدة' : 'Bar Chart'),
+                                icon: Icon(
+                                  _showBarChart
+                                      ? Icons.show_chart_rounded
+                                      : Icons.bar_chart_rounded,
+                                  size: 20,
+                                  color: scheme.primary,
+                                ),
+                                onPressed: () => setState(
+                                  () => _showBarChart = !_showBarChart,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                         if (_selectedBucketIndex != null &&
                             _selectedBucketIndex! < _chartBuckets.length) ...[
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
@@ -1117,10 +1164,12 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                             ),
                             decoration: BoxDecoration(
                               color: scheme.primary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
-                              '${(_selectedBucketIndex! ~/ 2).toString().padLeft(2, '0')}:${_selectedBucketIndex!.isOdd ? '30' : '00'} • ${_formatMinutes(_chartBuckets[_selectedBucketIndex!].round())}',
+                              _selectedRange == 'week' && _chartBuckets.length == 7
+                                  ? '${_weekdayLabels(isAr)[_selectedBucketIndex!]} • ${_formatMinutes(_chartBuckets[_selectedBucketIndex!].round(), isAr: isAr)}'
+                                  : '${(_selectedBucketIndex! ~/ 2).toString().padLeft(2, '0')}:${_selectedBucketIndex!.isOdd ? '30' : '00'} • ${_formatMinutes(_chartBuckets[_selectedBucketIndex!].round(), isAr: isAr)}',
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
@@ -1129,95 +1178,132 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                             ),
                           ),
                         ],
-                        const SizedBox(height: 10),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(
-                              child: SizedBox(
-                                height: 136,
-                                child: GestureDetector(
-                                  onTapDown: (details) {
-                                    if (_chartBuckets.isEmpty) return;
-                                    final box = context.findRenderObject()
-                                        as RenderBox?;
-                                    final width = (box?.size.width ?? 280) - 64;
-                                    if (width <= 0) return;
-                                    final idx = ((details.localPosition.dx /
-                                                width) *
-                                            _chartBuckets.length)
-                                        .floor()
-                                        .clamp(0, _chartBuckets.length - 1);
-                                    setState(() => _selectedBucketIndex = idx);
-                                  },
-                                  child: CustomPaint(
-                                    painter: _showBarChart
-                                        ? _HourlyBarChartPainter(
-                                            buckets: _chartBuckets,
-                                            avgValue: avgBucket,
-                                            isDark: isDark,
-                                            primaryColor: scheme.primary,
-                                            accentColor: scheme.secondary,
-                                          )
-                                        : _CatmullRomAreaPainter(
-                                            buckets: _chartBuckets,
-                                            isDark: isDark,
-                                            primaryColor: scheme.primary,
-                                          ),
+                        const SizedBox(height: 12),
+                        Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(
+                                child: SizedBox(
+                                  height: 136,
+                                  child: GestureDetector(
+                                    onTapDown: (details) {
+                                      if (_chartBuckets.isEmpty) return;
+                                      final box = context.findRenderObject()
+                                          as RenderBox?;
+                                      final width = (box?.size.width ?? 280) - 64;
+                                      if (width <= 0) return;
+                                      final idx = ((details.localPosition.dx /
+                                                  width) *
+                                              _chartBuckets.length)
+                                          .floor()
+                                          .clamp(0, _chartBuckets.length - 1);
+                                      setState(() => _selectedBucketIndex = idx);
+                                    },
+                                    child: CustomPaint(
+                                      painter: _showBarChart
+                                          ? _HourlyBarChartPainter(
+                                              buckets: _chartBuckets,
+                                              avgValue: avgBucket,
+                                              isDark: isDark,
+                                              primaryColor: scheme.primary,
+                                              accentColor: scheme.secondary,
+                                            )
+                                          : _CatmullRomAreaPainter(
+                                              buckets: _chartBuckets,
+                                              isDark: isDark,
+                                              primaryColor: scheme.primary,
+                                            ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            SizedBox(
-                              height: 136,
-                              child: Column(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(
-                                    '${(maxBucket / 60).ceil()}h',
-                                    style: TextStyle(
-                                      fontSize: 9.5,
-                                      color: scheme.onSurfaceVariant,
+                              const SizedBox(width: 6),
+                              SizedBox(
+                                height: 136,
+                                child: Column(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      '${math.max(1, (maxBucket / 60).ceil())}h',
+                                      style: TextStyle(
+                                        fontSize: 9.5,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
                                     ),
-                                  ),
-                                  Text(
-                                    '${((maxBucket / 60) / 2).toStringAsFixed(0)}h',
-                                    style: TextStyle(
-                                      fontSize: 9.5,
-                                      color: scheme.onSurfaceVariant,
+                                    Text(
+                                      '${(math.max(1, (maxBucket / 60).ceil()) / 2).toStringAsFixed(0)}h',
+                                      style: TextStyle(
+                                        fontSize: 9.5,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
                                     ),
-                                  ),
-                                  Text(
-                                    '0h',
-                                    style: TextStyle(
-                                      fontSize: 9.5,
-                                      color: scheme.onSurfaceVariant,
+                                    Text(
+                                      '0h',
+                                      style: TextStyle(
+                                        fontSize: 9.5,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 6),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: const [
-                            Text('12 AM', style: TextStyle(fontSize: 9.5)),
-                            Text('04 AM', style: TextStyle(fontSize: 9.5)),
-                            Text('08 AM', style: TextStyle(fontSize: 9.5)),
-                            Text('12 PM', style: TextStyle(fontSize: 9.5)),
-                            Text('04 PM', style: TextStyle(fontSize: 9.5)),
-                            Text('08 PM', style: TextStyle(fontSize: 9.5)),
-                          ],
+                        Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: _selectedRange == 'week' &&
+                                  _chartBuckets.length == 7
+                              ? Padding(
+                                  padding: const EdgeInsets.only(right: 26),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceAround,
+                                    children: _weekdayLabels(isAr)
+                                        .map(
+                                          (d) => Text(
+                                            d,
+                                            style: const TextStyle(
+                                              fontSize: 9.5,
+                                            ),
+                                          ),
+                                        )
+                                        .toList(),
+                                  ),
+                                )
+                              : Padding(
+                                  padding: const EdgeInsets.only(right: 26),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: const [
+                                      Text('12 AM', style: TextStyle(fontSize: 9.5)),
+                                      Text('04 AM', style: TextStyle(fontSize: 9.5)),
+                                      Text('08 AM', style: TextStyle(fontSize: 9.5)),
+                                      Text('12 PM', style: TextStyle(fontSize: 9.5)),
+                                      Text('04 PM', style: TextStyle(fontSize: 9.5)),
+                                      Text('08 PM', style: TextStyle(fontSize: 9.5)),
+                                    ],
+                                  ),
+                                ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 16),
+                  Text(
+                    isAr ? 'نظرة عامة على الاستخدام' : 'Usage Overview',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                 ],
               ],
             ),
@@ -1271,7 +1357,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                     ),
                                     const SizedBox(width: 8),
                                     Text(
-                                      _formatMinutes(app.usedMinutesToday),
+                                      _formatMinutes(app.usedMinutesToday, isAr: isAr),
                                       style: const TextStyle(
                                         fontSize: 12.8,
                                         fontWeight: FontWeight.w700,

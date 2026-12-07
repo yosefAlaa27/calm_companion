@@ -106,7 +106,9 @@ class _MainNavigationShellState extends State<MainNavigationShell>
     }
     NotificationService.instance
         .topUpHabitReminders(widget.storageService.loadHabits());
-    widget.storageService.applyPendingWidgetToggles().then((_) {
+    widget.storageService.applyPendingAlarmActions().then((_) {
+      return widget.storageService.applyPendingWidgetToggles();
+    }).then((_) {
       widget.storageService.syncHomeWidget();
     });
     _scheduleMidnightWidgetRefresh();
@@ -172,6 +174,7 @@ class _MainNavigationShellState extends State<MainNavigationShell>
 
   Future<void> _syncAfterBackgroundResume() async {
     await widget.storageService.reloadFromPrefs();
+    await widget.storageService.applyPendingAlarmActions();
     await widget.storageService.applyPendingWidgetToggles();
     await widget.storageService.syncHomeWidget();
     final habits = widget.storageService.loadHabits();

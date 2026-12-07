@@ -5,8 +5,10 @@ import android.content.Intent
 import android.graphics.Color
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
+import androidx.annotation.Keep
 import org.json.JSONArray
 
+@Keep
 class MizanWidgetService : RemoteViewsService() {
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory {
         return MizanWidgetRemoteViewsFactory(applicationContext)
@@ -43,16 +45,21 @@ private class MizanWidgetRemoteViewsFactory(
         ) ?: "all"
         isLightTheme = MizanWidgetProvider.getWidgetColorTheme(context) == "lightBlue"
 
-        val flutterPrefs = context.getSharedPreferences(
-            "FlutterSharedPreferences",
-            Context.MODE_PRIVATE
-        )
-        val rawSnapshot = flutterPrefs.getString("flutter.widget_snapshot", null) ?: return
+        val rawSnapshot = try {
+            val flutterPrefs = context.getSharedPreferences(
+                "FlutterSharedPreferences",
+                Context.MODE_PRIVATE
+            )
+            flutterPrefs.getString("flutter.widget_snapshot", null)
+        } catch (_: Exception) {
+            null
+        }
+        if (rawSnapshot.isNullOrBlank()) return
 
         try {
             val arr = JSONArray(rawSnapshot)
             for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
+                val obj = arr.optJSONObject(i) ?: continue
                 if (selectedPeriod != "all") {
                     val periods = obj.optJSONArray("periods")
                     val singlePeriod = obj.optString("period", "")

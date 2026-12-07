@@ -23,6 +23,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.json.JSONObject
+import java.util.Locale
 
 class WellbeingOverlayActivity : Activity() {
     companion object {
@@ -37,6 +38,7 @@ class WellbeingOverlayActivity : Activity() {
         const val EXTRA_SESSIONS_USED = "sessionsUsed"
         const val EXTRA_UNLOCK_TEXT = "unlockText"
         const val EXTRA_UNLOCK_AT_MS = "unlockAtMs"
+        const val EXTRA_SESSION_COST = "sessionCost"
     }
 
     private var timer: CountDownTimer? = null
@@ -71,6 +73,7 @@ class WellbeingOverlayActivity : Activity() {
         val sessionMinutes = intent.getIntExtra(EXTRA_SESSION_MINUTES, 10).coerceAtLeast(1)
         val sessionsPerDay = intent.getIntExtra(EXTRA_SESSIONS_PER_DAY, 10).coerceAtLeast(1)
         val sessionsUsed = intent.getIntExtra(EXTRA_SESSIONS_USED, 0).coerceAtLeast(0)
+        val sessionCost = intent.getDoubleExtra(EXTRA_SESSION_COST, 1.0).coerceIn(0.1, 1.0)
         val unlockText = intent.getStringExtra(EXTRA_UNLOCK_TEXT) ?: "تفتح غدًا"
         val unlockAtMs = intent.getLongExtra(EXTRA_UNLOCK_AT_MS, 0L)
 
@@ -93,6 +96,7 @@ class WellbeingOverlayActivity : Activity() {
                 sessionMinutes = sessionMinutes,
                 sessionsPerDay = sessionsPerDay,
                 sessionsUsed = sessionsUsed,
+                sessionCost = sessionCost,
                 px = ::px
             )
         } else {
@@ -268,6 +272,7 @@ class WellbeingOverlayActivity : Activity() {
         sessionMinutes: Int,
         sessionsPerDay: Int,
         sessionsUsed: Int,
+        sessionCost: Double,
         px: (Int) -> Int
     ) {
         val title = TextView(this).apply {
@@ -281,8 +286,11 @@ class WellbeingOverlayActivity : Activity() {
         root.addView(title)
 
         val remainingSessions = (sessionsPerDay - sessionsUsed).coerceAtLeast(0)
+        val effectiveSessionMin = ((sessionMinutes * sessionCost)).let {
+            if (it < 1.0) 1 else it.toInt()
+        }
         val quietSessions = TextView(this).apply {
-            text = "تبقّت $remainingSessions من أصل $sessionsPerDay جلسات اليوم · مدة الجلسة $sessionMinutes د"
+            text = "تبقّت $remainingSessions من أصل $sessionsPerDay جلسات اليوم · مدة الجلسة $effectiveSessionMin د"
             textSize = 13f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
@@ -367,7 +375,8 @@ class WellbeingOverlayActivity : Activity() {
         enterBtn.setOnClickListener {
             startMindfulSessionAndFinish(
                 sessionMinutes = sessionMinutes,
-                sessionsPerDay = sessionsPerDay
+                sessionsPerDay = sessionsPerDay,
+                sessionCost = sessionCost
             )
         }
 
@@ -412,7 +421,11 @@ class WellbeingOverlayActivity : Activity() {
         }.start()
     }
 
-    private fun startMindfulSessionAndFinish(sessionMinutes: Int, sessionsPerDay: Int) {
+    private fun startMindfulSessionAndFinish(
+        sessionMinutes: Int,
+        sessionsPerDay: Int,
+        sessionCost: Double
+    ) {
         val prefs = getSharedPreferences(
             WellbeingMonitorService.PREFS_NAME,
             Context.MODE_PRIVATE
@@ -426,14 +439,15 @@ class WellbeingOverlayActivity : Activity() {
         }
         val prevDate = obj.optString("sessionDateKey", "")
         val used = if (prevDate == today) obj.optDouble("sessionsUsedToday", 0.0) else 0.0
-        val newUsed = used + 1.0
-        val remSec = sessionMinutes * 60
+        val newUsed = used + sessionCost
+        val remSec = (sessionMinutes * 60 * sessionCost).toInt().coerceAtLeast(1)
 
         obj.put("sessionDateKey", today)
         obj.put("sessionsUsedToday", newUsed)
         obj.put("activeSessionRemainingSec", remSec)
         obj.put("activeSessionTotalSec", remSec)
         obj.put("activeSessionElapsedSec", 0)
+        obj.put("activeSessionReserved", sessionCost)
         obj.put("lastLeftSessionMs", 0L)
 
         prefs.edit()
@@ -442,12 +456,20 @@ class WellbeingOverlayActivity : Activity() {
             .apply()
 
         if (Settings.canDrawOverlays(this)) {
-            val usedInt = newUsed.toInt().coerceAtMost(sessionsPerDay)
-            FloatingSessionBubbleService.show(
+            val remaining = (sessionsPerDay.toDouble() - newUsed).coerceAtLeast(0.0)
+            val remFmt = if ((remaining - remaining.toInt()) < 0.05) {
+                "${remaining.toInt()}"
+            } else {
+                String.format(Locale.US, "%.1f", remaining)
+            }
+            FloatingSessionBubbleService.showForRule(
                 context = this,
                 packageName = targetPkg,
+                method = "mindfulPause",
                 remainingSec = remSec,
-                remainingSessions = "$usedInt/$sessionsPerDay"
+                totalSec = remSec,
+                primaryLabel = "متبقي $remFmt من $sessionsPerDay",
+                hintLabel = "الإنهاء الآن يُحتسب نصف جلسة"
             )
         }
         val notifySvc = Intent(this, WellbeingMonitorService::class.java).apply {

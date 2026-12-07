@@ -529,6 +529,8 @@ class WellbeingService {
     ];
   }
 
+  int preferredFirstWeekday = DateTime.sunday;
+
   Future<UsageRangeResult> getUsageForRange(String range, int offset) async {
     final savedLimits = _loadSavedLimits();
     final savedLocks = _loadSavedLocks();
@@ -541,6 +543,7 @@ class WellbeingService {
         final dynamic raw = await _channel.invokeMethod('getUsageStats', {
           'range': range,
           'offset': offset,
+          'firstWeekday': preferredFirstWeekday,
         });
         if (raw is Map) {
           final rawApps = (raw['apps'] as List<dynamic>?) ?? [];
@@ -598,15 +601,20 @@ class WellbeingService {
   }
 
   Future<List<double>> getUsageBuckets(String range, int offset) async {
+    final fallbackLen = range == 'week' ? 7 : 48;
     if (!isAndroidNative) {
-      return List<double>.filled(48, 0.0);
+      return List<double>.filled(fallbackLen, 0.0);
     }
     try {
       final List<dynamic>? raw = await _channel.invokeMethod<List<dynamic>>(
         'getUsageEvents',
-        {'range': range, 'offset': offset},
+        {
+          'range': range,
+          'offset': offset,
+          'firstWeekday': preferredFirstWeekday,
+        },
       );
-      if (raw == null) return List<double>.filled(48, 0.0);
+      if (raw == null) return List<double>.filled(fallbackLen, 0.0);
       final events = raw.map((item) {
         final m = Map<String, dynamic>.from(item as Map);
         return UsageEventRecord(
@@ -617,6 +625,13 @@ class WellbeingService {
           isResumed: m['isResumed'] as bool? ?? false,
         );
       }).toList();
+      if (range == 'week') {
+        return buildWeeklyDayBuckets(
+          events,
+          firstWeekday: preferredFirstWeekday,
+          excludedPackages: loadExcludedPackages(),
+        );
+      }
       return buildBuckets(
         events,
         range,
@@ -624,7 +639,7 @@ class WellbeingService {
       );
     } catch (e) {
       debugPrint('getUsageBuckets error: $e');
-      return List<double>.filled(48, 0.0);
+      return List<double>.filled(fallbackLen, 0.0);
     }
   }
 
