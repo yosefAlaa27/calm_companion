@@ -49,7 +49,7 @@ class WellbeingMonitorService : Service() {
         const val EXTRA_SESSION_PKG = "sessionPackage"
 
         private const val POLL_INTERVAL_MS = 500L
-        const val SESSION_AWAY_TIMEOUT_MS = 10 * 60 * 1000L
+        const val SESSION_AWAY_TIMEOUT_MS = 30 * 60 * 1000L
 
         fun hasAnyActiveRules(context: Context): Boolean {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -263,9 +263,8 @@ class WellbeingMonitorService : Service() {
         return resolveInfo?.activityInfo?.packageName
     }
 
-    private fun checkRecentsClosedAndAwayTimeouts(now: Long, currentPkg: String?) {
+    private fun checkAwayTimeouts(now: Long, currentPkg: String?) {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val destroyedPkgs = recentDestroyedPackages(now)
 
         for ((key, value) in prefs.all) {
             if (!key.startsWith("state_v3_") || value !is String) continue
@@ -280,35 +279,11 @@ class WellbeingMonitorService : Service() {
             if (remSec <= 0) continue
 
             val leftAt = state.optLong("lastLeftSessionMs", 0L)
-            val expiredAway = leftAt > 0L && (now - leftAt) >= SESSION_AWAY_TIMEOUT_MS
-            val destroyed = destroyedPkgs.contains(pkg)
-            if (expiredAway || destroyed) {
+            if (leftAt > 0L && (now - leftAt) >= SESSION_AWAY_TIMEOUT_MS) {
                 closeMindfulSessionInPrefs(prefs, pkg)
                 if (activeSessionPkg == pkg) activeSessionPkg = null
             }
         }
-    }
-
-    private fun recentDestroyedPackages(now: Long): Set<String> {
-        if (!hasUsageAccess() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return emptySet()
-        }
-        val set = mutableSetOf<String>()
-        try {
-            val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-            val events = usm.queryEvents(now - 3_000L, now)
-            val ev = UsageEvents.Event()
-            while (events.hasNextEvent()) {
-                events.getNextEvent(ev)
-                if (ev.eventType == UsageEvents.Event.ACTIVITY_DESTROYED &&
-                    !ev.packageName.isNullOrEmpty()
-                ) {
-                    set.add(ev.packageName)
-                }
-            }
-        } catch (_: Exception) {
-        }
-        return set
     }
 
     private fun getForegroundPackage(overridePkg: String?): String? {
@@ -412,7 +387,7 @@ class WellbeingMonitorService : Service() {
             recordLeftForeground(prevPkg, now)
         }
 
-        checkRecentsClosedAndAwayTimeouts(now, pkg)
+        checkAwayTimeouts(now, pkg)
 
         if (pkg == null) return
 

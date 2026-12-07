@@ -53,8 +53,8 @@ class RuleDecision {
 /// Pure, testable rule evaluation engine for Digital Wellbeing Limits.
 class LimitRuleEngine {
   static const int launchDebounceMs = 10 * 1000;
-  static const Duration sessionAwayTimeout = Duration(minutes: 10);
-  static const int sessionAwayTimeoutMs = 10 * 60 * 1000;
+  static const Duration sessionAwayTimeout = Duration(minutes: 30);
+  static const int sessionAwayTimeoutMs = 30 * 60 * 1000;
   static const int limitWarningLeadSeconds = 60;
 
   static String dayKey(DateTime dt) =>
