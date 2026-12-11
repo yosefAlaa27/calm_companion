@@ -42,6 +42,7 @@ class WellbeingOverlayActivity : Activity() {
         const val EXTRA_UNLOCK_TEXT = "unlockText"
         const val EXTRA_UNLOCK_AT_MS = "unlockAtMs"
         const val EXTRA_SESSION_COST = "sessionCost"
+        const val EXTRA_MOTIVATIONAL_TEXT = "motivationalText"
     }
 
     private var timer: CountDownTimer? = null
@@ -79,6 +80,7 @@ class WellbeingOverlayActivity : Activity() {
         val sessionCost = intent.getDoubleExtra(EXTRA_SESSION_COST, 1.0).coerceIn(0.1, 1.0)
         val unlockText = intent.getStringExtra(EXTRA_UNLOCK_TEXT) ?: "تفتح غدًا"
         val unlockAtMs = intent.getLongExtra(EXTRA_UNLOCK_AT_MS, 0L)
+        val motivationalText = intent.getStringExtra(EXTRA_MOTIVATIONAL_TEXT)?.trim().orEmpty()
 
         val dp = resources.displayMetrics.density
         fun px(v: Int): Int = (v * dp).toInt()
@@ -100,6 +102,7 @@ class WellbeingOverlayActivity : Activity() {
                 sessionsPerDay = sessionsPerDay,
                 sessionsUsed = sessionsUsed,
                 sessionCost = sessionCost,
+                motivationalText = motivationalText,
                 px = ::px
             )
         } else {
@@ -110,6 +113,7 @@ class WellbeingOverlayActivity : Activity() {
                 canExtend = canExtend,
                 unlockText = unlockText,
                 unlockAtMs = unlockAtMs,
+                motivationalText = motivationalText,
                 px = ::px
             )
         }
@@ -124,6 +128,7 @@ class WellbeingOverlayActivity : Activity() {
         canExtend: Boolean,
         unlockText: String,
         unlockAtMs: Long,
+        motivationalText: String,
         px: (Int) -> Int
     ) {
         val iconFrame = FrameLayout(this).apply {
@@ -192,8 +197,29 @@ class WellbeingOverlayActivity : Activity() {
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = px(32) }
+            ).apply { bottomMargin = if (motivationalText.isNotEmpty()) px(18) else px(32) }
         )
+
+        if (motivationalText.isNotEmpty()) {
+            val quoteTv = TextView(this).apply {
+                text = motivationalText
+                textSize = 15.5f
+                setTextColor(Color.parseColor("#CBD5E1"))
+                gravity = Gravity.CENTER
+                setPadding(px(18), px(12), px(18), px(12))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#141926"))
+                    cornerRadius = px(18).toFloat()
+                }
+            }
+            root.addView(
+                quoteTv,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = px(28) }
+            )
+        }
 
         if (!isFocusLock && unlockAtMs > System.currentTimeMillis()) {
             val remaining = unlockAtMs - System.currentTimeMillis()
@@ -276,6 +302,7 @@ class WellbeingOverlayActivity : Activity() {
         sessionsPerDay: Int,
         sessionsUsed: Double,
         sessionCost: Double,
+        motivationalText: String,
         px: (Int) -> Int
     ) {
         val title = TextView(this).apply {
@@ -287,6 +314,17 @@ class WellbeingOverlayActivity : Activity() {
             setPadding(0, 0, 0, px(8))
         }
         root.addView(title)
+
+        if (motivationalText.isNotEmpty()) {
+            val quoteTv = TextView(this).apply {
+                text = motivationalText
+                textSize = 14.5f
+                setTextColor(Color.parseColor("#CBD5E1"))
+                gravity = Gravity.CENTER
+                setPadding(px(14), px(6), px(14), px(10))
+            }
+            root.addView(quoteTv)
+        }
 
         val remainingSessions = (sessionsPerDay.toDouble() - sessionsUsed).coerceAtLeast(0.0)
         val remFormatted = if (kotlin.math.abs(remainingSessions - remainingSessions.toInt()) < 0.05) {

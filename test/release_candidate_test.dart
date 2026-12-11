@@ -184,15 +184,24 @@ void main() {
 
       // Title is "Me" in English
       expect(find.text('Me'), findsOneWidget);
+      // Permissions and Widget Color were removed from Settings
+      expect(find.text('Permissions'), findsNothing);
+      expect(find.text('Widget Color'), findsNothing);
 
-      // Scroll to the App Icon section and tap an icon option
+      // Scroll to the compact App Icon tile, open bottom sheet, and tap an icon option
       final mainScrollable = find.byType(Scrollable).first;
-      final iconFinder = find.byKey(const Key('app_icon_option_auroraViolet'));
+      final iconTileFinder = find.byKey(const Key('appearance_app_icon_tile'));
       await tester.scrollUntilVisible(
-        iconFinder,
+        iconTileFinder,
         300,
         scrollable: mainScrollable,
       );
+      await tester.ensureVisible(iconTileFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(iconTileFinder);
+      await tester.pumpAndSettle();
+
+      final iconFinder = find.byKey(const Key('app_icon_option_auroraViolet'));
       await tester.ensureVisible(iconFinder);
       await tester.pumpAndSettle();
       await tester.tap(iconFinder);
@@ -202,14 +211,21 @@ void main() {
       expect(paletteNotifier.value, MizanPaletteId.mizan);
       expect(storage.loadThemeColorId(), MizanPaletteId.mizan);
 
-      // Scroll to Theme Color section and tap a different color
-      final colorFinder = find.byKey(const Key('theme_color_option_teal'));
-      await tester.scrollUntilVisible(
-        colorFinder,
-        300,
-        scrollable: mainScrollable,
+      // Scroll to compact Theme Color tile, open bottom sheet, and tap a different color
+      final colorTileFinder = find.byKey(const Key('appearance_theme_color_tile'));
+      await Scrollable.ensureVisible(
+        tester.element(colorTileFinder),
+        alignment: 0.5,
       );
-      await tester.ensureVisible(colorFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(colorTileFinder);
+      await tester.pumpAndSettle();
+
+      final colorFinder = find.byKey(const Key('theme_color_option_teal'));
+      await Scrollable.ensureVisible(
+        tester.element(colorFinder),
+        alignment: 0.5,
+      );
       await tester.pumpAndSettle();
       await tester.tap(colorFinder);
       await tester.pumpAndSettle();

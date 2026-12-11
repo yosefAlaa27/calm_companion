@@ -39,10 +39,11 @@ class _WellbeingScreenState extends State<WellbeingScreen>
   bool _hasAccessibilityPerm = false;
   Map<String, AppLimitRule> _rules = {};
 
-  bool _showBarChart = true;
   int? _selectedBucketIndex;
   String _limitsSearchQuery = '';
   bool _limitsOnlyConfigured = false;
+  bool _limitsMultiSelectMode = false;
+  final Set<String> _selectedGroupPackages = {};
 
   @override
   void initState() {
@@ -260,6 +261,34 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     }
     if (h > 0) return '$h hr ${m.toString().padLeft(2, '0')} min';
     return '$m min';
+  }
+
+  String _formatChartDuration(int minutes, {bool isAr = false}) {
+    final h = minutes ~/ 60;
+    final m = minutes % 60;
+    if (isAr) {
+      if (h > 0 && m > 0) return '$h س $m د';
+      if (h > 0) return '$h س';
+      return '$m د';
+    }
+    if (h > 0 && m > 0) return '${h}h ${m}m';
+    if (h > 0) return '${h}h';
+    return '${m}m';
+  }
+
+  String _formatAxisDuration(int minutes) {
+    if (minutes <= 0) return '0';
+    if (minutes < 60) return '${minutes}m';
+    final h = minutes ~/ 60;
+    final m = minutes % 60;
+    return m == 0 ? '${h}h' : '${h}h ${m}m';
+  }
+
+  String _formatHourLabel(int hour, {bool isAr = false}) {
+    final h = hour.clamp(0, 23);
+    final h12 = h % 12 == 0 ? 12 : h % 12;
+    final period = h < 12 ? (isAr ? 'ص' : 'AM') : (isAr ? 'م' : 'PM');
+    return '${h12.toString().padLeft(2, '0')} $period';
   }
 
   static const List<String> _enMonths = [
@@ -965,112 +994,6 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                     ),
                   )
                 else ...[
-                  // Single rounded pill Period Navigator: < label >
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
-                          borderRadius: BorderRadius.circular(28),
-                          border: Border.all(
-                            color: isDark
-                                ? MizanColors.borderDark
-                                : MizanColors.borderLight,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              key: const Key('wellbeing_prev_period_btn'),
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                minWidth: 34,
-                                minHeight: 34,
-                              ),
-                              tooltip: isAr ? 'الفترة السابقة' : 'Previous',
-                              icon: const Icon(Icons.chevron_left_rounded, size: 22),
-                              onPressed: () {
-                                setState(() {
-                                  _dateOffset--;
-                                  _selectedBucketIndex = null;
-                                });
-                                _reloadRange();
-                              },
-                            ),
-                            PopupMenuButton<String>(
-                              key: const Key('wellbeing_period_selector'),
-                              initialValue: _selectedRange,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              onSelected: (val) {
-                                setState(() {
-                                  _selectedRange = val;
-                                  _dateOffset = 0;
-                                  _selectedBucketIndex = null;
-                                });
-                                _reloadRange();
-                              },
-                              itemBuilder: (_) => [
-                                PopupMenuItem(
-                                  value: 'day',
-                                  child: Text(isAr ? 'يوم' : 'Day'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'week',
-                                  child: Text(isAr ? 'أسبوع' : 'Week'),
-                                ),
-                              ],
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                child: Text(
-                                  _rangeDateLabel(l10n),
-                                  style: const TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              key: const Key('wellbeing_next_period_btn'),
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                minWidth: 34,
-                                minHeight: 34,
-                              ),
-                              tooltip: isAr ? 'الفترة التالية' : 'Next',
-                              icon: Icon(
-                                Icons.chevron_right_rounded,
-                                size: 22,
-                                color: _dateOffset < 0
-                                    ? null
-                                    : scheme.outline.withValues(alpha: 0.4),
-                              ),
-                              onPressed: _dateOffset < 0
-                                  ? () {
-                                      setState(() {
-                                        _dateOffset++;
-                                        _selectedBucketIndex = null;
-                                      });
-                                      _reloadRange();
-                                    }
-                                  : null,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
@@ -1085,14 +1008,14 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Total screen time block inside chart card, pinned to left side even in RTL
+                        // Total screen time (left) + Period Navigator < label > (top-right)
                         Directionality(
                           textDirection: TextDirection.ltr,
                           child: Row(
                             children: [
                               Container(
-                                width: 46,
-                                height: 46,
+                                width: 44,
+                                height: 44,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   gradient: LinearGradient(
@@ -1104,18 +1027,20 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                 child: Icon(
                                   Icons.alarm_rounded,
                                   color: scheme.onPrimary,
-                                  size: 24,
+                                  size: 22,
                                 ),
                               ),
-                              const SizedBox(width: 14),
+                              const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
                                       _formatMinutes(totalMinutes, isAr: isAr),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
-                                        fontSize: 21,
+                                        fontSize: 20,
                                         fontWeight: FontWeight.w800,
                                       ),
                                     ),
@@ -1123,32 +1048,123 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                       isAr
                                           ? 'إجمالي وقت الشاشة'
                                           : 'Total Screen Time',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 12,
+                                        fontSize: 11.5,
                                         color: scheme.onSurfaceVariant,
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
-                              IconButton(
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(
-                                  minWidth: 32,
-                                  minHeight: 32,
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 2,
+                                  vertical: 1,
                                 ),
-                                tooltip: _showBarChart
-                                    ? (isAr ? 'مخطط خطي' : 'Line Chart')
-                                    : (isAr ? 'مخطط أعمدة' : 'Bar Chart'),
-                                icon: Icon(
-                                  _showBarChart
-                                      ? Icons.show_chart_rounded
-                                      : Icons.bar_chart_rounded,
-                                  size: 20,
-                                  color: scheme.primary,
+                                decoration: BoxDecoration(
+                                  color: scheme.surfaceContainerHighest
+                                      .withValues(alpha: 0.55),
+                                  borderRadius: BorderRadius.circular(24),
+                                  border: Border.all(
+                                    color: isDark
+                                        ? MizanColors.borderDark
+                                        : MizanColors.borderLight,
+                                  ),
                                 ),
-                                onPressed: () => setState(
-                                  () => _showBarChart = !_showBarChart,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      key: const Key('wellbeing_prev_period_btn'),
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 28,
+                                        minHeight: 28,
+                                      ),
+                                      tooltip:
+                                          isAr ? 'الفترة السابقة' : 'Previous',
+                                      icon: const Icon(
+                                        Icons.chevron_left_rounded,
+                                        size: 20,
+                                      ),
+                                      onPressed: () {
+                                        setState(() {
+                                          _dateOffset--;
+                                          _selectedBucketIndex = null;
+                                        });
+                                        _reloadRange();
+                                      },
+                                    ),
+                                    PopupMenuButton<String>(
+                                      key: const Key(
+                                        'wellbeing_period_selector',
+                                      ),
+                                      initialValue: _selectedRange,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(20),
+                                      ),
+                                      onSelected: (val) {
+                                        setState(() {
+                                          _selectedRange = val;
+                                          _dateOffset = 0;
+                                          _selectedBucketIndex = null;
+                                        });
+                                        _reloadRange();
+                                      },
+                                      itemBuilder: (_) => [
+                                        PopupMenuItem(
+                                          value: 'day',
+                                          child: Text(isAr ? 'يوم' : 'Day'),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'week',
+                                          child: Text(isAr ? 'أسبوع' : 'Week'),
+                                        ),
+                                      ],
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 4,
+                                        ),
+                                        child: Text(
+                                          _rangeDateLabel(l10n),
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      key: const Key('wellbeing_next_period_btn'),
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 28,
+                                        minHeight: 28,
+                                      ),
+                                      tooltip: isAr ? 'الفترة التالية' : 'Next',
+                                      icon: Icon(
+                                        Icons.chevron_right_rounded,
+                                        size: 20,
+                                        color: _dateOffset < 0
+                                            ? null
+                                            : scheme.outline
+                                                .withValues(alpha: 0.4),
+                                      ),
+                                      onPressed: _dateOffset < 0
+                                          ? () {
+                                              setState(() {
+                                                _dateOffset++;
+                                                _selectedBucketIndex = null;
+                                              });
+                                              _reloadRange();
+                                            }
+                                          : null,
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
@@ -1163,15 +1179,16 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                               vertical: 4,
                             ),
                             decoration: BoxDecoration(
-                              color: scheme.primary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(10),
+                              color: scheme.primary.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(12),
                             ),
                             child: Text(
-                              _selectedRange == 'week' && _chartBuckets.length == 7
-                                  ? '${_weekdayLabels(isAr)[_selectedBucketIndex!]} • ${_formatMinutes(_chartBuckets[_selectedBucketIndex!].round(), isAr: isAr)}'
-                                  : '${(_selectedBucketIndex! ~/ 2).toString().padLeft(2, '0')}:${_selectedBucketIndex!.isOdd ? '30' : '00'} • ${_formatMinutes(_chartBuckets[_selectedBucketIndex!].round(), isAr: isAr)}',
+                              _selectedRange == 'week' &&
+                                      _chartBuckets.length == 7
+                                  ? '${_weekdayLabels(isAr)[_selectedBucketIndex!]} · ${_formatChartDuration(_chartBuckets[_selectedBucketIndex!].round(), isAr: isAr)}'
+                                  : '${_formatChartDuration(_chartBuckets[_selectedBucketIndex!].round(), isAr: isAr)} · ${_formatHourLabel(_selectedBucketIndex!, isAr: isAr)}',
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: 11.5,
                                 fontWeight: FontWeight.w700,
                                 color: scheme.primary,
                               ),
@@ -1179,80 +1196,116 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                           ),
                         ],
                         const SizedBox(height: 12),
-                        Directionality(
-                          textDirection: TextDirection.ltr,
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Expanded(
-                                child: SizedBox(
-                                  height: 136,
-                                  child: GestureDetector(
-                                    onTapDown: (details) {
-                                      if (_chartBuckets.isEmpty) return;
-                                      final box = context.findRenderObject()
-                                          as RenderBox?;
-                                      final width = (box?.size.width ?? 280) - 64;
-                                      if (width <= 0) return;
-                                      final idx = ((details.localPosition.dx /
-                                                  width) *
-                                              _chartBuckets.length)
-                                          .floor()
-                                          .clamp(0, _chartBuckets.length - 1);
-                                      setState(() => _selectedBucketIndex = idx);
-                                    },
-                                    child: CustomPaint(
-                                      painter: _showBarChart
-                                          ? _HourlyBarChartPainter(
-                                              buckets: _chartBuckets,
-                                              avgValue: avgBucket,
-                                              isDark: isDark,
-                                              primaryColor: scheme.primary,
-                                              accentColor: scheme.secondary,
-                                            )
-                                          : _CatmullRomAreaPainter(
-                                              buckets: _chartBuckets,
-                                              isDark: isDark,
-                                              primaryColor: scheme.primary,
+                        Builder(
+                          builder: (context) {
+                            final isWeek = _selectedRange == 'week' &&
+                                _chartBuckets.length == 7;
+                            final scaleMaxMins = isWeek
+                                ? math.max(
+                                    60.0,
+                                    ((maxBucket / 60).ceil()) * 60.0,
+                                  )
+                                : 60.0;
+                            final topLabel =
+                                _formatAxisDuration(scaleMaxMins.round());
+                            final midLabel = _formatAxisDuration(
+                              (scaleMaxMins / 2).round(),
+                            );
+                            return Directionality(
+                              textDirection: TextDirection.ltr,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Expanded(
+                                    child: SizedBox(
+                                      height: 136,
+                                      child: LayoutBuilder(
+                                        builder: (ctx, constraints) {
+                                          void selectAt(double dx) {
+                                            if (_chartBuckets.isEmpty ||
+                                                constraints.maxWidth <= 0) {
+                                              return;
+                                            }
+                                            final idx = ((dx /
+                                                        constraints.maxWidth) *
+                                                    _chartBuckets.length)
+                                                .floor()
+                                                .clamp(
+                                                  0,
+                                                  _chartBuckets.length - 1,
+                                                );
+                                            if (_selectedBucketIndex != idx) {
+                                              setState(
+                                                () =>
+                                                    _selectedBucketIndex = idx,
+                                              );
+                                            }
+                                          }
+
+                                          return GestureDetector(
+                                            behavior: HitTestBehavior.opaque,
+                                            onTapDown: (d) =>
+                                                selectAt(d.localPosition.dx),
+                                            onHorizontalDragUpdate: (d) =>
+                                                selectAt(d.localPosition.dx),
+                                            child: CustomPaint(
+                                              size: Size(
+                                                constraints.maxWidth,
+                                                136,
+                                              ),
+                                              painter: _HourlyBarChartPainter(
+                                                buckets: _chartBuckets,
+                                                maxValue: scaleMaxMins,
+                                                avgValue: avgBucket,
+                                                selectedIndex:
+                                                    _selectedBucketIndex,
+                                                isDark: isDark,
+                                                primaryColor: scheme.primary,
+                                                accentColor: scheme.secondary,
+                                              ),
                                             ),
+                                          );
+                                        },
+                                      ),
                                     ),
                                   ),
-                                ),
+                                  const SizedBox(width: 8),
+                                  SizedBox(
+                                    height: 136,
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        Text(
+                                          topLabel,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                        Text(
+                                          midLabel,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                        Text(
+                                          '0',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 6),
-                              SizedBox(
-                                height: 136,
-                                child: Column(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    Text(
-                                      '${math.max(1, (maxBucket / 60).ceil())}h',
-                                      style: TextStyle(
-                                        fontSize: 9.5,
-                                        color: scheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                                    Text(
-                                      '${(math.max(1, (maxBucket / 60).ceil()) / 2).toStringAsFixed(0)}h',
-                                      style: TextStyle(
-                                        fontSize: 9.5,
-                                        color: scheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                                    Text(
-                                      '0h',
-                                      style: TextStyle(
-                                        fontSize: 9.5,
-                                        color: scheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
+                            );
+                          },
                         ),
                         const SizedBox(height: 6),
                         Directionality(
@@ -1617,6 +1670,39 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     );
   }
 
+  Future<void> _openGroupRuleFlow() async {
+    final selectedApps = _installedApps
+        .where((a) => _selectedGroupPackages.contains(a.packageName))
+        .toList();
+    if (selectedApps.length < 2) return;
+    final template = await Navigator.of(context).push<AppLimitRule>(
+      MaterialPageRoute(
+        builder: (_) => LimitRuleFlowScreen(
+          app: selectedApps.first,
+          groupApps: selectedApps,
+        ),
+      ),
+    );
+    if (template == null) return;
+    final hadRulesBefore = _rules.isNotEmpty;
+    for (final app in selectedApps) {
+      await widget.wellbeingService.saveLimitRule(
+        template.copyWith(packageName: app.packageName),
+      );
+    }
+    if (!mounted) return;
+    setState(() {
+      _limitsMultiSelectMode = false;
+      _selectedGroupPackages.clear();
+      _rules = widget.wellbeingService.loadLimitRules();
+    });
+    if (!hadRulesBefore &&
+        widget.wellbeingService.isAndroidNative &&
+        !_hasAccessibilityPerm) {
+      await _showAccessibilityExplanationSheet();
+    }
+  }
+
   IconData _ruleMethodIcon(LimitMethod method) {
     switch (method) {
       case LimitMethod.useLimit:
@@ -1626,6 +1712,10 @@ class _WellbeingScreenState extends State<WellbeingScreen>
         return Icons.hourglass_bottom_rounded;
       case LimitMethod.mindfulPause:
         return Icons.spa_rounded;
+      case LimitMethod.specificIntervals:
+        return Icons.date_range_rounded;
+      case LimitMethod.quickBlock:
+        return Icons.av_timer_rounded;
     }
   }
 
@@ -1717,7 +1807,63 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                         onChanged: (v) => setState(() => _limitsSearchQuery = v),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
+                    InkWell(
+                      key: const Key('limits_multi_select_toggle'),
+                      borderRadius: BorderRadius.circular(26),
+                      onTap: () {
+                        setState(() {
+                          _limitsMultiSelectMode = !_limitsMultiSelectMode;
+                          if (!_limitsMultiSelectMode) {
+                            _selectedGroupPackages.clear();
+                          }
+                        });
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 11,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _limitsMultiSelectMode
+                              ? scheme.primary.withValues(alpha: 0.16)
+                              : scheme.surfaceContainerHighest
+                                  .withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(26),
+                          border: _limitsMultiSelectMode
+                              ? Border.all(color: scheme.primary)
+                              : null,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _limitsMultiSelectMode
+                                  ? Icons.close_rounded
+                                  : Icons.checklist_rounded,
+                              size: 16,
+                              color: _limitsMultiSelectMode
+                                  ? scheme.primary
+                                  : null,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _limitsMultiSelectMode
+                                  ? l10n.translate('limit_multi_cancel')
+                                  : l10n.translate('limit_multi_select'),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: _limitsMultiSelectMode
+                                    ? scheme.primary
+                                    : null,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     PopupMenuButton<bool>(
                       initialValue: _limitsOnlyConfigured,
                       shape: RoundedRectangleBorder(
@@ -1765,6 +1911,29 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                     ),
                   ],
                 ),
+                if (_limitsMultiSelectMode &&
+                    _selectedGroupPackages.length >= 2) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      key: const Key('limits_multi_apply_btn'),
+                      style: FilledButton.styleFrom(
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      icon: const Icon(Icons.layers_rounded, size: 18),
+                      label: Text(
+                        l10n.translate(
+                          'limit_multi_apply',
+                          params: {'count': '${_selectedGroupPackages.length}'},
+                        ),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      onPressed: _openGroupRuleFlow,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1797,15 +1966,32 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                 lockIcon = Icons.lock_rounded;
               }
 
+              final isSelectedForGroup =
+                  _selectedGroupPackages.contains(app.packageName);
+              void toggleGroupSelection() {
+                setState(() {
+                  if (isSelectedForGroup) {
+                    _selectedGroupPackages.remove(app.packageName);
+                  } else {
+                    _selectedGroupPackages.add(app.packageName);
+                  }
+                });
+              }
+
               return Card(
                 margin: const EdgeInsets.only(bottom: 10),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(26),
+                  side: _limitsMultiSelectMode && isSelectedForGroup
+                      ? BorderSide(color: scheme.primary, width: 1.8)
+                      : BorderSide.none,
                 ),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(26),
                   onTap: () {
-                    if (rule == null) {
+                    if (_limitsMultiSelectMode) {
+                      toggleGroupSelection();
+                    } else if (rule == null) {
                       _openCreateOrEditRule(app);
                     } else {
                       _showManageRuleSheet(app, rule);
@@ -1852,7 +2038,9 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                             InkWell(
                               customBorder: const CircleBorder(),
                               onTap: () {
-                                if (rule == null) {
+                                if (_limitsMultiSelectMode) {
+                                  toggleGroupSelection();
+                                } else if (rule == null) {
                                   _openCreateOrEditRule(app);
                                 } else {
                                   _showManageRuleSheet(app, rule);
@@ -1862,10 +2050,27 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                 width: 38,
                                 height: 38,
                                 decoration: BoxDecoration(
-                                  color: lockBg,
+                                  color: _limitsMultiSelectMode
+                                      ? (isSelectedForGroup
+                                          ? scheme.primary
+                                          : scheme.surfaceContainerHighest
+                                              .withValues(alpha: 0.7))
+                                      : lockBg,
                                   shape: BoxShape.circle,
                                 ),
-                                child: Icon(lockIcon, color: lockFg, size: 19),
+                                child: Icon(
+                                  _limitsMultiSelectMode
+                                      ? (isSelectedForGroup
+                                          ? Icons.check_rounded
+                                          : Icons.add_rounded)
+                                      : lockIcon,
+                                  color: _limitsMultiSelectMode
+                                      ? (isSelectedForGroup
+                                          ? scheme.onPrimary
+                                          : scheme.onSurfaceVariant)
+                                      : lockFg,
+                                  size: 19,
+                                ),
                               ),
                             ),
                           ],
@@ -1993,80 +2198,6 @@ class _DurationCounter extends StatelessWidget {
   }
 }
 
-class _CatmullRomAreaPainter extends CustomPainter {
-  final List<double> buckets;
-  final bool isDark;
-  final Color primaryColor;
-
-  _CatmullRomAreaPainter({
-    required this.buckets,
-    required this.isDark,
-    required this.primaryColor,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (buckets.isEmpty) return;
-    final maxVal = math.max(10.0, buckets.reduce(math.max));
-    final count = buckets.length;
-    final dx = size.width / math.max(1, count - 1);
-
-    final pts = <Offset>[];
-    for (int i = 0; i < count; i++) {
-      final y = size.height - ((buckets[i] / maxVal) * (size.height - 10));
-      pts.add(Offset(i * dx, y.clamp(4.0, size.height)));
-    }
-
-    final linePath = Path()..moveTo(pts.first.dx, pts.first.dy);
-    for (int i = 0; i < pts.length - 1; i++) {
-      final p0 = i > 0 ? pts[i - 1] : pts[i];
-      final p1 = pts[i];
-      final p2 = pts[i + 1];
-      final p3 = i + 2 < pts.length ? pts[i + 2] : p2;
-
-      final cp1 = Offset(
-        p1.dx + (p2.dx - p0.dx) / 6.0,
-        (p1.dy + (p2.dy - p0.dy) / 6.0).clamp(0.0, size.height),
-      );
-      final cp2 = Offset(
-        p2.dx - (p3.dx - p1.dx) / 6.0,
-        (p2.dy - (p3.dy - p1.dy) / 6.0).clamp(0.0, size.height),
-      );
-      linePath.cubicTo(cp1.dx, cp1.dy, cp2.dx, cp2.dy, p2.dx, p2.dy);
-    }
-
-    final fillPath = Path.from(linePath)
-      ..lineTo(pts.last.dx, size.height)
-      ..lineTo(pts.first.dx, size.height)
-      ..close();
-
-    final fillPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          primaryColor.withValues(alpha: 0.35),
-          primaryColor.withValues(alpha: 0.02),
-        ],
-      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
-
-    canvas.drawPath(fillPath, fillPaint);
-
-    final strokePaint = Paint()
-      ..color = primaryColor
-      ..strokeWidth = 2.2
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    canvas.drawPath(linePath, strokePaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _CatmullRomAreaPainter oldDelegate) {
-    return oldDelegate.buckets != buckets || oldDelegate.isDark != isDark;
-  }
-}
-
 class _ScreenZenPauseDialog extends StatefulWidget {
   final String appName;
   final int initialSeconds;
@@ -2178,14 +2309,18 @@ class _ScreenZenPauseDialogState extends State<_ScreenZenPauseDialog> {
 
 class _HourlyBarChartPainter extends CustomPainter {
   final List<double> buckets;
+  final double maxValue;
   final double avgValue;
+  final int? selectedIndex;
   final bool isDark;
   final Color primaryColor;
   final Color accentColor;
 
   const _HourlyBarChartPainter({
     required this.buckets,
+    required this.maxValue,
     required this.avgValue,
+    required this.selectedIndex,
     required this.isDark,
     required this.primaryColor,
     required this.accentColor,
@@ -2194,10 +2329,26 @@ class _HourlyBarChartPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (buckets.isEmpty) return;
-    final maxVal = math.max(1.0, buckets.reduce(math.max));
+    final maxVal = math.max(1.0, maxValue);
     final count = buckets.length;
     final step = size.width / count;
-    final barWidth = math.max(2.5, step * 0.58);
+    final barWidth = count <= 7
+        ? math.max(14.0, step * 0.56)
+        : math.max(5.0, step * 0.72);
+
+    if (selectedIndex != null &&
+        selectedIndex! >= 0 &&
+        selectedIndex! < count) {
+      final highlightPaint = Paint()
+        ..color = primaryColor.withValues(alpha: 0.10);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(selectedIndex! * step, 0, step, size.height),
+          const Radius.circular(6),
+        ),
+        highlightPaint,
+      );
+    }
 
     final gridPaint = Paint()
       ..color = (isDark ? Colors.white : Colors.black).withValues(alpha: 0.06)
@@ -2208,13 +2359,14 @@ class _HourlyBarChartPainter extends CustomPainter {
     }
 
     for (var i = 0; i < count; i++) {
-      final val = buckets[i];
+      final val = buckets[i].clamp(0.0, maxVal);
       if (val <= 0) continue;
-      final barHeight = ((val / maxVal) * (size.height - 6)).clamp(3.0, size.height);
+      final barHeight = ((val / maxVal) * size.height).clamp(3.0, size.height);
       final left = i * step + (step - barWidth) / 2;
-      final rect = RRect.fromRectAndRadius(
+      final rect = RRect.fromRectAndCorners(
         Rect.fromLTWH(left, size.height - barHeight, barWidth, barHeight),
-        const Radius.circular(3),
+        topLeft: const Radius.circular(4),
+        topRight: const Radius.circular(4),
       );
       final paint = Paint()
         ..shader = LinearGradient(
@@ -2226,8 +2378,8 @@ class _HourlyBarChartPainter extends CustomPainter {
     }
 
     if (avgValue > 0) {
-      final avgY = size.height -
-          ((avgValue / maxVal) * (size.height - 6)).clamp(3.0, size.height);
+      final avgClamped = avgValue.clamp(0.0, maxVal);
+      final avgY = size.height - ((avgClamped / maxVal) * size.height);
       final dashPaint = Paint()
         ..color = accentColor.withValues(alpha: 0.75)
         ..strokeWidth = 1.2;
@@ -2248,7 +2400,9 @@ class _HourlyBarChartPainter extends CustomPainter {
   @override
   bool shouldRepaint(_HourlyBarChartPainter oldDelegate) =>
       oldDelegate.buckets != buckets ||
+      oldDelegate.maxValue != maxValue ||
       oldDelegate.avgValue != avgValue ||
+      oldDelegate.selectedIndex != selectedIndex ||
       oldDelegate.isDark != isDark ||
       oldDelegate.primaryColor != primaryColor;
 }

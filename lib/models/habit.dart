@@ -52,9 +52,15 @@ DateTime dateOnlyUtc(DateTime d) => DateTime.utc(d.year, d.month, d.day);
 
 /// Pure domain function determining whether [habit] is due on [date].
 bool isHabitDue(Habit habit, DateTime date, {int startOfWeek = 1}) {
+  final target = dateOnlyUtc(date);
+  if (habit.startDate != null && target.isBefore(dateOnlyUtc(habit.startDate!))) {
+    return false;
+  }
+
   switch (habit.frequencyType) {
     case FrequencyType.once:
-      return Habit.formatDateKey(habit.targetDate) == Habit.formatDateKey(date);
+      return Habit.formatDateKey(habit.startDate ?? habit.targetDate) ==
+          Habit.formatDateKey(date);
 
     case FrequencyType.daily:
       return true;
@@ -104,14 +110,16 @@ int calculateHabitStreak(
     return habit.isCompletedOn(today) ? 1 : 0;
   }
 
-  final earliestAnchor = habit.frequencyType == FrequencyType.everyXDays
-      ? dateOnlyUtc(habit.startDate ?? habit.targetDate)
-      : dateOnlyUtc(habit.createdAt).subtract(const Duration(days: 365));
+  final earliestAnchor = habit.startDate != null
+      ? dateOnlyUtc(habit.startDate!)
+      : (habit.frequencyType == FrequencyType.everyXDays
+          ? dateOnlyUtc(habit.targetDate)
+          : dateOnlyUtc(habit.createdAt).subtract(const Duration(days: 365)));
 
   int streak = 0;
   for (int offset = 0; offset < 3650; offset++) {
     final day = today.subtract(Duration(days: offset));
-    if (habit.frequencyType == FrequencyType.everyXDays &&
+    if ((habit.startDate != null || habit.frequencyType == FrequencyType.everyXDays) &&
         day.isBefore(earliestAnchor)) {
       break;
     }
@@ -391,14 +399,30 @@ class Habit {
 
   Habit updateProgress(int delta) => updateProgressForDate(DateTime.now(), delta);
 
-  int get totalCompletions => completedDates.length;
+  int get totalCompletions {
+    if (startDate == null) return completedDates.length;
+    final startUtc = dateOnlyUtc(startDate!);
+    int count = 0;
+    for (final key in completedDates) {
+      final parsed = DateTime.tryParse(key);
+      if (parsed == null) continue;
+      if (dateOnlyUtc(parsed).isBefore(startUtc)) continue;
+      if (isScheduledFor(parsed)) {
+        count++;
+      }
+    }
+    return count;
+  }
 
   double completionRateForMonth(int year, int month) {
+    final now = DateTime.now();
+    if (year > now.year || (year == now.year && month > now.month)) {
+      return 0.0;
+    }
     final daysInMonth = DateTime(year, month + 1, 0).day;
     int scheduledCount = 0;
     int completedCount = 0;
 
-    final now = DateTime.now();
     final maxDay = (year == now.year && month == now.month) ? now.day : daysInMonth;
 
     for (int day = 1; day <= maxDay; day++) {
@@ -530,20 +554,46 @@ class Habit {
           .toList();
     }
 
+    final targetDate = json['targetDate'] != null
+        ? DateTime.tryParse(json['targetDate'] as String) ?? DateTime.now()
+        : DateTime.now();
+    final createdAt = json['createdAt'] != null
+        ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
+        : DateTime.now();
+    final completedDatesList =
+        List<String>.from(json['completedDates'] ?? []);
+
+    DateTime? parsedStartDate = json['startDate'] != null
+        ? DateTime.tryParse(json['startDate'] as String)
+        : null;
+    if (parsedStartDate == null) {
+      if (freq == FrequencyType.once) {
+        parsedStartDate = targetDate;
+      } else {
+        DateTime earliest = dateOnlyUtc(createdAt);
+        for (final key in completedDatesList) {
+          final d = DateTime.tryParse(key);
+          if (d != null) {
+            final dUtc = dateOnlyUtc(d);
+            if (dUtc.isBefore(earliest)) {
+              earliest = dUtc;
+            }
+          }
+        }
+        parsedStartDate = DateTime(earliest.year, earliest.month, earliest.day);
+      }
+    }
+
     return Habit(
       id: json['id'] as String,
       title: json['title'] as String,
-      targetDate: json['targetDate'] != null
-          ? DateTime.tryParse(json['targetDate'] as String) ?? DateTime.now()
-          : DateTime.now(),
+      targetDate: targetDate,
       periods: parsedPeriods,
       frequencyType: freq,
       timesPerWeek: json['timesPerWeek'] as int? ?? 3,
       timesPerMonth: json['timesPerMonth'] as int? ?? 0,
       repeatInterval: ((json['repeatInterval'] as num?)?.toInt() ?? 2).clamp(2, 365),
-      startDate: json['startDate'] != null
-          ? DateTime.tryParse(json['startDate'] as String)
-          : null,
+      startDate: parsedStartDate,
       specificWeekdays: (json['specificWeekdays'] as List<dynamic>?)
               ?.map((e) => (e as num).toInt())
               .toList() ??
@@ -565,14 +615,9 @@ class Habit {
       targetValue: json['targetValue'] as int?,
       unit: json['unit'] as String?,
       dailyProgress: parsedProgress,
-      completedDates: (json['completedDates'] as List<dynamic>?)
-              ?.map((e) => e.toString())
-              .toList() ??
-          [],
+      completedDates: completedDatesList,
       subSteps: parsedSubSteps,
-      createdAt: json['createdAt'] != null
-          ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
-          : DateTime.now(),
+      createdAt: createdAt,
     );
   }
 }

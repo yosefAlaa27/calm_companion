@@ -428,10 +428,11 @@ class _WidgetColorSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final options = [
-      ('black', 'أسود', MizanTokens.widgetBlackBg),
-      ('darkBlue', 'أزرق غامق', MizanTokens.widgetDarkBlueBg),
-      ('lightBlue', 'أزرق فاتح', MizanTokens.widgetLightBlueBg),
+      ('black', l10n.translate('widget_color_black'), MizanTokens.widgetBlackBg),
+      ('darkBlue', l10n.translate('widget_color_dark_blue'), MizanTokens.widgetDarkBlueBg),
+      ('lightBlue', l10n.translate('widget_color_light_blue'), MizanTokens.widgetLightBlueBg),
     ];
 
     return Card(
@@ -440,9 +441,9 @@ class _WidgetColorSelector extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'لون الويدجت',
-              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+            Text(
+              l10n.translate('widget_color_title'),
+              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 10),
             Wrap(
@@ -496,11 +497,6 @@ class _HomeWidgetPreviewCardState extends State<_HomeWidgetPreviewCard> {
       'darkBlue' => MizanTokens.widgetDarkBlueBg,
       'lightBlue' => MizanTokens.widgetLightBlueBg,
       _ => MizanTokens.widgetBlackBg,
-    };
-    final pillColor = switch (colorKey) {
-      'darkBlue' => MizanTokens.widgetDarkBluePill,
-      'lightBlue' => MizanTokens.widgetLightBluePill,
-      _ => MizanTokens.widgetBlackPill,
     };
     final fgColor = isLight ? MizanTokens.widgetLightBlueText : MizanTokens.widgetWhite;
     final activePillBg = fgColor.withValues(alpha: 0.16);
@@ -574,7 +570,7 @@ class _HomeWidgetPreviewCardState extends State<_HomeWidgetPreviewCard> {
               child: habits.isEmpty
                   ? Center(
                       child: Text(
-                        'لا توجد عادات اليوم',
+                        AppLocalizations.of(context).translate('widget_empty_today'),
                         style: TextStyle(
                           fontSize: 11.5,
                           color: fgColor.withValues(alpha: 0.6),
@@ -587,11 +583,6 @@ class _HomeWidgetPreviewCardState extends State<_HomeWidgetPreviewCard> {
                       itemBuilder: (ctx, idx) {
                         final h = habits[idx];
                         final done = h.isCompletedOn(today);
-                        final streak = calculateHabitStreak(
-                          h,
-                          asOf: today,
-                          startOfWeek: startOfWeek,
-                        );
                         return Row(
                           children: [
                             Icon(
@@ -612,25 +603,6 @@ class _HomeWidgetPreviewCardState extends State<_HomeWidgetPreviewCard> {
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
-                                  color: fgColor,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: pillColor,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                '🔥 $streak',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
                                   color: fgColor,
                                 ),
                               ),

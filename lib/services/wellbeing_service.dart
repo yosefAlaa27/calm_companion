@@ -601,7 +601,7 @@ class WellbeingService {
   }
 
   Future<List<double>> getUsageBuckets(String range, int offset) async {
-    final fallbackLen = range == 'week' ? 7 : 48;
+    final fallbackLen = range == 'week' ? 7 : 24;
     if (!isAndroidNative) {
       return List<double>.filled(fallbackLen, 0.0);
     }

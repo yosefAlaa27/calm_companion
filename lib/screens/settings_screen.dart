@@ -10,7 +10,6 @@ import '../theme/tokens.dart';
 import '../widgets/google_sign_in_button.dart';
 import '../widgets/mizan_logo.dart';
 import 'more_customization_screen.dart';
-import 'permissions_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final StorageService storageService;
@@ -45,7 +44,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late bool _customQuoteOnly;
   AuthUser? _authUser;
   bool _authLoading = false;
-  AppIconCategory? _selectedIconCategory;
 
   @override
   void initState() {
@@ -420,34 +418,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
             ),
           ),
-          const SizedBox(height: 10),
-          Card(
-            child: ListTile(
-              leading: Icon(
-                Icons.admin_panel_settings_outlined,
-                color: isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender,
-              ),
-              title: Text(
-                l10n.translate('permissions_title'),
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-              ),
-              subtitle: Text(
-                l10n.translate('permissions_subtitle'),
-                style: TextStyle(
-                  fontSize: 11,
-                  color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
-                ),
-              ),
-              trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const PermissionsScreen(),
-                  ),
-                );
-              },
-            ),
-          ),
           const SizedBox(height: 20),
 
           // Quotes Settings Section
@@ -557,13 +527,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             builder: (context, currentMode, _) {
               final activePaletteId = widget.paletteNotifier?.value ??
                   widget.storageService.loadThemeColorId();
+              final activePalette = MizanTokens.paletteFor(activePaletteId);
+              final activePaletteColors = activePalette.colorsFor(
+                Theme.of(context).brightness,
+              );
               final activeAppIconKey = widget.storageService.loadAppIconKey();
+              final activeIconOpt = AppIconCatalog.all.firstWhere(
+                (e) => e.key == activeAppIconKey,
+                orElse: () => AppIconCatalog.all.first,
+              );
               final isAr = Localizations.localeOf(context).languageCode == 'ar';
-              final filteredIcons = _selectedIconCategory == null
-                  ? AppIconCatalog.all
-                  : AppIconCatalog.all
-                      .where((e) => e.category == _selectedIconCategory)
-                      .toList();
+              final scheme = Theme.of(context).colorScheme;
               return Card(
                 child: Column(
                   children: [
@@ -606,258 +580,67 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       },
                     ),
                     const Divider(height: 1),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            isAr ? 'أيقونة التطبيق' : 'App Icon',
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                ChoiceChip(
-                                  label: Text(isAr ? 'الكل' : 'All'),
-                                  selected: _selectedIconCategory == null,
-                                  onSelected: (_) => setState(
-                                    () => _selectedIconCategory = null,
-                                  ),
-                                ),
-                                ...AppIconCategory.values.map((cat) {
-                                  return Padding(
-                                    padding: const EdgeInsetsDirectional.only(
-                                      start: 6,
-                                    ),
-                                    child: ChoiceChip(
-                                      label: Text(
-                                        isAr ? cat.nameAr : cat.nameEn,
-                                      ),
-                                      selected: _selectedIconCategory == cat,
-                                      onSelected: (_) => setState(
-                                        () => _selectedIconCategory = cat,
-                                      ),
-                                    ),
-                                  );
-                                }),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          SizedBox(
-                            height: 98,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: filteredIcons.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(width: 8),
-                              itemBuilder: (context, index) {
-                                final opt = filteredIcons[index];
-                                final selected = opt.key == activeAppIconKey;
-                                final scheme = Theme.of(context).colorScheme;
-                                final dotColor = opt.gradientColors.length > 1
-                                    ? opt.gradientColors[1]
-                                    : scheme.primary;
-                                return InkWell(
-                                  key: Key('app_icon_option_${opt.key}'),
-                                  borderRadius: BorderRadius.circular(14),
-                                  onTap: () async {
-                                    await widget.storageService
-                                        .saveAppIconKey(opt.key);
-                                    await LauncherIconService.instance
-                                        .syncLauncherIconIfNeeded(opt.key);
-                                    if (mounted) {
-                                      setState(() {});
-                                    }
-                                  },
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 180),
-                                    width: 78,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 8,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: selected
-                                          ? dotColor.withValues(alpha: 0.12)
-                                          : scheme.surfaceContainerHighest
-                                              .withValues(alpha: 0.35),
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(
-                                        color: selected
-                                            ? scheme.primary
-                                            : scheme.outlineVariant
-                                                .withValues(alpha: 0.6),
-                                        width: selected ? 2 : 1,
-                                      ),
-                                    ),
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        MizanLogo(
-                                          size: 34,
-                                          gradientColors: opt.gradientColors,
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          isAr ? opt.nameAr : opt.nameEn,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: selected
-                                                ? FontWeight.w700
-                                                : FontWeight.w500,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Container(
-                                          width: 8,
-                                          height: 8,
-                                          decoration: BoxDecoration(
-                                            color: dotColor,
-                                            shape: BoxShape.circle,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            isAr
-                                ? 'قد يستغرق تحديث أيقونة التطبيق بضع ثوانٍ حسب نوع الهاتف'
-                                : 'Updating the app icon may take a few seconds depending on your device.',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                          ),
-                        ],
+                    ListTile(
+                      key: const Key('appearance_app_icon_tile'),
+                      leading: MizanLogo(
+                        size: 32,
+                        gradientColors: activeIconOpt.gradientColors,
+                      ),
+                      title: Text(
+                        isAr ? 'أيقونة التطبيق' : 'App Icon',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        isAr ? activeIconOpt.nameAr : activeIconOpt.nameEn,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => _showAppIconPickerSheet(
+                        context,
+                        isAr: isAr,
+                        activeAppIconKey: activeAppIconKey,
                       ),
                     ),
                     const Divider(height: 1),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            isAr ? 'لون التطبيق' : 'Theme Color',
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                            ),
+                    ListTile(
+                      key: const Key('appearance_theme_color_tile'),
+                      leading: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: activePaletteColors.primary,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: scheme.outlineVariant.withValues(alpha: 0.7),
+                            width: 1.5,
                           ),
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: MizanTokens.palettes.map((p) {
-                              final selected = p.id == activePaletteId;
-                              final previewColors = p.colorsFor(
-                                Theme.of(context).brightness,
-                              );
-                              return ChoiceChip(
-                                key: Key('theme_color_option_${p.id.name}'),
-                                selected: selected,
-                                avatar: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      width: 10,
-                                      height: 10,
-                                      decoration: BoxDecoration(
-                                        color: previewColors.primary,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 2),
-                                    Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: BoxDecoration(
-                                        color: previewColors.accent,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                label: Text(isAr ? p.nameAr : p.nameEn),
-                                onSelected: (_) async {
-                                  await widget.storageService
-                                      .saveThemeColorId(p.id);
-                                  widget.paletteNotifier?.value = p.id;
-                                  if (mounted) {
-                                    setState(() {});
-                                  }
-                                },
-                              );
-                            }).toList(),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
-                    const Divider(height: 1),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'لون الويدجت',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              ('black', 'أسود', MizanTokens.widgetBlackBg),
-                              ('darkBlue', 'أزرق غامق', MizanTokens.widgetDarkBlueBg),
-                              ('lightBlue', 'أزرق فاتح', MizanTokens.widgetLightBlueBg),
-                            ].map((opt) {
-                              final (key, label, swatch) = opt;
-                              final selected =
-                                  widget.storageService.loadWidgetColor() == key;
-                              return ChoiceChip(
-                                selected: selected,
-                                avatar: Container(
-                                  width: 14,
-                                  height: 14,
-                                  decoration: BoxDecoration(
-                                    color: swatch,
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: Theme.of(context).colorScheme.outline,
-                                    ),
-                                  ),
-                                ),
-                                label: Text(label),
-                                onSelected: (_) async {
-                                  await widget.storageService.saveWidgetColor(key);
-                                  setState(() {});
-                                },
-                              );
-                            }).toList(),
-                          ),
-                        ],
+                      title: Text(
+                        isAr ? 'لون التطبيق' : 'Theme Color',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        isAr ? activePalette.nameAr : activePalette.nameEn,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => _showThemeColorPickerSheet(
+                        context,
+                        isAr: isAr,
+                        activePaletteId: activePaletteId,
                       ),
                     ),
                   ],
@@ -951,6 +734,312 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 24),
         ],
       ),
+    );
+  }
+
+  Future<void> _showAppIconPickerSheet(
+    BuildContext context, {
+    required bool isAr,
+    required String activeAppIconKey,
+  }) async {
+    AppIconCategory? selectedCategory;
+    var currentKey = activeAppIconKey;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheetState) {
+            final scheme = Theme.of(sheetCtx).colorScheme;
+            final filteredIcons = selectedCategory == null
+                ? AppIconCatalog.all
+                : AppIconCatalog.all
+                    .where((e) => e.category == selectedCategory)
+                    .toList();
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: scheme.outlineVariant,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      isAr ? 'أيقونة التطبيق' : 'App Icon',
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ChoiceChip(
+                            label: Text(isAr ? 'الكل' : 'All'),
+                            selected: selectedCategory == null,
+                            onSelected: (_) =>
+                                setSheetState(() => selectedCategory = null),
+                          ),
+                          ...AppIconCategory.values.map((cat) {
+                            return Padding(
+                              padding:
+                                  const EdgeInsetsDirectional.only(start: 6),
+                              child: ChoiceChip(
+                                label: Text(isAr ? cat.nameAr : cat.nameEn),
+                                selected: selectedCategory == cat,
+                                onSelected: (_) =>
+                                    setSheetState(() => selectedCategory = cat),
+                              ),
+                            );
+                          }),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.of(sheetCtx).size.height * 0.45,
+                      ),
+                      child: GridView.builder(
+                        shrinkWrap: true,
+                        itemCount: filteredIcons.length,
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 10,
+                          crossAxisSpacing: 10,
+                          childAspectRatio: 0.92,
+                        ),
+                        itemBuilder: (ctx, index) {
+                          final opt = filteredIcons[index];
+                          final selected = opt.key == currentKey;
+                          final dotColor = opt.gradientColors.length > 1
+                              ? opt.gradientColors[1]
+                              : scheme.primary;
+                          return InkWell(
+                            key: Key('app_icon_option_${opt.key}'),
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () async {
+                              currentKey = opt.key;
+                              await widget.storageService.saveAppIconKey(opt.key);
+                              if (mounted) {
+                                setState(() {});
+                              }
+                              if (sheetCtx.mounted) {
+                                Navigator.of(sheetCtx).pop();
+                              }
+                              await LauncherIconService.instance
+                                  .syncLauncherIconIfNeeded(opt.key);
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? dotColor.withValues(alpha: 0.14)
+                                    : scheme.surfaceContainerHighest
+                                        .withValues(alpha: 0.35),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: selected
+                                      ? scheme.primary
+                                      : scheme.outlineVariant
+                                          .withValues(alpha: 0.6),
+                                  width: selected ? 2 : 1,
+                                ),
+                              ),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  MizanLogo(
+                                    size: 36,
+                                    gradientColors: opt.gradientColors,
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    isAr ? opt.nameAr : opt.nameEn,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: selected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      isAr
+                          ? 'قد يستغرق تحديث أيقونة التطبيق بضع ثوانٍ حسب نوع الهاتف'
+                          : 'Updating the app icon may take a few seconds depending on your device.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _showThemeColorPickerSheet(
+    BuildContext context, {
+    required bool isAr,
+    required MizanPaletteId activePaletteId,
+  }) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        final scheme = Theme.of(sheetCtx).colorScheme;
+        final brightness = Theme.of(sheetCtx).brightness;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: scheme.outlineVariant,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  isAr ? 'لون التطبيق' : 'Theme Color',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: MizanTokens.palettes.length,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: 2.8,
+                  ),
+                  itemBuilder: (ctx, index) {
+                    final p = MizanTokens.palettes[index];
+                    final selected = p.id == activePaletteId;
+                    final previewColors = p.colorsFor(brightness);
+                    return InkWell(
+                      key: Key('theme_color_option_${p.id.name}'),
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: () async {
+                        await widget.storageService.saveThemeColorId(p.id);
+                        widget.paletteNotifier?.value = p.id;
+                        if (mounted) {
+                          setState(() {});
+                        }
+                        if (sheetCtx.mounted) {
+                          Navigator.of(sheetCtx).pop();
+                        }
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? previewColors.primary.withValues(alpha: 0.14)
+                              : scheme.surfaceContainerHighest
+                                  .withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: selected
+                                ? previewColors.primary
+                                : scheme.outlineVariant.withValues(alpha: 0.6),
+                            width: selected ? 2 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 20,
+                              height: 20,
+                              decoration: BoxDecoration(
+                                color: previewColors.primary,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: scheme.outlineVariant
+                                      .withValues(alpha: 0.6),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                isAr ? p.nameAr : p.nameEn,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                            if (selected)
+                              Icon(
+                                Icons.check_rounded,
+                                size: 16,
+                                color: previewColors.primary,
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

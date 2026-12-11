@@ -583,7 +583,6 @@ class MainActivity : FlutterActivity() {
 
         fun isExcludedSystemPkg(pkg: String?): Boolean {
             if (pkg.isNullOrEmpty()) return true
-            if (pkg == packageName) return true
             if (pkg == "com.android.systemui") return true
             if (launcherPkg != null && pkg == launcherPkg) return true
             return false
@@ -700,7 +699,7 @@ class MainActivity : FlutterActivity() {
 
         fun isExcluded(pkg: String?): Boolean {
             if (pkg.isNullOrEmpty()) return true
-            if (pkg == packageName || pkg == "com.android.systemui") return true
+            if (pkg == "com.android.systemui") return true
             if (launcherPkg != null && pkg == launcherPkg) return true
             return false
         }
