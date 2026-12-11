@@ -112,6 +112,8 @@ class WellbeingMonitorService : Service() {
     private var lastOverlayShownAt = 0L
     private var activeSessionPkg: String? = null
     private var showingIndicatorPkg: String? = null
+    private var lastShownPillSignature: String? = null
+    private var pendingHideRunnable: Runnable? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -120,7 +122,7 @@ class WellbeingMonitorService : Service() {
                     isScreenInteractive = false
                     lastTickMs = 0L
                     handler.removeCallbacks(pollRunnable)
-                    hideForegroundIndicatorOnly()
+                    hideForegroundIndicatorOnly(immediate = true)
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     isScreenInteractive = true
@@ -921,6 +923,7 @@ class WellbeingMonitorService : Service() {
         }
     }
 
+    // Fix pill flicker: single source of truth for visibility with deduplication and hide debounce.
     private fun showForegroundIndicator(
         pkg: String,
         appName: String,
@@ -930,8 +933,16 @@ class WellbeingMonitorService : Service() {
         actionText: String,
         primaryLabel: String
     ) {
-        showingIndicatorPkg = pkg
+        pendingHideRunnable?.let { handler.removeCallbacks(it) }
+        pendingHideRunnable = null
+
+        val signature = "$pkg|$method|$timeText|$actionText"
         if (Settings.canDrawOverlays(this)) {
+            if (showingIndicatorPkg == pkg && lastShownPillSignature == signature) {
+                return
+            }
+            showingIndicatorPkg = pkg
+            lastShownPillSignature = signature
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.cancel(SESSION_NOTIFICATION_ID)
             FloatingSessionBubbleService.showCompactPill(
@@ -942,6 +953,8 @@ class WellbeingMonitorService : Service() {
                 actionText = actionText
             )
         } else {
+            showingIndicatorPkg = pkg
+            lastShownPillSignature = null
             FloatingSessionBubbleService.hide(this)
             postOngoingIndicatorNotification(
                 pkg = pkg,
@@ -953,8 +966,30 @@ class WellbeingMonitorService : Service() {
         }
     }
 
-    private fun hideForegroundIndicatorOnly() {
+    private fun hideForegroundIndicatorOnly(immediate: Boolean = false) {
+        if (immediate) {
+            pendingHideRunnable?.let { handler.removeCallbacks(it) }
+            pendingHideRunnable = null
+            performHideForegroundIndicator()
+            return
+        }
+        if (showingIndicatorPkg == null && lastShownPillSignature == null) {
+            return
+        }
+        if (pendingHideRunnable != null) {
+            return
+        }
+        val runnable = Runnable {
+            pendingHideRunnable = null
+            performHideForegroundIndicator()
+        }
+        pendingHideRunnable = runnable
+        handler.postDelayed(runnable, 450L)
+    }
+
+    private fun performHideForegroundIndicator() {
         showingIndicatorPkg = null
+        lastShownPillSignature = null
         FloatingSessionBubbleService.hide(this)
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -967,7 +1002,7 @@ class WellbeingMonitorService : Service() {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         closeMindfulSessionInPrefs(prefs, pkg)
         activeSessionPkg = null
-        hideForegroundIndicatorOnly()
+        hideForegroundIndicatorOnly(immediate = true)
         if (goHome) {
             val homeIntent = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_HOME)

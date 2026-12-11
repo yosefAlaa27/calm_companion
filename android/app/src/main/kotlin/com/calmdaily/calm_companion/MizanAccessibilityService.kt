@@ -17,9 +17,20 @@ class MizanAccessibilityService : AccessibilityService() {
         }
         val pkg = event.packageName?.toString() ?: return
         if (pkg.isEmpty()) return
+        val cls = event.className?.toString() ?: ""
+
+        // Fix pill flicker: ignore our own overlay windows (e.g. FloatingSessionBubbleService LinearLayout)
+        // while still forwarding real Activities (MainActivity, WellbeingOverlayActivity).
+        if (pkg == packageName && !cls.contains("Activity", ignoreCase = true)) {
+            return
+        }
+
+        // Ignore transient IME/keyboard and popup windows so they don't trigger fake app-left hides.
+        if (isTransientWindow(pkg, cls)) {
+            return
+        }
 
         if (pkg == "com.android.systemui") {
-            val cls = event.className?.toString() ?: ""
             if (cls.contains("Recents", ignoreCase = true) ||
                 cls.contains("Overview", ignoreCase = true)
             ) {
@@ -42,6 +53,27 @@ class MizanAccessibilityService : AccessibilityService() {
             startService(intent)
         } catch (_: Exception) {
         }
+    }
+
+    private fun isTransientWindow(pkg: String, cls: String): Boolean {
+        val lowerPkg = pkg.lowercase()
+        val lowerCls = cls.lowercase()
+        if (lowerPkg.contains("inputmethod") ||
+            lowerPkg.contains("honeyboard") ||
+            lowerPkg.contains("gboard") ||
+            lowerPkg.contains("swiftkey") ||
+            lowerPkg.contains("cocktailbarservice")
+        ) {
+            return true
+        }
+        if (lowerCls.contains("inputmethod") ||
+            lowerCls.contains("softinputwindow") ||
+            lowerCls.contains("popupwindow") ||
+            lowerCls.contains("toast")
+        ) {
+            return true
+        }
+        return false
     }
 
     override fun onInterrupt() {}

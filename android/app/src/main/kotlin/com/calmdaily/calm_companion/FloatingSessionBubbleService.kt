@@ -38,6 +38,9 @@ class FloatingSessionBubbleService : Service() {
         private const val KEY_PILL_X = "floating_pill_x"
         private const val KEY_PILL_Y = "floating_pill_y"
 
+        @Volatile
+        private var isRunning = false
+
         fun showCompactPill(
             context: Context,
             packageName: String,
@@ -59,10 +62,20 @@ class FloatingSessionBubbleService : Service() {
             }
         }
 
+        // Fix pill flicker: send ACTION_HIDE instead of stopService() so show/hide intents
+        // serialize cleanly in onStartCommand without racing service teardown vs creation.
         fun hide(context: Context) {
+            if (!isRunning) return
+            val intent = Intent(context, FloatingSessionBubbleService::class.java).apply {
+                action = ACTION_HIDE
+            }
             try {
-                context.stopService(Intent(context, FloatingSessionBubbleService::class.java))
+                context.startService(intent)
             } catch (_: Exception) {
+                try {
+                    context.stopService(Intent(context, FloatingSessionBubbleService::class.java))
+                } catch (_: Exception) {
+                }
             }
         }
     }
@@ -76,8 +89,15 @@ class FloatingSessionBubbleService : Service() {
 
     private var activePackage = ""
     private var activeMethod = "mindfulPause"
+    private var lastTimeText = ""
+    private var lastActionText = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        isRunning = true
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_HIDE || !Settings.canDrawOverlays(this)) {
@@ -91,16 +111,28 @@ class FloatingSessionBubbleService : Service() {
         val timeText = intent?.getStringExtra(EXTRA_TIME_TEXT) ?: "5m"
         val actionText = intent?.getStringExtra(EXTRA_ACTION_TEXT) ?: "Relock (+0.5)"
 
+        // Update existing view in place without recreating or calling updateViewLayout.
         if (rootPill == null) {
             activePackage = newPkg
             createCompactPill()
-        } else if (newPkg != activePackage) {
-            activePackage = newPkg
-            updateAppIcon()
+        } else {
+            if (rootPill?.visibility != View.VISIBLE) {
+                rootPill?.visibility = View.VISIBLE
+            }
+            if (newPkg != activePackage) {
+                activePackage = newPkg
+                updateAppIcon()
+            }
         }
 
-        timeTv?.text = timeText
-        actionBtn?.text = actionText
+        if (timeText != lastTimeText) {
+            lastTimeText = timeText
+            timeTv?.text = timeText
+        }
+        if (actionText != lastActionText) {
+            lastActionText = actionText
+            actionBtn?.text = actionText
+        }
         return START_NOT_STICKY
     }
 
@@ -182,6 +214,7 @@ class FloatingSessionBubbleService : Service() {
                 cornerRadius = px(22).toFloat()
             }
             setPadding(px(14), px(7), px(14), px(7))
+            filterTouchesWhenObscured = true
             setOnClickListener {
                 onActionButtonClicked()
             }
@@ -290,9 +323,12 @@ class FloatingSessionBubbleService : Service() {
             }
         }
         rootPill = null
+        lastTimeText = ""
+        lastActionText = ""
     }
 
     override fun onDestroy() {
+        isRunning = false
         removePill()
         super.onDestroy()
     }
