@@ -448,5 +448,54 @@ void main() {
       expect(closed.refundedHalf, isTrue);
       expect(closed.remainingSessions, 1.5);
     });
+
+    test('5-minute default session: <= 2.5 min refunds +0.5, > 2.5 min does not refund', () {
+      const rule = AppLimitRule(
+        packageName: 'com.example.chrome',
+        method: LimitMethod.mindfulPause,
+        pauseSeconds: 2,
+        sessionMinutes: 5, // half = 150s (2.5m)
+        sessionsPerDay: 6,
+      );
+      var state = LimitRuleEngine.evaluate(
+        rule,
+        const AppRuleState(),
+        RuleEvent(type: RuleEventType.mindfulPauseEnter, now: monday),
+      ).nextState;
+      expect(state.activeSessionRemainingSec, 300);
+
+      // Tick exactly 150s (2.5m) -> Relock (+0.5) -> 5.5/6 remaining
+      state = LimitRuleEngine.evaluate(
+        rule,
+        state,
+        RuleEvent(type: RuleEventType.foregroundTick, now: monday.add(const Duration(seconds: 150)), elapsedSeconds: 150),
+      ).nextState;
+      final endHalf = LimitRuleEngine.evaluate(
+        rule,
+        state,
+        RuleEvent(type: RuleEventType.endSessionTapped, now: monday.add(const Duration(seconds: 150))),
+      );
+      expect(endHalf.refundedHalf, isTrue);
+      expect(endHalf.remainingSessions, 5.5);
+
+      // Next session: tick 151s (> 2.5m) -> End (no refund) -> 4.5/6 remaining
+      var state2 = LimitRuleEngine.evaluate(
+        rule,
+        endHalf.nextState,
+        RuleEvent(type: RuleEventType.mindfulPauseEnter, now: monday.add(const Duration(minutes: 4))),
+      ).nextState;
+      state2 = LimitRuleEngine.evaluate(
+        rule,
+        state2,
+        RuleEvent(type: RuleEventType.foregroundTick, now: monday.add(const Duration(minutes: 6, seconds: 31)), elapsedSeconds: 151),
+      ).nextState;
+      final endFull = LimitRuleEngine.evaluate(
+        rule,
+        state2,
+        RuleEvent(type: RuleEventType.endSessionTapped, now: monday.add(const Duration(minutes: 6, seconds: 31))),
+      );
+      expect(endFull.refundedHalf, isFalse);
+      expect(endFull.remainingSessions, 4.5);
+    });
   });
 }

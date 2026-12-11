@@ -524,25 +524,6 @@ class NotificationService {
     }
   }
 
-  Future<void> scheduleTestHabitAlarm({
-    required String title,
-    String iconKey = 'alarm',
-    int accentColor = 0xFF7C6AF2,
-    int seconds = 10,
-  }) async {
-    if (!isSupportedAndroid) return;
-    try {
-      await _alarmsChannel.invokeMethod('scheduleTestAlarm', {
-        'title': title,
-        'iconKey': iconKey,
-        'accentColor': accentColor,
-        'seconds': seconds,
-      });
-    } catch (e) {
-      debugPrint('scheduleTestAlarm error: $e');
-    }
-  }
-
   Future<void> scheduleHabitReminder(Habit habit, {DateTime? now}) async {
     if (!_initialized) await init();
 

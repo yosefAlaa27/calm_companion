@@ -44,7 +44,7 @@ class _LimitRuleFlowScreenState extends State<LimitRuleFlowScreen> {
     _useMinutes = r?.useMinutes ?? 30;
     _waitMinutes = r?.waitMinutes ?? 30;
     _pauseSeconds = r?.pauseSeconds ?? 5;
-    _sessionMinutes = r?.sessionMinutes ?? 10;
+    _sessionMinutes = r?.sessionMinutes ?? 5;
     _sessionsPerDay = r?.sessionsPerDay ?? 10;
     _activeDays = Set<int>.from(r?.activeDays ?? const {1, 2, 3, 4, 5, 6, 7});
     _customPauseController = TextEditingController(

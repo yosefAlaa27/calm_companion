@@ -33,7 +33,8 @@ import java.util.Locale
 @Keep
 class WellbeingMonitorService : Service() {
     companion object {
-        const val CHANNEL_ID = "mizan_wellbeing_monitor"
+        const val CHANNEL_ID = "mizan_wellbeing_bg_silent"
+        private const val LEGACY_STATUS_CHANNEL_ID = "mizan_wellbeing_monitor"
         const val WARN_CHANNEL_ID = "mizan_wellbeing_warn"
         const val SESSION_CHANNEL_ID = "mizan_wellbeing_session"
         const val NOTIFICATION_ID = 9201
@@ -488,12 +489,12 @@ class WellbeingMonitorService : Service() {
         }
         if (state.optInt("activeSessionRemainingSec", 0) <= 0) return
 
-        val sessionMinutes = rule.optInt("sessionMinutes", 10).coerceAtLeast(1)
+        val sessionMinutes = rule.optInt("sessionMinutes", 5).coerceAtLeast(1)
         val sessionsPerDay = rule.optInt("sessionsPerDay", 10).coerceAtLeast(1)
         val reserved = state.optDouble("activeSessionReserved", 1.0).coerceIn(0.0, 1.0)
         val elapsed = state.optInt("activeSessionElapsedSec", 0)
         val halfNormalSec = (sessionMinutes * 60) / 2.0
-        val endedBeforeHalf = elapsed < halfNormalSec
+        val endedBeforeHalf = elapsed <= halfNormalSec
         val actualCost = if (endedBeforeHalf && reserved >= 1.0) 0.5 else reserved
         val refund = (reserved - actualCost).coerceIn(0.0, 1.0)
         val nextUsed = (state.optDouble("sessionsUsedToday", 0.0) - refund)
@@ -600,14 +601,15 @@ class WellbeingMonitorService : Service() {
                     }
                 } else {
                     val periodLabel = if (period == "hour") "هذه الساعة" else "اليوم"
+                    val timeText = if (remainingSecs >= 60) "${(remainingSecs + 59) / 60}m" else "${remainingSecs}s"
                     showForegroundIndicator(
                         pkg = pkg,
                         appName = appName,
                         method = "useLimit",
                         remainingSec = remainingSecs,
-                        totalSec = allowedSecs,
-                        primaryLabel = "متبقي ${formatShortRemaining(remainingSecs)} $periodLabel",
-                        secondaryLabel = appName
+                        timeText = timeText,
+                        actionText = "Relock",
+                        primaryLabel = "متبقي ${formatShortRemaining(remainingSecs)} $periodLabel"
                     )
                 }
             }
@@ -653,11 +655,9 @@ class WellbeingMonitorService : Service() {
                         appName = appName,
                         method = "launchCount",
                         remainingSec = 0,
-                        totalSec = 1,
-                        primaryLabel = "الفتحة $launches من $allowedLaunches $periodLabel",
-                        secondaryLabel = "تبقّت $leftCount فتحات",
-                        launchUsed = launches,
-                        launchAllowed = allowedLaunches
+                        timeText = "$launches/$allowedLaunches",
+                        actionText = "Relock",
+                        primaryLabel = "الفتحة $launches من $allowedLaunches $periodLabel · متبقي $leftCount"
                     )
                 }
             }
@@ -705,14 +705,15 @@ class WellbeingMonitorService : Service() {
                     }
                 } else {
                     val leftSecs = (useLimitSecs - useSecs).coerceAtLeast(0)
+                    val timeText = if (leftSecs >= 60) "${(leftSecs + 59) / 60}m" else "${leftSecs}s"
                     showForegroundIndicator(
                         pkg = pkg,
                         appName = appName,
                         method = "waitTimer",
                         remainingSec = leftSecs,
-                        totalSec = useLimitSecs,
-                        primaryLabel = "متبقي ${formatShortRemaining(leftSecs)} من الاستخدام",
-                        secondaryLabel = appName
+                        timeText = timeText,
+                        actionText = "Relock",
+                        primaryLabel = "متبقي ${formatShortRemaining(leftSecs)} من الاستخدام"
                     )
                 }
             }
@@ -730,7 +731,7 @@ class WellbeingMonitorService : Service() {
                 }
 
                 val pauseSecs = rule.optInt("pauseSeconds", 5).coerceAtLeast(1)
-                val sessionMins = rule.optInt("sessionMinutes", 10).coerceAtLeast(1)
+                val sessionMins = rule.optInt("sessionMinutes", 5).coerceAtLeast(1)
                 val sessionsPerDay = rule.optInt("sessionsPerDay", 10).coerceAtLeast(1)
                 var activeRem = state.optInt("activeSessionRemainingSec", 0)
 
@@ -773,20 +774,17 @@ class WellbeingMonitorService : Service() {
 
                     if (activeRem > 0) {
                         val halfNormalSec = (sessionMins * 60) / 2.0
-                        val hintText = if (activeElapsed < halfNormalSec) {
-                            "الإنهاء الآن يُحتسب نصف جلسة"
-                        } else {
-                            "الإنهاء الآن يُحتسب جلسة كاملة"
-                        }
+                        val inFirstHalf = activeElapsed <= halfNormalSec
+                        val actionLabel = if (inFirstHalf) "Relock (+0.5)" else "End"
+                        val timeText = if (activeRem >= 60) "${(activeRem + 59) / 60}m" else "${activeRem}s"
                         showForegroundIndicator(
                             pkg = pkg,
                             appName = appName,
                             method = "mindfulPause",
                             remainingSec = activeRem,
-                            totalSec = totalSec,
-                            primaryLabel = "متبقي $remFmt من $sessionsPerDay",
-                            secondaryLabel = appName,
-                            hintLabel = hintText
+                            timeText = timeText,
+                            actionText = actionLabel,
+                            primaryLabel = "متبقي $remFmt من $sessionsPerDay"
                         )
                         return
                     } else {
@@ -834,7 +832,7 @@ class WellbeingMonitorService : Service() {
                         pauseSeconds = pauseSecs,
                         sessionMinutes = sessionMins,
                         sessionsPerDay = sessionsPerDay,
-                        sessionsUsed = usedSessions.toInt(),
+                        sessionsUsed = usedSessions,
                         sessionCost = cost
                     )
                 }
@@ -847,28 +845,20 @@ class WellbeingMonitorService : Service() {
         appName: String,
         method: String,
         remainingSec: Int,
-        totalSec: Int,
-        primaryLabel: String,
-        secondaryLabel: String = "",
-        hintLabel: String = "",
-        launchUsed: Int = 0,
-        launchAllowed: Int = 0
+        timeText: String,
+        actionText: String,
+        primaryLabel: String
     ) {
         showingIndicatorPkg = pkg
         if (Settings.canDrawOverlays(this)) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.cancel(SESSION_NOTIFICATION_ID)
-            FloatingSessionBubbleService.showForRule(
+            FloatingSessionBubbleService.showCompactPill(
                 context = this,
                 packageName = pkg,
                 method = method,
-                remainingSec = remainingSec,
-                totalSec = totalSec,
-                primaryLabel = primaryLabel,
-                secondaryLabel = secondaryLabel,
-                hintLabel = hintLabel,
-                launchUsed = launchUsed,
-                launchAllowed = launchAllowed
+                timeText = timeText,
+                actionText = actionText
             )
         } else {
             FloatingSessionBubbleService.hide(this)
@@ -877,8 +867,7 @@ class WellbeingMonitorService : Service() {
                 appName = appName,
                 method = method,
                 remainingSec = remainingSec,
-                primaryLabel = primaryLabel,
-                hintLabel = hintLabel
+                primaryLabel = primaryLabel
             )
         }
     }
@@ -915,8 +904,7 @@ class WellbeingMonitorService : Service() {
         appName: String,
         method: String,
         remainingSec: Int,
-        primaryLabel: String,
-        hintLabel: String
+        primaryLabel: String
     ) {
         val timeFormatted = if (remainingSec > 0) {
             val mins = remainingSec / 60
@@ -929,7 +917,6 @@ class WellbeingMonitorService : Service() {
         val body = buildString {
             if (timeFormatted.isNotEmpty()) append("$timeFormatted · ")
             append(primaryLabel)
-            if (hintLabel.isNotBlank()) append(" · $hintLabel")
         }
 
         val builder = NotificationCompat.Builder(this, SESSION_CHANNEL_ID)
@@ -973,9 +960,9 @@ class WellbeingMonitorService : Service() {
         canExtend: Boolean,
         isFocusLock: Boolean,
         pauseSeconds: Int = 5,
-        sessionMinutes: Int = 10,
+        sessionMinutes: Int = 5,
         sessionsPerDay: Int = 10,
-        sessionsUsed: Int = 0,
+        sessionsUsed: Double = 0.0,
         sessionCost: Double = 1.0,
         unlockText: String = "تفتح غدًا",
         unlockAtMs: Long = 0L
@@ -1021,13 +1008,20 @@ class WellbeingMonitorService : Service() {
     private fun createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val monitor = NotificationChannel(
+            try {
+                nm.deleteNotificationChannel(LEGACY_STATUS_CHANNEL_ID)
+            } catch (_: Exception) {
+            }
+            val silentBg = NotificationChannel(
                 CHANNEL_ID,
-                "مراقبة الرفاهية الرقمية",
-                NotificationManager.IMPORTANCE_LOW
+                "Background Sync",
+                NotificationManager.IMPORTANCE_MIN
             ).apply {
-                description = "إشعار مستمر لتطبيق حدود الاستخدام اليومية"
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
                 setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_SECRET
             }
             val warn = NotificationChannel(
                 WARN_CHANNEL_ID,
@@ -1044,27 +1038,20 @@ class WellbeingMonitorService : Service() {
                 description = "مؤقت ومؤشر الحد النشط عند تعذّر عرض الفقاعة العائمة"
                 setShowBadge(false)
             }
-            nm.createNotificationChannel(monitor)
+            nm.createNotificationChannel(silentBg)
             nm.createNotificationChannel(warn)
             nm.createNotificationChannel(session)
         }
     }
 
     private fun buildNotification(): Notification {
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val pi = PendingIntent.getActivity(this, 9201, launchIntent, piFlags)
-
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("ميزان ٣٦٠ • الرفاهية الرقمية")
-            .setContentText("مراقبة حدود التطبيقات مفعّلة")
             .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(pi)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .build()
     }
 }
