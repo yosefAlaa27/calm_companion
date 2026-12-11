@@ -163,6 +163,46 @@ object HabitIconMapper {
         "design" -> R.drawable.ic_habit_design
         "reading_novel" -> R.drawable.ic_habit_reading_novel
         "cooking_new" -> R.drawable.ic_habit_cooking_new
+        "presentation" -> R.drawable.ic_habit_presentation
+        "spreadsheet" -> R.drawable.ic_habit_spreadsheet
+        "bookmark" -> R.drawable.ic_habit_bookmark
+        "folder_organize" -> R.drawable.ic_habit_folder_organize
+        "meeting" -> R.drawable.ic_habit_meeting
+        "deadline" -> R.drawable.ic_habit_deadline
+        "flashcards" -> R.drawable.ic_habit_flashcards
+        "math_practice" -> R.drawable.ic_habit_math_practice
+        "pullups" -> R.drawable.ic_habit_pullups
+        "squats" -> R.drawable.ic_habit_squats
+        "plank" -> R.drawable.ic_habit_plank
+        "volleyball" -> R.drawable.ic_habit_volleyball
+        "badminton" -> R.drawable.ic_habit_badminton
+        "skating" -> R.drawable.ic_habit_skating
+        "rowing" -> R.drawable.ic_habit_rowing
+        "fresh_fruit" -> R.drawable.ic_habit_fresh_fruit
+        "cut_sugar" -> R.drawable.ic_habit_cut_sugar
+        "cut_caffeine" -> R.drawable.ic_habit_cut_caffeine
+        "back_posture" -> R.drawable.ic_habit_back_posture
+        "dental_floss" -> R.drawable.ic_habit_dental_floss
+        "skin_routine" -> R.drawable.ic_habit_skin_routine
+        "eye_rest" -> R.drawable.ic_habit_eye_rest
+        "body_weight" -> R.drawable.ic_habit_body_weight
+        "streak_shield" -> R.drawable.ic_habit_streak_shield
+        "goal_milestone" -> R.drawable.ic_habit_goal_milestone
+        "gold_medal" -> R.drawable.ic_habit_gold_medal
+        "habit_chain" -> R.drawable.ic_habit_habit_chain
+        "sunrise_wake" -> R.drawable.ic_habit_sunrise_wake
+        "noon_reset" -> R.drawable.ic_habit_noon_reset
+        "bedtime_routine" -> R.drawable.ic_habit_bedtime_routine
+        "friday_kahf" -> R.drawable.ic_habit_friday_kahf
+        "duha_prayer" -> R.drawable.ic_habit_duha_prayer
+        "sunnah_prayers" -> R.drawable.ic_habit_sunnah_prayers
+        "wudu" -> R.drawable.ic_habit_wudu
+        "ironing" -> R.drawable.ic_habit_ironing
+        "vacuum" -> R.drawable.ic_habit_vacuum
+        "donate" -> R.drawable.ic_habit_donate
+        "deep_breath" -> R.drawable.ic_habit_deep_breath
+        "unplug" -> R.drawable.ic_habit_unplug
+        "origami_art" -> R.drawable.ic_habit_origami_art
         else -> R.drawable.ic_habit_check
     }
 }

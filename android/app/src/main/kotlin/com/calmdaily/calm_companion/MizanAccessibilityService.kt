@@ -1,7 +1,6 @@
 package com.calmdaily.calm_companion
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import androidx.annotation.Keep
 
@@ -19,14 +18,19 @@ class MizanAccessibilityService : AccessibilityService() {
         if (pkg.isEmpty()) return
         val cls = event.className?.toString() ?: ""
 
-        // Fix pill flicker: ignore our own overlay windows (e.g. FloatingSessionBubbleService LinearLayout)
-        // while still forwarding real Activities (MainActivity, WellbeingOverlayActivity).
-        if (pkg == packageName && !cls.contains("Activity", ignoreCase = true)) {
-            return
+        // Ignore our own overlay windows (pill LinearLayout, WellbeingOverlayActivity, dialogs).
+        // WellbeingOverlayActivity reports its own lifecycle directly to WellbeingMonitorService;
+        // only forward MainActivity when the user actually switches into Mizan itself.
+        if (pkg == packageName) {
+            if (!cls.contains("MainActivity", ignoreCase = true)) {
+                return
+            }
         }
 
-        // Ignore transient IME/keyboard and popup windows so they don't trigger fake app-left hides.
+        // Ignore transient IME/keyboard, edge panels, permission dialogs, and popup windows
+        // so they never trigger false app-left hides or pill flicker.
         if (isTransientWindow(pkg, cls)) {
+            MizanPillLogger.d(this, "A11y ignored transient window pkg=$pkg cls=$cls")
             return
         }
 
@@ -34,25 +38,13 @@ class MizanAccessibilityService : AccessibilityService() {
             if (cls.contains("Recents", ignoreCase = true) ||
                 cls.contains("Overview", ignoreCase = true)
             ) {
-                val recentsIntent = Intent(this, WellbeingMonitorService::class.java).apply {
-                    action = WellbeingMonitorService.ACTION_RECENTS_OPENED
-                }
-                try {
-                    startService(recentsIntent)
-                } catch (_: Exception) {
-                }
+                MizanPillLogger.d(this, "A11y recents opened cls=$cls")
+                WellbeingMonitorService.onAccessibilityRecentsOpened(this)
             }
             return
         }
 
-        val intent = Intent(this, WellbeingMonitorService::class.java).apply {
-            action = WellbeingMonitorService.ACTION_FOREGROUND_CHANGED
-            putExtra(WellbeingMonitorService.EXTRA_FOREGROUND_PKG, pkg)
-        }
-        try {
-            startService(intent)
-        } catch (_: Exception) {
-        }
+        WellbeingMonitorService.onAccessibilityForegroundChanged(this, pkg)
     }
 
     private fun isTransientWindow(pkg: String, cls: String): Boolean {
@@ -62,14 +54,17 @@ class MizanAccessibilityService : AccessibilityService() {
             lowerPkg.contains("honeyboard") ||
             lowerPkg.contains("gboard") ||
             lowerPkg.contains("swiftkey") ||
-            lowerPkg.contains("cocktailbarservice")
+            lowerPkg.contains("cocktailbarservice") ||
+            lowerPkg.contains("permissioncontroller") ||
+            lowerPkg.contains("autofill")
         ) {
             return true
         }
         if (lowerCls.contains("inputmethod") ||
             lowerCls.contains("softinputwindow") ||
             lowerCls.contains("popupwindow") ||
-            lowerCls.contains("toast")
+            lowerCls.contains("toast") ||
+            lowerCls.contains("alertdialog")
         ) {
             return true
         }
