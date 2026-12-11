@@ -152,6 +152,9 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
 
     final updated = _currentHabit.copyWith(
       title: _titleController.text.trim(),
+      targetDate: _frequencyType == FrequencyType.once
+          ? _startDate
+          : _currentHabit.targetDate,
       periods: _periods,
       frequencyType: _frequencyType,
       timesPerWeek: _timesPerWeek,
@@ -442,12 +445,20 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
       dayWidgets.add(const SizedBox(width: 34, height: 34));
     }
 
+    final todayUtc = dateOnlyUtc(now);
+    final startUtc = _currentHabit.startDate != null
+        ? dateOnlyUtc(_currentHabit.startDate!)
+        : null;
+
     for (int day = 1; day <= daysInMonth; day++) {
       final date = DateTime(year, month, day);
-      final isFuture = date.isAfter(now);
-      final isScheduled = _currentHabit.isScheduledFor(date);
-      final isDone = _currentHabit.isCompletedOn(date);
-      final isMissed = isScheduled && !isDone && !isFuture;
+      final dayUtc = dateOnlyUtc(date);
+      final isBeforeStart = startUtc != null && dayUtc.isBefore(startUtc);
+      final isFuture = dayUtc.isAfter(todayUtc);
+      final isPast = dayUtc.isBefore(todayUtc);
+      final isScheduled = !isBeforeStart && _currentHabit.isScheduledFor(date);
+      final isDone = !isBeforeStart && _currentHabit.isCompletedOn(date);
+      final isMissed = isScheduled && !isDone && isPast;
 
       dayWidgets.add(
         Container(
@@ -691,6 +702,25 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            key: const Key('habit_detail_start_date_button'),
+            icon: const Icon(Icons.calendar_today_rounded, size: 16),
+            label: Text(
+              '${l10n.translate('start_date_label')}: ${Habit.formatDateKey(_startDate)}',
+            ),
+            onPressed: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: _startDate,
+                firstDate: DateTime(2020),
+                lastDate: DateTime(2035),
+              );
+              if (picked != null) {
+                setState(() => _startDate = picked);
+              }
+            },
+          ),
 
           if (_frequencyType == FrequencyType.everyXDays) ...[
             const SizedBox(height: 12),
@@ -758,24 +788,6 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
                       const SizedBox(width: 8),
                       Text(l10n.translate('every_x_days_unit')),
                     ],
-                  ),
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.calendar_today_rounded, size: 16),
-                    label: Text(
-                      '${l10n.translate('start_date_label')}: ${Habit.formatDateKey(_startDate)}',
-                    ),
-                    onPressed: () async {
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: _startDate,
-                        firstDate: DateTime(2020),
-                        lastDate: DateTime(2035),
-                      );
-                      if (picked != null) {
-                        setState(() => _startDate = picked);
-                      }
-                    },
                   ),
                 ],
               ),

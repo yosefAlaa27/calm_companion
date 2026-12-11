@@ -84,9 +84,58 @@ class LimitRuleEngine {
     final now = event.now;
     final nowMs = now.millisecondsSinceEpoch;
 
-    // Paused rule or unselected weekday => completely unrestricted
-    if (!rule.enabled || !rule.isActiveOnWeekday(now.weekday)) {
+    // Paused rule => completely unrestricted
+    if (!rule.enabled) {
       return RuleDecision(type: RuleDecisionType.allow, nextState: state);
+    }
+
+    // Quick Block runs immediately until quickBlockEndMs (no weekday/interval gating)
+    if (rule.method == LimitMethod.quickBlock) {
+      if (rule.quickBlockEndMs > nowMs) {
+        return RuleDecision(
+          type: RuleDecisionType.block,
+          nextState: state,
+          unlocksAtMs: rule.quickBlockEndMs,
+        );
+      }
+      return RuleDecision(type: RuleDecisionType.allow, nextState: state);
+    }
+
+    // Specific Time Intervals: block whenever active weekday + interval match
+    if (rule.method == LimitMethod.specificIntervals) {
+      if (rule.fullDay) {
+        if (rule.isActiveOnWeekday(now.weekday)) {
+          return RuleDecision(
+            type: RuleDecisionType.block,
+            nextState: state,
+            unlocksAtMs: nextDayStartMs(now),
+          );
+        }
+        return RuleDecision(type: RuleDecisionType.allow, nextState: state);
+      }
+      final activeInterval =
+          TimeIntervalRange.findActive(rule.intervals, rule.activeDays, now);
+      if (activeInterval != null) {
+        return RuleDecision(
+          type: RuleDecisionType.block,
+          nextState: state,
+          unlocksAtMs: activeInterval.nextEndMs(now),
+        );
+      }
+      return RuleDecision(type: RuleDecisionType.allow, nextState: state);
+    }
+
+    // Weekday + interval gating for all other methods
+    if (rule.fullDay) {
+      if (!rule.isActiveOnWeekday(now.weekday)) {
+        return RuleDecision(type: RuleDecisionType.allow, nextState: state);
+      }
+    } else {
+      final activeInterval =
+          TimeIntervalRange.findActive(rule.intervals, rule.activeDays, now);
+      if (activeInterval == null) {
+        return RuleDecision(type: RuleDecisionType.allow, nextState: state);
+      }
     }
 
     switch (rule.method) {
@@ -98,6 +147,9 @@ class LimitRuleEngine {
         return _evalWaitTimer(rule, state, event, nowMs);
       case LimitMethod.mindfulPause:
         return _evalMindfulPause(rule, state, event, now, nowMs);
+      case LimitMethod.specificIntervals:
+      case LimitMethod.quickBlock:
+        return RuleDecision(type: RuleDecisionType.allow, nextState: state);
     }
   }
 

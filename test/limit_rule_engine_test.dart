@@ -498,4 +498,200 @@ void main() {
       expect(endFull.remainingSessions, 4.5);
     });
   });
+
+  group('Phase 1 Redesign: Intervals, Midnight Crossing, Quick Block & Migration', () {
+    test('TimeIntervalRange overlap detection including midnight crossing', () {
+      const morning = TimeIntervalRange(startMinute: 9 * 60, endMinute: 12 * 60);
+      const overlap = TimeIntervalRange(startMinute: 11 * 60, endMinute: 14 * 60);
+      const afternoon = TimeIntervalRange(startMinute: 12 * 60, endMinute: 18 * 60);
+      const night = TimeIntervalRange(startMinute: 22 * 60, endMinute: 6 * 60);
+      const earlyMorning = TimeIntervalRange(startMinute: 5 * 60, endMinute: 7 * 60);
+
+      expect(morning.overlaps(overlap), isTrue);
+      expect(morning.overlaps(afternoon), isFalse);
+      expect(night.overlaps(earlyMorning), isTrue);
+      expect(night.overlaps(morning), isFalse);
+    });
+
+    test('Specific Time Intervals enforces weekday and midnight-crossing ranges', () {
+      // Active only on Monday (1), 22:00 to 06:00
+      const rule = AppLimitRule(
+        packageName: 'com.example.social',
+        method: LimitMethod.specificIntervals,
+        activeDays: {DateTime.monday},
+        fullDay: false,
+        intervals: [TimeIntervalRange(startMinute: 22 * 60, endMinute: 6 * 60)],
+      );
+
+      // Monday 23:00 -> blocked
+      final monNight = DateTime(2026, 12, 7, 23, 0); // Monday
+      final d1 = LimitRuleEngine.evaluate(
+        rule,
+        const AppRuleState(),
+        RuleEvent(type: RuleEventType.appEnteredForeground, now: monNight),
+      );
+      expect(d1.type, RuleDecisionType.block);
+
+      // Tuesday 02:00 (continuation of Monday's overnight block) -> blocked
+      final tueEarly = DateTime(2026, 12, 8, 2, 0); // Tuesday
+      final d2 = LimitRuleEngine.evaluate(
+        rule,
+        const AppRuleState(),
+        RuleEvent(type: RuleEventType.appEnteredForeground, now: tueEarly),
+      );
+      expect(d2.type, RuleDecisionType.block);
+
+      // Tuesday 06:00 -> allowed (interval ended)
+      final tueSix = DateTime(2026, 12, 8, 6, 0);
+      final d3 = LimitRuleEngine.evaluate(
+        rule,
+        const AppRuleState(),
+        RuleEvent(type: RuleEventType.appEnteredForeground, now: tueSix),
+      );
+      expect(d3.type, RuleDecisionType.allow);
+
+      // Tuesday 23:00 -> allowed (Tuesday is not in activeDays)
+      final tueNight = DateTime(2026, 12, 8, 23, 0);
+      final d4 = LimitRuleEngine.evaluate(
+        rule,
+        const AppRuleState(),
+        RuleEvent(type: RuleEventType.appEnteredForeground, now: tueNight),
+      );
+      expect(d4.type, RuleDecisionType.allow);
+    });
+
+    test('Quick Block blocks immediately and expires automatically at quickBlockEndMs', () {
+      final start = DateTime(2026, 12, 7, 14, 0);
+      final end = start.add(const Duration(minutes: 10));
+      final rule = AppLimitRule(
+        packageName: 'com.example.game',
+        method: LimitMethod.quickBlock,
+        quickBlockEndMs: end.millisecondsSinceEpoch,
+      );
+
+      final beforeExpiry = LimitRuleEngine.evaluate(
+        rule,
+        const AppRuleState(),
+        RuleEvent(
+          type: RuleEventType.appEnteredForeground,
+          now: start.add(const Duration(minutes: 5)),
+        ),
+      );
+      expect(beforeExpiry.type, RuleDecisionType.block);
+      expect(beforeExpiry.unlocksAtMs, end.millisecondsSinceEpoch);
+
+      final atExpiry = LimitRuleEngine.evaluate(
+        rule,
+        const AppRuleState(),
+        RuleEvent(type: RuleEventType.appEnteredForeground, now: end),
+      );
+      expect(atExpiry.type, RuleDecisionType.allow);
+    });
+
+    test('Launch count is ignored outside configured interval and enforced inside', () {
+      const rule = AppLimitRule(
+        packageName: 'com.example.app',
+        method: LimitMethod.launchCount,
+        allowedLaunches: 1,
+        period: LimitPeriod.day,
+        activeDays: {DateTime.monday},
+        fullDay: false,
+        intervals: [TimeIntervalRange(startMinute: 10 * 60, endMinute: 18 * 60)],
+      );
+
+      // 09:00 outside interval -> allowed without incrementing launches
+      final d0 = LimitRuleEngine.evaluate(
+        rule,
+        const AppRuleState(),
+        RuleEvent(
+          type: RuleEventType.appEnteredForeground,
+          now: DateTime(2026, 12, 7, 9, 0),
+        ),
+      );
+      expect(d0.type, RuleDecisionType.allow);
+      expect(d0.nextState.launchesInPeriod, 0);
+
+      // 11:00 inside interval -> launch 1 allowed, launch 2 blocked
+      final d1 = LimitRuleEngine.evaluate(
+        rule,
+        d0.nextState,
+        RuleEvent(
+          type: RuleEventType.appEnteredForeground,
+          now: DateTime(2026, 12, 7, 11, 0),
+        ),
+      );
+      expect(d1.type, RuleDecisionType.allow);
+      expect(d1.nextState.launchesInPeriod, 1);
+
+      final d2 = LimitRuleEngine.evaluate(
+        rule,
+        d1.nextState,
+        RuleEvent(
+          type: RuleEventType.appEnteredForeground,
+          now: DateTime(2026, 12, 7, 11, 5),
+        ),
+      );
+      expect(d2.type, RuleDecisionType.block);
+    });
+
+    test('Legacy saved JSON rule migrates safely with fullDay=true', () {
+      final legacyJson = {
+        'packageName': 'com.legacy.app',
+        'method': 'useLimit',
+        'allowedMinutes': 45,
+        'period': 'day',
+        'activeDays': [1, 2, 3, 4, 5],
+        'enabled': true,
+      };
+      final migrated = AppLimitRule.fromJson(legacyJson);
+      expect(migrated.packageName, 'com.legacy.app');
+      expect(migrated.method, LimitMethod.useLimit);
+      expect(migrated.allowedMinutes, 45);
+      expect(migrated.fullDay, isTrue);
+      expect(migrated.intervals, isEmpty);
+      expect(migrated.quickBlockEndMs, 0);
+      expect(migrated.sharedGroupCounter, isFalse);
+    });
+
+    test('Phase 2: Multi-app shared group counter combines usage across apps', () {
+      const app1Rule = AppLimitRule(
+        packageName: 'com.social.one',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 10,
+        period: LimitPeriod.day,
+        groupId: 'grp_social',
+        sharedGroupCounter: true,
+      );
+      const app2Rule = AppLimitRule(
+        packageName: 'com.social.two',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 10,
+        period: LimitPeriod.day,
+        groupId: 'grp_social',
+        sharedGroupCounter: true,
+      );
+
+      final t0 = DateTime(2026, 12, 7, 12, 0);
+      // 6 minutes spent in app 1
+      final afterApp1 = LimitRuleEngine.evaluate(
+        app1Rule,
+        const AppRuleState(),
+        RuleEvent(type: RuleEventType.foregroundTick, now: t0, elapsedSeconds: 360),
+      );
+      expect(afterApp1.type, RuleDecisionType.allow);
+
+      // 4 more minutes in app 2 using shared group state -> hits 10m combined limit and blocks
+      final afterApp2 = LimitRuleEngine.evaluate(
+        app2Rule,
+        afterApp1.nextState,
+        RuleEvent(
+          type: RuleEventType.foregroundTick,
+          now: t0.add(const Duration(minutes: 6)),
+          elapsedSeconds: 240,
+        ),
+      );
+      expect(afterApp2.type, RuleDecisionType.block);
+      expect(afterApp2.nextState.usedSecondsInPeriod, 600);
+    });
+  });
 }

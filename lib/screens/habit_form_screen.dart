@@ -149,7 +149,9 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
     final habit = Habit(
       id: widget.habit?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
       title: _titleController.text.trim(),
-      targetDate: widget.habit?.targetDate ?? _startDate,
+      targetDate: _frequencyType == FrequencyType.once
+          ? _startDate
+          : (widget.habit?.targetDate ?? _startDate),
       periods: _periods,
       frequencyType: _frequencyType,
       timesPerWeek: _timesPerWeek,
@@ -389,8 +391,27 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
                 ),
               ],
             ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              key: const Key('habit_start_date_button'),
+              icon: const Icon(Icons.calendar_today_rounded, size: 16),
+              label: Text(
+                '${l10n.translate('start_date_label')}: ${Habit.formatDateKey(_startDate)}',
+              ),
+              onPressed: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: _startDate,
+                  firstDate: DateTime(2020),
+                  lastDate: DateTime(2035),
+                );
+                if (picked != null) {
+                  setState(() => _startDate = picked);
+                }
+              },
+            ),
 
-            // Every X Days Details (2-365 stepper/field + startDate picker)
+            // Every X Days Details (2-365 stepper/field)
             if (_frequencyType == FrequencyType.everyXDays) ...[
               const SizedBox(height: 12),
               Container(
@@ -465,24 +486,6 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
                         const SizedBox(width: 8),
                         Text(l10n.translate('every_x_days_unit')),
                       ],
-                    ),
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.calendar_today_rounded, size: 16),
-                      label: Text(
-                        '${l10n.translate('start_date_label')}: ${Habit.formatDateKey(_startDate)}',
-                      ),
-                      onPressed: () async {
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate: _startDate,
-                          firstDate: DateTime(2020),
-                          lastDate: DateTime(2035),
-                        );
-                        if (picked != null) {
-                          setState(() => _startDate = picked);
-                        }
-                      },
                     ),
                   ],
                 ),

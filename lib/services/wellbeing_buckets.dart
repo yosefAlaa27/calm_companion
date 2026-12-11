@@ -11,7 +11,7 @@ class UsageEventRecord {
 }
 
 /// Pure function that buckets Android UsageEvents (ACTIVITY_RESUMED / PAUSED)
-/// into 48 half-hour buckets (00:00..23:30) in minutes.
+/// into 24 clock-hour buckets (00:00..23:59) in minutes, capped at 60m per hour.
 /// For 'week' (dayCount=7) and 'month' (dayCount=30), returns the average per bucket.
 List<double> buildBuckets(
   List<UsageEventRecord> events,
@@ -19,7 +19,7 @@ List<double> buildBuckets(
   Set<String> excludedPackages = const {},
   int? dayCountOverride,
 }) {
-  final buckets = List<double>.filled(48, 0.0);
+  final buckets = List<double>.filled(24, 0.0);
   if (events.isEmpty) return buckets;
 
   final sorted = events
@@ -42,9 +42,11 @@ List<double> buildBuckets(
 
   final int divisor = dayCountOverride ??
       (range == 'week' ? 7 : (range == 'month' ? 30 : 1));
-  if (divisor > 1) {
-    for (int i = 0; i < 48; i++) {
-      buckets[i] = buckets[i] / divisor;
+  for (int i = 0; i < 24; i++) {
+    if (divisor > 1) {
+      buckets[i] = (buckets[i] / divisor).clamp(0.0, 60.0);
+    } else {
+      buckets[i] = buckets[i].clamp(0.0, 60.0);
     }
   }
   return buckets;
@@ -83,15 +85,13 @@ List<double> buildWeeklyDayBuckets(
 void _distributeInterval(List<double> buckets, DateTime start, DateTime end) {
   var cursor = start;
   while (cursor.isBefore(end)) {
-    final minuteOfDay = cursor.hour * 60 + cursor.minute;
-    final bucketIdx = (minuteOfDay ~/ 30).clamp(0, 47);
-
-    final nextBucketMinute = ((minuteOfDay ~/ 30) + 1) * 30;
+    final bucketIdx = cursor.hour.clamp(0, 23);
     final nextBoundary = DateTime(
       cursor.year,
       cursor.month,
       cursor.day,
-    ).add(Duration(minutes: nextBucketMinute));
+      cursor.hour + 1,
+    );
 
     final segmentEnd = end.isBefore(nextBoundary) ? end : nextBoundary;
     final mins = segmentEnd.difference(cursor).inSeconds / 60.0;

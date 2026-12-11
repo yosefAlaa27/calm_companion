@@ -535,24 +535,102 @@ class WellbeingMonitorService : Service() {
             return
         }
 
+        val method = rule.optString("method", "useLimit")
+        val motivationalText = rule.optString("motivationalText", "").trim()
         val activeDaysArr: JSONArray? = rule.optJSONArray("activeDays")
-        if (activeDaysArr != null && activeDaysArr.length() > 0) {
-            val todayDay = isoWeekday()
-            var dayActive = false
-            for (i in 0 until activeDaysArr.length()) {
-                if (activeDaysArr.optInt(i, -1) == todayDay) {
-                    dayActive = true
-                    break
+
+        if (method == "quickBlock") {
+            val endMs = rule.optLong("quickBlockEndMs", 0L)
+            if (endMs > now) {
+                hideForegroundIndicatorOnly()
+                if (now - lastOverlayShownAt >= 1500L) {
+                    lastOverlayShownAt = now
+                    val remSec = ((endMs - now) / 1000L).toInt().coerceAtLeast(1)
+                    launchOverlay(
+                        mode = "blocked",
+                        pkg = pkg,
+                        appName = appName,
+                        canExtend = false,
+                        isFocusLock = false,
+                        unlockText = "تفتح بعد ${formatShortRemaining(remSec)}",
+                        unlockAtMs = endMs,
+                        motivationalText = motivationalText
+                    )
                 }
+            } else {
+                hideForegroundIndicatorOnly()
             }
-            if (!dayActive) {
+            return
+        }
+
+        if (method == "specificIntervals") {
+            val fullDay = rule.optBoolean("fullDay", false)
+            if (fullDay) {
+                if (isDayInArray(activeDaysArr, isoWeekday())) {
+                    hideForegroundIndicatorOnly()
+                    if (now - lastOverlayShownAt >= 1500L) {
+                        lastOverlayShownAt = now
+                        launchOverlay(
+                            mode = "blocked",
+                            pkg = pkg,
+                            appName = appName,
+                            canExtend = false,
+                            isFocusLock = false,
+                            unlockText = "تفتح غدًا",
+                            unlockAtMs = 0L,
+                            motivationalText = motivationalText
+                        )
+                    }
+                } else {
+                    hideForegroundIndicatorOnly()
+                }
+                return
+            }
+            val intervalEndMs = findActiveIntervalEndMs(rule.optJSONArray("intervals"), activeDaysArr)
+            if (intervalEndMs > now) {
+                hideForegroundIndicatorOnly()
+                if (now - lastOverlayShownAt >= 1500L) {
+                    lastOverlayShownAt = now
+                    val remSec = ((intervalEndMs - now) / 1000L).toInt().coerceAtLeast(1)
+                    launchOverlay(
+                        mode = "blocked",
+                        pkg = pkg,
+                        appName = appName,
+                        canExtend = false,
+                        isFocusLock = false,
+                        unlockText = "تفتح بعد ${formatShortRemaining(remSec)}",
+                        unlockAtMs = intervalEndMs,
+                        motivationalText = motivationalText
+                    )
+                }
+            } else {
+                hideForegroundIndicatorOnly()
+            }
+            return
+        }
+
+        val fullDay = rule.optBoolean("fullDay", true)
+        if (fullDay) {
+            if (!isDayInArray(activeDaysArr, isoWeekday())) {
+                hideForegroundIndicatorOnly()
+                return
+            }
+        } else {
+            val intervalEndMs = findActiveIntervalEndMs(rule.optJSONArray("intervals"), activeDaysArr)
+            if (intervalEndMs <= 0L) {
                 hideForegroundIndicatorOnly()
                 return
             }
         }
 
-        val method = rule.optString("method", "useLimit")
-        val stateRaw = prefs.getString("state_v3_$pkg", null)
+        val sharedGroup = rule.optBoolean("sharedGroupCounter", false)
+        val groupId = rule.optString("groupId", "").trim()
+        val stateKey = if (sharedGroup && groupId.isNotEmpty() && (method == "useLimit" || method == "launchCount")) {
+            "state_v3_group_$groupId"
+        } else {
+            "state_v3_$pkg"
+        }
+        val stateRaw = prefs.getString(stateKey, null)
         val state = try {
             if (stateRaw != null) JSONObject(stateRaw) else JSONObject()
         } catch (_: Exception) {
@@ -566,12 +644,12 @@ class WellbeingMonitorService : Service() {
                 val pKey = if (period == "hour") "hour:${hourKey()}" else "day:${todayKey()}"
                 if (state.optString("periodKey", "") != pKey) {
                     state.put("periodKey", pKey)
-                    state.put("usedSecondsInPeriod", getUsageSecondsInPeriod(pkg, period))
+                    val initialUsed = if (sharedGroup) 0 else getUsageSecondsInPeriod(pkg, period)
+                    state.put("usedSecondsInPeriod", initialUsed)
                     state.put("warn60Sent", false)
                 }
                 val tracked = state.optInt("usedSecondsInPeriod", 0) + elapsedSec
-                val osUsage = getUsageSecondsInPeriod(pkg, period)
-                val usedSecs = maxOf(tracked, osUsage)
+                val usedSecs = if (sharedGroup) tracked else maxOf(tracked, getUsageSecondsInPeriod(pkg, period))
                 state.put("usedSecondsInPeriod", usedSecs)
 
                 val allowedSecs = rule.optInt("allowedMinutes", 30).coerceAtLeast(1) * 60
@@ -581,7 +659,7 @@ class WellbeingMonitorService : Service() {
                     state.put("warn60Sent", true)
                     showOneMinuteWarning(appName)
                 }
-                prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
+                prefs.edit().putString(stateKey, state.toString()).apply()
 
                 if (remainingSecs <= 0) {
                     hideForegroundIndicatorOnly()
@@ -596,7 +674,8 @@ class WellbeingMonitorService : Service() {
                             canExtend = false,
                             isFocusLock = false,
                             unlockText = unlockText,
-                            unlockAtMs = unlockAt
+                            unlockAtMs = unlockAt,
+                            motivationalText = motivationalText
                         )
                     }
                 } else {
@@ -628,7 +707,7 @@ class WellbeingMonitorService : Service() {
                     launches += 1
                     state.put("launchesInPeriod", launches)
                 }
-                prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
+                prefs.edit().putString(stateKey, state.toString()).apply()
 
                 val allowedLaunches = rule.optInt("allowedLaunches", 5).coerceAtLeast(1)
                 if (launches > allowedLaunches) {
@@ -644,7 +723,8 @@ class WellbeingMonitorService : Service() {
                             canExtend = false,
                             isFocusLock = false,
                             unlockText = unlockText,
-                            unlockAtMs = unlockAt
+                            unlockAtMs = unlockAt,
+                            motivationalText = motivationalText
                         )
                     }
                 } else {
@@ -833,7 +913,8 @@ class WellbeingMonitorService : Service() {
                         sessionMinutes = sessionMins,
                         sessionsPerDay = sessionsPerDay,
                         sessionsUsed = usedSessions,
-                        sessionCost = cost
+                        sessionCost = cost,
+                        motivationalText = motivationalText
                     )
                 }
             }
@@ -953,6 +1034,54 @@ class WellbeingMonitorService : Service() {
         nm.notify(WARN_NOTIFICATION_ID, notif)
     }
 
+    private fun isDayInArray(activeDaysArr: JSONArray?, weekday: Int): Boolean {
+        if (activeDaysArr == null || activeDaysArr.length() == 0) return true
+        for (i in 0 until activeDaysArr.length()) {
+            if (activeDaysArr.optInt(i, -1) == weekday) return true
+        }
+        return false
+    }
+
+    private fun findActiveIntervalEndMs(
+        intervalsArr: JSONArray?,
+        activeDaysArr: JSONArray?
+    ): Long {
+        if (intervalsArr == null || intervalsArr.length() == 0) return 0L
+        val cal = Calendar.getInstance()
+        val todayDay = isoWeekday()
+        val prevDay = if (todayDay == 1) 7 else todayDay - 1
+        val currentMins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+
+        for (i in 0 until intervalsArr.length()) {
+            val obj = intervalsArr.optJSONObject(i) ?: continue
+            val startMin = obj.optInt("startMinute", -1)
+            val endMin = obj.optInt("endMinute", -1)
+            if (startMin < 0 || startMin >= 1440 || endMin < 0 || endMin >= 1440 || startMin == endMin) {
+                continue
+            }
+            val crossesMidnight = endMin < startMin
+            val matchedToday = if (!crossesMidnight) {
+                isDayInArray(activeDaysArr, todayDay) && currentMins in startMin until endMin
+            } else {
+                (currentMins >= startMin && isDayInArray(activeDaysArr, todayDay)) ||
+                    (currentMins < endMin && isDayInArray(activeDaysArr, prevDay))
+            }
+            if (matchedToday) {
+                val endCal = Calendar.getInstance().apply {
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                    if (crossesMidnight && currentMins >= startMin) {
+                        add(Calendar.DAY_OF_YEAR, 1)
+                    }
+                    set(Calendar.HOUR_OF_DAY, endMin / 60)
+                    set(Calendar.MINUTE, endMin % 60)
+                }
+                return endCal.timeInMillis
+            }
+        }
+        return 0L
+    }
+
     private fun launchOverlay(
         mode: String,
         pkg: String,
@@ -965,7 +1094,8 @@ class WellbeingMonitorService : Service() {
         sessionsUsed: Double = 0.0,
         sessionCost: Double = 1.0,
         unlockText: String = "تفتح غدًا",
-        unlockAtMs: Long = 0L
+        unlockAtMs: Long = 0L,
+        motivationalText: String = ""
     ) {
         val intent = Intent(this, WellbeingOverlayActivity::class.java).apply {
             addFlags(
@@ -985,6 +1115,7 @@ class WellbeingMonitorService : Service() {
             putExtra(WellbeingOverlayActivity.EXTRA_SESSION_COST, sessionCost)
             putExtra(WellbeingOverlayActivity.EXTRA_UNLOCK_TEXT, unlockText)
             putExtra(WellbeingOverlayActivity.EXTRA_UNLOCK_AT_MS, unlockAtMs)
+            putExtra(WellbeingOverlayActivity.EXTRA_MOTIVATIONAL_TEXT, motivationalText)
         }
         try {
             startActivity(intent)

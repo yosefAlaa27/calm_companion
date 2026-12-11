@@ -584,14 +584,14 @@ void main() {
       ];
 
       final allBuckets = buildBuckets(events, 'day');
-      expect(allBuckets[20], closeTo(30.0, 0.01));
+      expect(allBuckets[10], closeTo(30.0, 0.01));
 
       final filteredBuckets = buildBuckets(
         events,
         'day',
         excludedPackages: {'com.a'},
       );
-      expect(filteredBuckets[20], closeTo(10.0, 0.01));
+      expect(filteredBuckets[10], closeTo(10.0, 0.01));
 
       SharedPreferences.setMockInitialValues({'active_prefix': 'guest_'});
       final prefs = await SharedPreferences.getInstance();

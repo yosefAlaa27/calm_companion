@@ -132,11 +132,6 @@ private class MizanWidgetRemoteViewsFactory(
         } else {
             Color.parseColor("#FFFFFFFF")
         }
-        val streakPillBg = if (isLightTheme) {
-            R.drawable.widget_streak_pill_light
-        } else {
-            R.drawable.widget_streak_pill_dark
-        }
 
         rv.setImageViewResource(R.id.widget_item_icon, resolveIconRes(item.iconKey))
         val iconTint = adaptTintForWidget(item.accentColor, textColor)
@@ -144,10 +139,6 @@ private class MizanWidgetRemoteViewsFactory(
 
         rv.setTextViewText(R.id.widget_item_title, item.name)
         rv.setTextColor(R.id.widget_item_title, textColor)
-
-        rv.setTextViewText(R.id.widget_item_streak, "🔥 ${item.streak}")
-        rv.setTextColor(R.id.widget_item_streak, textColor)
-        rv.setInt(R.id.widget_item_streak, "setBackgroundResource", streakPillBg)
 
         rv.setImageViewResource(
             R.id.widget_item_check,
