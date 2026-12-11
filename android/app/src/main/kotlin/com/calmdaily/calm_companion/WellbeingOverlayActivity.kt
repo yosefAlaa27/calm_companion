@@ -12,10 +12,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Bundle
 import android.os.CountDownTimer
-import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -49,6 +47,8 @@ class WellbeingOverlayActivity : Activity() {
     private var breathingAnim: ObjectAnimator? = null
     private var targetPkg: String = ""
     private var mode: String = "pause"
+    private var completedEnterSession: Boolean = false
+    private var notifiedClosed: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,6 +70,14 @@ class WellbeingOverlayActivity : Activity() {
 
         mode = intent.getStringExtra(EXTRA_MODE) ?: "pause"
         targetPkg = intent.getStringExtra(EXTRA_PACKAGE) ?: ""
+        completedEnterSession = false
+        notifiedClosed = false
+        WellbeingMonitorService.notifyOverlayActive(
+            context = this,
+            active = true,
+            targetPkg = targetPkg,
+            enteredSession = false
+        )
         val appName = intent.getStringExtra(EXTRA_APP_NAME) ?: targetPkg
         val canExtend = intent.getBooleanExtra(EXTRA_CAN_EXTEND, false)
         val isFocusLock = intent.getBooleanExtra(EXTRA_IS_FOCUS_LOCK, false)
@@ -531,32 +539,29 @@ class WellbeingOverlayActivity : Activity() {
             .putLong("pass_until_$targetPkg", System.currentTimeMillis() + 5_000L)
             .apply()
 
-        if (Settings.canDrawOverlays(this)) {
-            val timeText = if (remSec >= 60) "${(remSec + 59) / 60}m" else "${remSec}s"
-            FloatingSessionBubbleService.showCompactPill(
-                context = this,
-                packageName = targetPkg,
-                method = "mindfulPause",
-                timeText = timeText,
-                actionText = "Relock (+0.5)"
-            )
-        }
-        val notifySvc = Intent(this, WellbeingMonitorService::class.java).apply {
-            action = WellbeingMonitorService.ACTION_FOREGROUND_CHANGED
-            putExtra(WellbeingMonitorService.EXTRA_FOREGROUND_PKG, targetPkg)
-        }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(notifySvc)
-            } else {
-                startService(notifySvc)
-            }
-        } catch (_: Exception) {
-        }
+        // Single-owner handoff: notify WellbeingMonitorService so FloatingPillController
+        // exits BLOCKED_FULLSCREEN and shows the docked pill cleanly with zero race.
+        completedEnterSession = true
+        notifiedClosed = true
+        WellbeingMonitorService.notifyOverlayActive(
+            context = this,
+            active = false,
+            targetPkg = targetPkg,
+            enteredSession = true
+        )
         finish()
     }
 
     private fun goHomeAndFinish() {
+        if (!notifiedClosed) {
+            notifiedClosed = true
+            WellbeingMonitorService.notifyOverlayActive(
+                context = this,
+                active = false,
+                targetPkg = targetPkg,
+                enteredSession = false
+            )
+        }
         val homeIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
@@ -570,9 +575,46 @@ class WellbeingOverlayActivity : Activity() {
         goHomeAndFinish()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (!notifiedClosed) {
+            WellbeingMonitorService.notifyOverlayActive(
+                context = this,
+                active = true,
+                targetPkg = targetPkg,
+                enteredSession = false
+            )
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // If user pressed system Home/Recents while overlay was open, exit BLOCKED_FULLSCREEN
+        // so WellbeingMonitorService can never get stuck thinking the overlay is still covering the screen.
+        if (!isChangingConfigurations && !notifiedClosed) {
+            notifiedClosed = true
+            WellbeingMonitorService.notifyOverlayActive(
+                context = this,
+                active = false,
+                targetPkg = targetPkg,
+                enteredSession = completedEnterSession
+            )
+            finish()
+        }
+    }
+
     override fun onDestroy() {
         timer?.cancel()
         breathingAnim?.cancel()
+        if (!notifiedClosed) {
+            notifiedClosed = true
+            WellbeingMonitorService.notifyOverlayActive(
+                context = this,
+                active = false,
+                targetPkg = targetPkg,
+                enteredSession = completedEnterSession
+            )
+        }
         super.onDestroy()
     }
 

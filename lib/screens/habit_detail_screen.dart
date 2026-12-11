@@ -626,7 +626,9 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
                                 style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                               ),
                               Text(
-                                l10n.translate('search_50_icons'),
+                                l10n.locale.languageCode == 'ar'
+                                    ? '${HabitIconCatalog.all.length} أيقونة'
+                                    : '${HabitIconCatalog.all.length} icons',
                                 style: TextStyle(
                                   fontSize: 10.5,
                                   color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
@@ -676,30 +678,53 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
             ),
           ),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
+          Row(
             children: [
-              ChoiceChip(
-                label: Text(l10n.translate('freq_daily')),
-                selected: _frequencyType == FrequencyType.daily,
-                onSelected: (s) => setState(() => _frequencyType = FrequencyType.daily),
-              ),
-              ChoiceChip(
-                label: Text(l10n.translate('freq_weekly')),
-                selected: _frequencyType == FrequencyType.weeklyDays || _frequencyType == FrequencyType.weeklyTimes,
-                onSelected: (s) => setState(() => _frequencyType = FrequencyType.weeklyDays),
-              ),
-              ChoiceChip(
-                label: Text(l10n.translate('freq_every_x_days')),
-                selected: _frequencyType == FrequencyType.everyXDays,
-                onSelected: (s) => setState(() => _frequencyType = FrequencyType.everyXDays),
-              ),
-              ChoiceChip(
-                label: Text(l10n.translate('freq_once')),
-                selected: _frequencyType == FrequencyType.once,
-                onSelected: (s) => setState(() => _frequencyType = FrequencyType.once),
-              ),
+              for (final entry in [
+                (FrequencyType.daily, l10n.translate('freq_daily'), _frequencyType == FrequencyType.daily),
+                (FrequencyType.weeklyDays, l10n.translate('freq_weekly'), _frequencyType == FrequencyType.weeklyDays || _frequencyType == FrequencyType.weeklyTimes),
+                (FrequencyType.everyXDays, l10n.translate('freq_every_x_days'), _frequencyType == FrequencyType.everyXDays),
+                (FrequencyType.once, l10n.translate('freq_once'), _frequencyType == FrequencyType.once),
+              ].asMap().entries) ...[
+                if (entry.key > 0) const SizedBox(width: 6),
+                Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => setState(() => _frequencyType = entry.value.$1),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: entry.value.$3
+                            ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.22)
+                            : (isDark ? MizanColors.cardDark : MizanColors.cardLight),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: entry.value.$3
+                              ? Theme.of(context).colorScheme.primary
+                              : (isDark ? MizanColors.borderDark : MizanColors.borderLight),
+                          width: entry.value.$3 ? 1.5 : 1,
+                        ),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          entry.value.$2,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: entry.value.$3 ? FontWeight.w700 : FontWeight.w600,
+                            color: entry.value.$3
+                                ? Theme.of(context).colorScheme.primary
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 10),

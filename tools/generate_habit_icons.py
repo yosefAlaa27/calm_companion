@@ -300,7 +300,49 @@ ITEMS = [
     ("public_speak", "Symbols.record_voice_over", "", "hobbies", "تطوير الإلقاء", ["خطابة", "ثقة", "تحدث"], "mic"),
     ("design", "Symbols.brush", "", "hobbies", "تصميم جرافيك", ["ألوان", "ابداع", "فن"], "palette"),
     ("reading_novel", "Symbols.auto_stories", "", "hobbies", "قراءة رواية", ["أدب", "قصة", "كتاب"], "book"),
-    ("cooking_new", "Symbols.restaurant", "", "hobbies", "تجربة وصفة جديدة", ["مطبخ", "شيف", "طعام"], "cooking"),
+    ("cooking_new", "Symbols.restaurant", "", "hobbies", "تجربة وصفة جديدة", ["مطبخ", "شيف", "طعام", "recipe", "cooking"], "cooking"),
+
+    # Expanded library (+40 icons -> 201 total across all categories)
+    ("presentation", "Symbols.slideshow", "", "productivity", "عرض تقديمي", ["شرائح", "عمل", "presentation", "slides"], "laptop"),
+    ("spreadsheet", "Symbols.table_chart", "", "productivity", "جداول وبيانات", ["إكسل", "حسابات", "spreadsheet", "data"], "calendar"),
+    ("bookmark", "Symbols.bookmark", "", "productivity", "حفظ وقراءة لاحقاً", ["مرجعية", "مقالات", "bookmark", "save"], "book"),
+    ("folder_organize", "Symbols.folder", "", "productivity", "تنظيم الملفات", ["مجلدات", "أرشفة", "folder", "files"], "clean"),
+    ("meeting", "Symbols.groups", "", "productivity", "اجتماع وفريق", ["تعاون", "عمل", "meeting", "team"], "family"),
+    ("deadline", "Symbols.event_available", "", "productivity", "موعد نهائي", ["تسليم", "إنجاز", "deadline", "schedule"], "calendar"),
+    ("flashcards", "Symbols.style", "", "productivity", "بطاقات مراجعة", ["حفظ", "دراسة", "flashcards", "study"], "book"),
+    ("math_practice", "Symbols.calculate", "", "productivity", "رياضيات وحساب", ["مسائل", "أرقام", "math", "calculate"], "school"),
+    ("pullups", "Symbols.fitness_center", "", "fitness", "تمرين العقلة", ["ظهر", "قوة", "pullups", "bar"], "weights"),
+    ("squats", "Symbols.directions_walk", "", "fitness", "تمرين السكوات", ["أرجل", "قوة", "squats", "legs"], "walk"),
+    ("plank", "Symbols.timer", "", "fitness", "تمرين البلانك", ["بطن", "ثبات", "plank", "core"], "timer"),
+    ("volleyball", "Symbols.sports_volleyball", "", "fitness", "كرة طائرة", ["رياضة", "فريق", "volleyball", "sport"], "soccer"),
+    ("badminton", "Symbols.sports_tennis", "", "fitness", "ريشة وتنس", ["مضرب", "لعب", "badminton", "racket"], "soccer"),
+    ("skating", "Symbols.roller_skating", "", "fitness", "تزلج وحركة", ["نشاط", "هواية", "skating", "skate"], "run"),
+    ("rowing", "Symbols.rowing", "", "fitness", "تجديف وكارديو", ["لياقة", "مقاومة", "rowing", "cardio"], "swim"),
+    ("fresh_fruit", "Symbols.nutrition", "", "health", "تناول الفاكهة", ["فيتامينات", "أكل صحي", "fruit", "healthy"], "salad"),
+    ("cut_sugar", "Symbols.no_food", "", "health", "تقليل السكر", ["دايت", "حلويات", "sugar", "diet"], "salad"),
+    ("cut_caffeine", "Symbols.local_cafe", "", "health", "تقليل الكافيين", ["قهوة", "نوم", "caffeine", "coffee"], "sunrise"),
+    ("back_posture", "Symbols.accessibility_new", "", "health", "تصحيح القوام", ["ظهر", "جلوس", "posture", "back"], "yoga"),
+    ("dental_floss", "Symbols.clean_hands", "", "health", "تنظيف الأسنان بالخيط", ["أسنان", "عناية", "floss", "dental"], "bath"),
+    ("skin_routine", "Symbols.face", "", "health", "العناية بالبشرة", ["وجه", "ترطيب", "skincare", "skin"], "bath"),
+    ("eye_rest", "Symbols.visibility", "", "health", "راحة العينين", ["نظر", "شاشة", "eyes", "vision"], "heart"),
+    ("body_weight", "Symbols.monitor_weight", "", "health", "متابعة الوزن", ["ميزان", "لياقة", "weight", "scale"], "medical"),
+    ("streak_shield", "Symbols.verified_user", "", "commitment", "حماية السلسلة", ["ثبات", "استمرار", "shield", "streak"], "check"),
+    ("goal_milestone", "Symbols.flag", "", "commitment", "محطة إنجاز", ["هدف", "تقدم", "milestone", "goal"], "target"),
+    ("gold_medal", "Symbols.military_tech", "", "commitment", "وسام الالتزام", ["جائزة", "تفوق", "medal", "award"], "star"),
+    ("habit_chain", "Symbols.link", "", "commitment", "سلسلة العادات", ["ربط", "استمرارية", "chain", "link"], "repeat"),
+    ("sunrise_wake", "Symbols.wb_twilight", "", "timeOfDay", "استيقاظ الفجر", ["صباح", "مبكر", "wake", "sunrise"], "sunrise"),
+    ("noon_reset", "Symbols.light_mode", "", "timeOfDay", "تجديد منتصف اليوم", ["ظهر", "طاقة", "noon", "midday"], "sun"),
+    ("bedtime_routine", "Symbols.bedtime", "", "timeOfDay", "روتين قبل النوم", ["مساء", "راحة", "bedtime", "night"], "sleep"),
+    ("friday_kahf", "Symbols.menu_book", "", "spiritual", "سورة الكهف", ["جمعة", "قرآن", "kahf", "friday"], "quran"),
+    ("duha_prayer", "Symbols.wb_sunny", "", "spiritual", "صلاة الضحى", ["ضحى", "نافلة", "duha", "prayer"], "mosque"),
+    ("sunnah_prayers", "Symbols.mosque", "", "spiritual", "السنن الرواتب", ["صلاة", "نوافل", "sunnah", "prayer"], "mosque"),
+    ("wudu", "Symbols.water_drop", "", "spiritual", "الوضوء والطهارة", ["وضوء", "صلاة", "wudu", "purity"], "water"),
+    ("ironing", "Symbols.iron", "", "homeLife", "كي الملابس", ["ملابس", "ترتيب", "ironing", "clothes"], "laundry"),
+    ("vacuum", "Symbols.cleaning_services", "", "homeLife", "تنظيف الأرضيات", ["مكنسة", "بيت", "vacuum", "clean"], "clean"),
+    ("donate", "Symbols.card_giftcard", "", "homeLife", "إهداء وتبرع", ["كرم", "هدية", "donate", "gift"], "heart"),
+    ("deep_breath", "Symbols.spa", "", "mindfulness", "تنفس عميق", ["استرخاء", "هدوء", "breath", "calm"], "leaf"),
+    ("unplug", "Symbols.wifi_off", "", "mindfulness", "فصل الإنترنت", ["هدوء", "تركيز", "unplug", "offline"], "phone_off"),
+    ("origami_art", "Symbols.auto_awesome", "", "hobbies", "إبداع وفن", ["هواية", "تشكيل", "art", "creative"], "palette"),
 ]
 
 # Verify unique iconKeys
@@ -422,6 +464,7 @@ class HabitOutlineIconItem {
     if (iconKey.toLowerCase().contains(q)) return true;
     if (normalizeArabicSearch(labelAr).contains(q)) return true;
     if (normalizeArabicSearch(category.labelAr).contains(q)) return true;
+    if (category.labelEn.toLowerCase().contains(q)) return true;
     return tags.any((t) => normalizeArabicSearch(t).contains(q));
   }
 }

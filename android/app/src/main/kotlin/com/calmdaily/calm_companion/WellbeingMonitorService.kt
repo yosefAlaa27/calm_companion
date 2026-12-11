@@ -14,6 +14,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -52,6 +53,66 @@ class WellbeingMonitorService : Service() {
         private const val POLL_INTERVAL_MS = 500L
         const val SESSION_AWAY_TIMEOUT_MS = 30 * 60 * 1000L
 
+        @Volatile
+        private var activeInstance: WellbeingMonitorService? = null
+
+        fun onAccessibilityForegroundChanged(context: Context, pkg: String) {
+            val svc = activeInstance
+            if (svc != null) {
+                svc.handler.post { svc.handleAccessibilityForeground(pkg) }
+                return
+            }
+            if (!hasAnyActiveRules(context)) return
+            val intent = Intent(context, WellbeingMonitorService::class.java).apply {
+                action = ACTION_FOREGROUND_CHANGED
+                putExtra(EXTRA_FOREGROUND_PKG, pkg)
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (t: Throwable) {
+                MizanPillLogger.w(context, "startForegroundService failed from A11y", t)
+            }
+        }
+
+        fun onAccessibilityRecentsOpened(context: Context) {
+            val svc = activeInstance ?: return
+            svc.handler.post { svc.handleRecentsOpened() }
+        }
+
+        fun notifyOverlayActive(
+            context: Context,
+            active: Boolean,
+            targetPkg: String,
+            enteredSession: Boolean
+        ) {
+            val svc = activeInstance
+            if (svc != null) {
+                svc.handler.post {
+                    svc.handleOverlayActivityState(active, targetPkg, enteredSession)
+                }
+                return
+            }
+            if (!active && enteredSession && hasAnyActiveRules(context)) {
+                val intent = Intent(context, WellbeingMonitorService::class.java).apply {
+                    action = ACTION_FOREGROUND_CHANGED
+                    putExtra(EXTRA_FOREGROUND_PKG, targetPkg)
+                }
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(intent)
+                    } else {
+                        context.startService(intent)
+                    }
+                } catch (t: Throwable) {
+                    MizanPillLogger.w(context, "startForegroundService failed after overlay", t)
+                }
+            }
+        }
+
         fun hasAnyActiveRules(context: Context): Boolean {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             for ((key, value) in prefs.all) {
@@ -86,6 +147,9 @@ class WellbeingMonitorService : Service() {
         }
 
         fun stop(context: Context) {
+            activeInstance?.let { svc ->
+                svc.handler.post { svc.pillController?.destroy("service_stop_called") }
+            }
             FloatingSessionBubbleService.hide(context)
             try {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -106,14 +170,19 @@ class WellbeingMonitorService : Service() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private var pillController: FloatingPillController? = null
     private var isScreenInteractive = true
     private var lastForegroundPkg: String? = null
     private var lastTickMs: Long = 0L
     private var lastOverlayShownAt = 0L
     private var activeSessionPkg: String? = null
     private var showingIndicatorPkg: String? = null
-    private var lastShownPillSignature: String? = null
-    private var pendingHideRunnable: Runnable? = null
+    private var lastAccessibilityPkg: String? = null
+    private var lastAccessibilityAtMs: Long = 0L
+    private var cachedA11yEnabled: Boolean = false
+    private var lastA11yCheckMs: Long = 0L
+    private var lastSessionEnteredAtMs: Long = 0L
+    private var isFullscreenOverlayActive: Boolean = false
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -121,8 +190,10 @@ class WellbeingMonitorService : Service() {
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenInteractive = false
                     lastTickMs = 0L
+                    lastAccessibilityPkg = null
+                    lastAccessibilityAtMs = 0L
                     handler.removeCallbacks(pollRunnable)
-                    hideForegroundIndicatorOnly(immediate = true)
+                    hideForegroundIndicatorOnly(immediate = true, reason = "screen_off")
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     isScreenInteractive = true
@@ -155,6 +226,10 @@ class WellbeingMonitorService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
+        pillController = FloatingPillController(this) { pkg, method ->
+            handlePillActionClicked(pkg, method)
+        }
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         isScreenInteractive = pm?.isInteractive ?: true
         lastTickMs = System.currentTimeMillis()
@@ -170,6 +245,96 @@ class WellbeingMonitorService : Service() {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(screenReceiver, filter)
         }
+        MizanPillLogger.d(this, "WellbeingMonitorService.onCreate()")
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        pillController?.onConfigurationChanged()
+    }
+
+    private fun handlePillActionClicked(pkg: String, method: String) {
+        if (method == "mindfulPause" && pkg.isNotEmpty()) {
+            endActiveSession(pkg, goHome = true)
+        } else {
+            hideForegroundIndicatorOnly(immediate = true, reason = "relock_home_btn")
+            val home = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            try {
+                startActivity(home)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun handleAccessibilityForeground(pkg: String) {
+        if (!isScreenInteractive) return
+        lastAccessibilityPkg = pkg
+        lastAccessibilityAtMs = System.currentTimeMillis()
+        MizanPillLogger.d(this, "A11y foreground=$pkg (fullscreenActive=$isFullscreenOverlayActive)")
+        try {
+            checkForegroundApp(pkg)
+        } catch (t: Throwable) {
+            MizanPillLogger.w(this, "checkForegroundApp failed on A11y event", t)
+        }
+    }
+
+    private fun handleRecentsOpened() {
+        hideForegroundIndicatorOnly(immediate = false, reason = "recents_opened")
+    }
+
+    private fun handleOverlayActivityState(
+        active: Boolean,
+        targetPkg: String,
+        enteredSession: Boolean
+    ) {
+        isFullscreenOverlayActive = active
+        if (active) {
+            pillController?.enterBlockedFullscreen("overlay_activity_shown:$targetPkg")
+            cancelSessionNotification()
+            showingIndicatorPkg = null
+            return
+        }
+
+        pillController?.exitBlockedFullscreen("overlay_activity_closed:$targetPkg:entered=$enteredSession")
+        if (enteredSession && targetPkg.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            lastSessionEnteredAtMs = now
+            lastAccessibilityPkg = targetPkg
+            lastAccessibilityAtMs = now
+            lastForegroundPkg = targetPkg
+            try {
+                checkForegroundApp(targetPkg)
+            } catch (t: Throwable) {
+                MizanPillLogger.w(this, "checkForegroundApp failed after session enter", t)
+            }
+        }
+    }
+
+    private fun isAccessibilityDetectorEnabled(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastA11yCheckMs < 5_000L) {
+            return cachedA11yEnabled
+        }
+        lastA11yCheckMs = now
+        val enabledServices = try {
+            Settings.Secure.getString(
+                contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        cachedA11yEnabled = enabledServices.contains(
+            "$packageName/${MizanAccessibilityService::class.java.name}",
+            ignoreCase = true
+        ) || enabledServices.contains(
+            "$packageName/.MizanAccessibilityService",
+            ignoreCase = true
+        )
+        return cachedA11yEnabled
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -181,8 +346,7 @@ class WellbeingMonitorService : Service() {
                 }
             }
             ACTION_RECENTS_OPENED -> {
-                // Hide foreground indicator while Recents is visible; check if target was destroyed below
-                hideForegroundIndicatorOnly()
+                handleRecentsOpened()
             }
         }
 
@@ -209,6 +373,8 @@ class WellbeingMonitorService : Service() {
             null
         }
         if (!immediatePkg.isNullOrEmpty() && isScreenInteractive) {
+            lastAccessibilityPkg = immediatePkg
+            lastAccessibilityAtMs = System.currentTimeMillis()
             try {
                 checkForegroundApp(immediatePkg)
             } catch (_: Exception) {
@@ -222,8 +388,15 @@ class WellbeingMonitorService : Service() {
     }
 
     override fun onDestroy() {
+        MizanPillLogger.d(this, "WellbeingMonitorService.onDestroy()")
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         handler.removeCallbacks(pollRunnable)
-        hideForegroundIndicatorOnly()
+        pillController?.destroy("service_onDestroy")
+        pillController = null
+        showingIndicatorPkg = null
+        cancelSessionNotification()
         try {
             unregisterReceiver(screenReceiver)
         } catch (_: Exception) {
@@ -291,10 +464,17 @@ class WellbeingMonitorService : Service() {
 
     private fun getForegroundPackage(overridePkg: String?): String? {
         if (!overridePkg.isNullOrEmpty()) return overridePkg
+
+        val nowMs = System.currentTimeMillis()
+        // When AccessibilityService is enabled and has delivered an event, it is the sole
+        // foreground detector: do NOT fight it with lagging UsageEvents 10s polling.
+        if (isAccessibilityDetectorEnabled() && !lastAccessibilityPkg.isNullOrEmpty()) {
+            return lastAccessibilityPkg
+        }
+
         if (!hasUsageAccess()) return lastForegroundPkg
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        val now = System.currentTimeMillis()
-        val events = usm.queryEvents(now - 10_000L, now)
+        val events = usm.queryEvents(nowMs - 10_000L, nowMs)
         val event = UsageEvents.Event()
         var latestPkg: String? = null
         var latestTs = 0L
@@ -304,6 +484,14 @@ class WellbeingMonitorService : Service() {
                 @Suppress("DEPRECATION")
                 (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND)
             if (isResumed && event.timeStamp >= latestTs) {
+                // Ignore stale events from our own recently-closed WellbeingOverlayActivity
+                // during the 3s handoff after tapping Enter on Mindful Pause.
+                if (event.packageName == packageName &&
+                    !isFullscreenOverlayActive &&
+                    (nowMs - lastSessionEnteredAtMs) < 3_000L
+                ) {
+                    continue
+                }
                 latestTs = event.timeStamp
                 latestPkg = event.packageName
             }
@@ -394,9 +582,13 @@ class WellbeingMonitorService : Service() {
 
         if (pkg == null) return
 
+        if (isFullscreenOverlayActive) {
+            return
+        }
+
         val launcherPkg = defaultLauncherPackage()
         if (pkg == packageName || pkg == "com.android.systemui" || pkg == launcherPkg) {
-            hideForegroundIndicatorOnly()
+            hideForegroundIndicatorOnly(immediate = false, reason = "system_or_home:$pkg")
             lastForegroundPkg = pkg
             return
         }
@@ -406,7 +598,7 @@ class WellbeingMonitorService : Service() {
         val appName = resolveAppName(prefs, pkg)
 
         if (isFocusLocked) {
-            hideForegroundIndicatorOnly()
+            hideForegroundIndicatorOnly(immediate = true, reason = "focus_lock:$pkg")
             if (now - lastOverlayShownAt >= 1800L) {
                 lastOverlayShownAt = now
                 launchOverlay(
@@ -923,7 +1115,7 @@ class WellbeingMonitorService : Service() {
         }
     }
 
-    // Fix pill flicker: single source of truth for visibility with deduplication and hide debounce.
+        // Single-owner pill visibility via FloatingPillController state machine.
     private fun showForegroundIndicator(
         pkg: String,
         appName: String,
@@ -933,29 +1125,20 @@ class WellbeingMonitorService : Service() {
         actionText: String,
         primaryLabel: String
     ) {
-        pendingHideRunnable?.let { handler.removeCallbacks(it) }
-        pendingHideRunnable = null
-
-        val signature = "$pkg|$method|$timeText|$actionText"
-        if (Settings.canDrawOverlays(this)) {
-            if (showingIndicatorPkg == pkg && lastShownPillSignature == signature) {
-                return
-            }
-            showingIndicatorPkg = pkg
-            lastShownPillSignature = signature
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.cancel(SESSION_NOTIFICATION_ID)
-            FloatingSessionBubbleService.showCompactPill(
-                context = this,
-                packageName = pkg,
+        if (isFullscreenOverlayActive) return
+        val controller = pillController
+        if (controller != null && controller.showOrUpdate(
+                pkg = pkg,
                 method = method,
                 timeText = timeText,
-                actionText = actionText
+                actionText = actionText,
+                reason = "monitor_tick:$method"
             )
+        ) {
+            showingIndicatorPkg = pkg
+            cancelSessionNotification()
         } else {
             showingIndicatorPkg = pkg
-            lastShownPillSignature = null
-            FloatingSessionBubbleService.hide(this)
             postOngoingIndicatorNotification(
                 pkg = pkg,
                 appName = appName,
@@ -966,31 +1149,24 @@ class WellbeingMonitorService : Service() {
         }
     }
 
-    private fun hideForegroundIndicatorOnly(immediate: Boolean = false) {
+    private fun hideForegroundIndicatorOnly(
+        immediate: Boolean = false,
+        reason: String = "monitor_hide"
+    ) {
         if (immediate) {
-            pendingHideRunnable?.let { handler.removeCallbacks(it) }
-            pendingHideRunnable = null
-            performHideForegroundIndicator()
-            return
+            showingIndicatorPkg = null
+            pillController?.hideImmediately(reason)
+            cancelSessionNotification()
+        } else {
+            pillController?.scheduleHide(reason)
+            if (pillController?.state == PillOverlayState.HIDDEN) {
+                showingIndicatorPkg = null
+                cancelSessionNotification()
+            }
         }
-        if (showingIndicatorPkg == null && lastShownPillSignature == null) {
-            return
-        }
-        if (pendingHideRunnable != null) {
-            return
-        }
-        val runnable = Runnable {
-            pendingHideRunnable = null
-            performHideForegroundIndicator()
-        }
-        pendingHideRunnable = runnable
-        handler.postDelayed(runnable, 450L)
     }
 
-    private fun performHideForegroundIndicator() {
-        showingIndicatorPkg = null
-        lastShownPillSignature = null
-        FloatingSessionBubbleService.hide(this)
+    private fun cancelSessionNotification() {
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.cancel(SESSION_NOTIFICATION_ID)
@@ -1002,7 +1178,7 @@ class WellbeingMonitorService : Service() {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         closeMindfulSessionInPrefs(prefs, pkg)
         activeSessionPkg = null
-        hideForegroundIndicatorOnly(immediate = true)
+        hideForegroundIndicatorOnly(immediate = true, reason = "end_active_session:$pkg")
         if (goHome) {
             val homeIntent = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_HOME)
@@ -1152,9 +1328,16 @@ class WellbeingMonitorService : Service() {
             putExtra(WellbeingOverlayActivity.EXTRA_UNLOCK_AT_MS, unlockAtMs)
             putExtra(WellbeingOverlayActivity.EXTRA_MOTIVATIONAL_TEXT, motivationalText)
         }
+        // Hide pill synchronously before starting full-screen overlay; WellbeingOverlayActivity.onResume()
+        // transitions the state machine into BLOCKED_FULLSCREEN once actually visible (prevents stuck state
+        // if Android blocks background startActivity and falls back to FSI notification).
+        pillController?.hideImmediately("launch_overlay:$mode:$pkg")
+        cancelSessionNotification()
+        showingIndicatorPkg = null
         try {
             startActivity(intent)
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            MizanPillLogger.w(this, "startActivity(WellbeingOverlayActivity) failed; falling back to FSI", t)
             val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             val fullPi = PendingIntent.getActivity(this, 9209, intent, piFlags)
             val fallbackNotif = NotificationCompat.Builder(this, WARN_CHANNEL_ID)

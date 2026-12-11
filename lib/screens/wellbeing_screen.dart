@@ -252,29 +252,40 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     );
   }
 
-  String _formatMinutes(int minutes, {bool isAr = false}) {
-    final h = minutes ~/ 60;
-    final m = minutes % 60;
-    if (isAr) {
-      if (h > 0) return '$h س ${m.toString().padLeft(2, '0')} د';
-      return '$m د';
+  static String _toArabicDigits(String input) {
+    const western = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+    const arabic = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+    var out = input;
+    for (int i = 0; i < 10; i++) {
+      out = out.replaceAll(western[i], arabic[i]);
     }
-    if (h > 0) return '$h hr ${m.toString().padLeft(2, '0')} min';
+    return out;
+  }
+
+  String _formatMinutes(int minutes, {bool isAr = false}) {
+    final safe = minutes < 0 ? 0 : minutes;
+    final h = safe ~/ 60;
+    final m = safe % 60;
+    if (isAr) {
+      if (h > 0 && m > 0) {
+        return '${_toArabicDigits('$h')} ساعة و${_toArabicDigits('$m')} دقيقة';
+      }
+      if (h > 0) {
+        return '${_toArabicDigits('$h')} ساعة';
+      }
+      return '${_toArabicDigits('$m')} دقيقة';
+    }
+    if (h > 0 && m > 0) {
+      return '$h hr ${m.toString().padLeft(2, '0')} min';
+    }
+    if (h > 0) {
+      return '$h hr';
+    }
     return '$m min';
   }
 
-  String _formatChartDuration(int minutes, {bool isAr = false}) {
-    final h = minutes ~/ 60;
-    final m = minutes % 60;
-    if (isAr) {
-      if (h > 0 && m > 0) return '$h س $m د';
-      if (h > 0) return '$h س';
-      return '$m د';
-    }
-    if (h > 0 && m > 0) return '${h}h ${m}m';
-    if (h > 0) return '${h}h';
-    return '${m}m';
-  }
+  String _formatChartDuration(int minutes, {bool isAr = false}) =>
+      _formatMinutes(minutes, isAr: isAr);
 
   String _formatAxisDuration(int minutes) {
     if (minutes <= 0) return '0';
@@ -1008,14 +1019,14 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Total screen time (left) + Period Navigator < label > (top-right)
+                        // Total screen time (left) + compact Period Navigator < label > (top-right)
                         Directionality(
                           textDirection: TextDirection.ltr,
                           child: Row(
                             children: [
                               Container(
-                                width: 44,
-                                height: 44,
+                                width: 38,
+                                height: 38,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   gradient: LinearGradient(
@@ -1027,38 +1038,46 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                 child: Icon(
                                   Icons.alarm_rounded,
                                   color: scheme.onPrimary,
-                                  size: 22,
+                                  size: 20,
                                 ),
                               ),
-                              const SizedBox(width: 12),
+                              const SizedBox(width: 10),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      _formatMinutes(totalMinutes, isAr: isAr),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.w800,
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        _formatMinutes(totalMinutes, isAr: isAr),
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        style: const TextStyle(
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w800,
+                                        ),
                                       ),
                                     ),
-                                    Text(
-                                      isAr
-                                          ? 'إجمالي وقت الشاشة'
-                                          : 'Total Screen Time',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: scheme.onSurfaceVariant,
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        isAr
+                                            ? 'إجمالي وقت الشاشة'
+                                            : 'Total Screen Time',
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 2,
@@ -1067,7 +1086,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                 decoration: BoxDecoration(
                                   color: scheme.surfaceContainerHighest
                                       .withValues(alpha: 0.55),
-                                  borderRadius: BorderRadius.circular(24),
+                                  borderRadius: BorderRadius.circular(20),
                                   border: Border.all(
                                     color: isDark
                                         ? MizanColors.borderDark
@@ -1077,26 +1096,26 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    IconButton(
-                                      key: const Key('wellbeing_prev_period_btn'),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(
-                                        minWidth: 28,
-                                        minHeight: 28,
+                                    SizedBox(
+                                      width: 24,
+                                      height: 26,
+                                      child: IconButton(
+                                        key: const Key('wellbeing_prev_period_btn'),
+                                        padding: EdgeInsets.zero,
+                                        iconSize: 16,
+                                        tooltip:
+                                            isAr ? 'الفترة السابقة' : 'Previous',
+                                        icon: const Icon(
+                                          Icons.chevron_left_rounded,
+                                        ),
+                                        onPressed: () {
+                                          setState(() {
+                                            _dateOffset--;
+                                            _selectedBucketIndex = null;
+                                          });
+                                          _reloadRange();
+                                        },
                                       ),
-                                      tooltip:
-                                          isAr ? 'الفترة السابقة' : 'Previous',
-                                      icon: const Icon(
-                                        Icons.chevron_left_rounded,
-                                        size: 20,
-                                      ),
-                                      onPressed: () {
-                                        setState(() {
-                                          _dateOffset--;
-                                          _selectedBucketIndex = null;
-                                        });
-                                        _reloadRange();
-                                      },
                                     ),
                                     PopupMenuButton<String>(
                                       key: const Key(
@@ -1124,45 +1143,55 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                           child: Text(isAr ? 'أسبوع' : 'Week'),
                                         ),
                                       ],
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 6,
-                                          vertical: 4,
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 82,
                                         ),
-                                        child: Text(
-                                          _rangeDateLabel(l10n),
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w700,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 3,
+                                            vertical: 3,
+                                          ),
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: Text(
+                                              _rangeDateLabel(l10n),
+                                              maxLines: 1,
+                                              softWrap: false,
+                                              style: const TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                    IconButton(
-                                      key: const Key('wellbeing_next_period_btn'),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(
-                                        minWidth: 28,
-                                        minHeight: 28,
+                                    SizedBox(
+                                      width: 24,
+                                      height: 26,
+                                      child: IconButton(
+                                        key: const Key('wellbeing_next_period_btn'),
+                                        padding: EdgeInsets.zero,
+                                        iconSize: 16,
+                                        tooltip: isAr ? 'الفترة التالية' : 'Next',
+                                        icon: Icon(
+                                          Icons.chevron_right_rounded,
+                                          color: _dateOffset < 0
+                                              ? null
+                                              : scheme.outline
+                                                  .withValues(alpha: 0.4),
+                                        ),
+                                        onPressed: _dateOffset < 0
+                                            ? () {
+                                                setState(() {
+                                                  _dateOffset++;
+                                                  _selectedBucketIndex = null;
+                                                });
+                                                _reloadRange();
+                                              }
+                                            : null,
                                       ),
-                                      tooltip: isAr ? 'الفترة التالية' : 'Next',
-                                      icon: Icon(
-                                        Icons.chevron_right_rounded,
-                                        size: 20,
-                                        color: _dateOffset < 0
-                                            ? null
-                                            : scheme.outline
-                                                .withValues(alpha: 0.4),
-                                      ),
-                                      onPressed: _dateOffset < 0
-                                          ? () {
-                                              setState(() {
-                                                _dateOffset++;
-                                                _selectedBucketIndex = null;
-                                              });
-                                              _reloadRange();
-                                            }
-                                          : null,
                                     ),
                                   ],
                                 ),
@@ -1182,15 +1211,21 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                               color: scheme.primary.withValues(alpha: 0.14),
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            child: Text(
-                              _selectedRange == 'week' &&
-                                      _chartBuckets.length == 7
-                                  ? '${_weekdayLabels(isAr)[_selectedBucketIndex!]} · ${_formatChartDuration(_chartBuckets[_selectedBucketIndex!].round(), isAr: isAr)}'
-                                  : '${_formatChartDuration(_chartBuckets[_selectedBucketIndex!].round(), isAr: isAr)} · ${_formatHourLabel(_selectedBucketIndex!, isAr: isAr)}',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: scheme.primary,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Text(
+                                _selectedRange == 'week' &&
+                                        _chartBuckets.length == 7
+                                    ? '${_weekdayLabels(isAr)[_selectedBucketIndex!]} · ${_formatChartDuration(_chartBuckets[_selectedBucketIndex!].round(), isAr: isAr)}'
+                                    : '${_formatChartDuration(_chartBuckets[_selectedBucketIndex!].round(), isAr: isAr)} · ${_formatHourLabel(_selectedBucketIndex!, isAr: isAr)}',
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.primary,
+                                ),
                               ),
                             ),
                           ),
@@ -1409,11 +1444,25 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                       ),
                                     ),
                                     const SizedBox(width: 8),
-                                    Text(
-                                      _formatMinutes(app.usedMinutesToday, isAr: isAr),
-                                      style: const TextStyle(
-                                        fontSize: 12.8,
-                                        fontWeight: FontWeight.w700,
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 120,
+                                      ),
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        alignment: AlignmentDirectional.centerEnd,
+                                        child: Text(
+                                          _formatMinutes(
+                                            app.usedMinutesToday,
+                                            isAr: isAr,
+                                          ),
+                                          maxLines: 1,
+                                          softWrap: false,
+                                          style: const TextStyle(
+                                            fontSize: 12.8,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ],

@@ -96,7 +96,7 @@ void main() {
   });
 
   test('Every iconKey in HabitIconCatalog has a native drawable and Arabic label, and search normalizes Arabic', () {
-    expect(HabitIconCatalog.all.length, greaterThanOrEqualTo(150));
+    expect(HabitIconCatalog.all.length, greaterThanOrEqualTo(200));
     for (final item in HabitIconCatalog.all) {
       expect(item.labelAr.trim().isNotEmpty, isTrue, reason: 'Missing Arabic label for ${item.iconKey}');
       final drawable = File('android/app/src/main/res/drawable/ic_habit_${item.iconKey}.xml');

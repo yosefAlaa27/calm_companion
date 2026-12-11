@@ -58,6 +58,7 @@ class HabitOutlineIconItem {
     if (iconKey.toLowerCase().contains(q)) return true;
     if (normalizeArabicSearch(labelAr).contains(q)) return true;
     if (normalizeArabicSearch(category.labelAr).contains(q)) return true;
+    if (category.labelEn.toLowerCase().contains(q)) return true;
     return tags.any((t) => normalizeArabicSearch(t).contains(q));
   }
 }
@@ -225,7 +226,47 @@ class HabitIconCatalog {
     HabitOutlineIconItem(iconKey: 'public_speak', icon: Symbols.record_voice_over, legacyEmoji: '', category: HabitOutlineCategory.hobbies, labelAr: 'تطوير الإلقاء', tags: ['خطابة', 'ثقة', 'تحدث']),
     HabitOutlineIconItem(iconKey: 'design', icon: Symbols.brush, legacyEmoji: '', category: HabitOutlineCategory.hobbies, labelAr: 'تصميم جرافيك', tags: ['ألوان', 'ابداع', 'فن']),
     HabitOutlineIconItem(iconKey: 'reading_novel', icon: Symbols.auto_stories, legacyEmoji: '', category: HabitOutlineCategory.hobbies, labelAr: 'قراءة رواية', tags: ['أدب', 'قصة', 'كتاب']),
-    HabitOutlineIconItem(iconKey: 'cooking_new', icon: Symbols.restaurant, legacyEmoji: '', category: HabitOutlineCategory.hobbies, labelAr: 'تجربة وصفة جديدة', tags: ['مطبخ', 'شيف', 'طعام']),
+    HabitOutlineIconItem(iconKey: 'cooking_new', icon: Symbols.restaurant, legacyEmoji: '', category: HabitOutlineCategory.hobbies, labelAr: 'تجربة وصفة جديدة', tags: ['مطبخ', 'شيف', 'طعام', 'recipe', 'cooking']),
+    HabitOutlineIconItem(iconKey: 'presentation', icon: Symbols.slideshow, legacyEmoji: '', category: HabitOutlineCategory.productivity, labelAr: 'عرض تقديمي', tags: ['شرائح', 'عمل', 'presentation', 'slides']),
+    HabitOutlineIconItem(iconKey: 'spreadsheet', icon: Symbols.table_chart, legacyEmoji: '', category: HabitOutlineCategory.productivity, labelAr: 'جداول وبيانات', tags: ['إكسل', 'حسابات', 'spreadsheet', 'data']),
+    HabitOutlineIconItem(iconKey: 'bookmark', icon: Symbols.bookmark, legacyEmoji: '', category: HabitOutlineCategory.productivity, labelAr: 'حفظ وقراءة لاحقاً', tags: ['مرجعية', 'مقالات', 'bookmark', 'save']),
+    HabitOutlineIconItem(iconKey: 'folder_organize', icon: Symbols.folder, legacyEmoji: '', category: HabitOutlineCategory.productivity, labelAr: 'تنظيم الملفات', tags: ['مجلدات', 'أرشفة', 'folder', 'files']),
+    HabitOutlineIconItem(iconKey: 'meeting', icon: Symbols.groups, legacyEmoji: '', category: HabitOutlineCategory.productivity, labelAr: 'اجتماع وفريق', tags: ['تعاون', 'عمل', 'meeting', 'team']),
+    HabitOutlineIconItem(iconKey: 'deadline', icon: Symbols.event_available, legacyEmoji: '', category: HabitOutlineCategory.productivity, labelAr: 'موعد نهائي', tags: ['تسليم', 'إنجاز', 'deadline', 'schedule']),
+    HabitOutlineIconItem(iconKey: 'flashcards', icon: Symbols.style, legacyEmoji: '', category: HabitOutlineCategory.productivity, labelAr: 'بطاقات مراجعة', tags: ['حفظ', 'دراسة', 'flashcards', 'study']),
+    HabitOutlineIconItem(iconKey: 'math_practice', icon: Symbols.calculate, legacyEmoji: '', category: HabitOutlineCategory.productivity, labelAr: 'رياضيات وحساب', tags: ['مسائل', 'أرقام', 'math', 'calculate']),
+    HabitOutlineIconItem(iconKey: 'pullups', icon: Symbols.fitness_center, legacyEmoji: '', category: HabitOutlineCategory.fitness, labelAr: 'تمرين العقلة', tags: ['ظهر', 'قوة', 'pullups', 'bar']),
+    HabitOutlineIconItem(iconKey: 'squats', icon: Symbols.directions_walk, legacyEmoji: '', category: HabitOutlineCategory.fitness, labelAr: 'تمرين السكوات', tags: ['أرجل', 'قوة', 'squats', 'legs']),
+    HabitOutlineIconItem(iconKey: 'plank', icon: Symbols.timer, legacyEmoji: '', category: HabitOutlineCategory.fitness, labelAr: 'تمرين البلانك', tags: ['بطن', 'ثبات', 'plank', 'core']),
+    HabitOutlineIconItem(iconKey: 'volleyball', icon: Symbols.sports_volleyball, legacyEmoji: '', category: HabitOutlineCategory.fitness, labelAr: 'كرة طائرة', tags: ['رياضة', 'فريق', 'volleyball', 'sport']),
+    HabitOutlineIconItem(iconKey: 'badminton', icon: Symbols.sports_tennis, legacyEmoji: '', category: HabitOutlineCategory.fitness, labelAr: 'ريشة وتنس', tags: ['مضرب', 'لعب', 'badminton', 'racket']),
+    HabitOutlineIconItem(iconKey: 'skating', icon: Symbols.roller_skating, legacyEmoji: '', category: HabitOutlineCategory.fitness, labelAr: 'تزلج وحركة', tags: ['نشاط', 'هواية', 'skating', 'skate']),
+    HabitOutlineIconItem(iconKey: 'rowing', icon: Symbols.rowing, legacyEmoji: '', category: HabitOutlineCategory.fitness, labelAr: 'تجديف وكارديو', tags: ['لياقة', 'مقاومة', 'rowing', 'cardio']),
+    HabitOutlineIconItem(iconKey: 'fresh_fruit', icon: Symbols.nutrition, legacyEmoji: '', category: HabitOutlineCategory.health, labelAr: 'تناول الفاكهة', tags: ['فيتامينات', 'أكل صحي', 'fruit', 'healthy']),
+    HabitOutlineIconItem(iconKey: 'cut_sugar', icon: Symbols.no_food, legacyEmoji: '', category: HabitOutlineCategory.health, labelAr: 'تقليل السكر', tags: ['دايت', 'حلويات', 'sugar', 'diet']),
+    HabitOutlineIconItem(iconKey: 'cut_caffeine', icon: Symbols.local_cafe, legacyEmoji: '', category: HabitOutlineCategory.health, labelAr: 'تقليل الكافيين', tags: ['قهوة', 'نوم', 'caffeine', 'coffee']),
+    HabitOutlineIconItem(iconKey: 'back_posture', icon: Symbols.accessibility_new, legacyEmoji: '', category: HabitOutlineCategory.health, labelAr: 'تصحيح القوام', tags: ['ظهر', 'جلوس', 'posture', 'back']),
+    HabitOutlineIconItem(iconKey: 'dental_floss', icon: Symbols.clean_hands, legacyEmoji: '', category: HabitOutlineCategory.health, labelAr: 'تنظيف الأسنان بالخيط', tags: ['أسنان', 'عناية', 'floss', 'dental']),
+    HabitOutlineIconItem(iconKey: 'skin_routine', icon: Symbols.face, legacyEmoji: '', category: HabitOutlineCategory.health, labelAr: 'العناية بالبشرة', tags: ['وجه', 'ترطيب', 'skincare', 'skin']),
+    HabitOutlineIconItem(iconKey: 'eye_rest', icon: Symbols.visibility, legacyEmoji: '', category: HabitOutlineCategory.health, labelAr: 'راحة العينين', tags: ['نظر', 'شاشة', 'eyes', 'vision']),
+    HabitOutlineIconItem(iconKey: 'body_weight', icon: Symbols.monitor_weight, legacyEmoji: '', category: HabitOutlineCategory.health, labelAr: 'متابعة الوزن', tags: ['ميزان', 'لياقة', 'weight', 'scale']),
+    HabitOutlineIconItem(iconKey: 'streak_shield', icon: Symbols.verified_user, legacyEmoji: '', category: HabitOutlineCategory.commitment, labelAr: 'حماية السلسلة', tags: ['ثبات', 'استمرار', 'shield', 'streak']),
+    HabitOutlineIconItem(iconKey: 'goal_milestone', icon: Symbols.flag, legacyEmoji: '', category: HabitOutlineCategory.commitment, labelAr: 'محطة إنجاز', tags: ['هدف', 'تقدم', 'milestone', 'goal']),
+    HabitOutlineIconItem(iconKey: 'gold_medal', icon: Symbols.military_tech, legacyEmoji: '', category: HabitOutlineCategory.commitment, labelAr: 'وسام الالتزام', tags: ['جائزة', 'تفوق', 'medal', 'award']),
+    HabitOutlineIconItem(iconKey: 'habit_chain', icon: Symbols.link, legacyEmoji: '', category: HabitOutlineCategory.commitment, labelAr: 'سلسلة العادات', tags: ['ربط', 'استمرارية', 'chain', 'link']),
+    HabitOutlineIconItem(iconKey: 'sunrise_wake', icon: Symbols.wb_twilight, legacyEmoji: '', category: HabitOutlineCategory.timeOfDay, labelAr: 'استيقاظ الفجر', tags: ['صباح', 'مبكر', 'wake', 'sunrise']),
+    HabitOutlineIconItem(iconKey: 'noon_reset', icon: Symbols.light_mode, legacyEmoji: '', category: HabitOutlineCategory.timeOfDay, labelAr: 'تجديد منتصف اليوم', tags: ['ظهر', 'طاقة', 'noon', 'midday']),
+    HabitOutlineIconItem(iconKey: 'bedtime_routine', icon: Symbols.bedtime, legacyEmoji: '', category: HabitOutlineCategory.timeOfDay, labelAr: 'روتين قبل النوم', tags: ['مساء', 'راحة', 'bedtime', 'night']),
+    HabitOutlineIconItem(iconKey: 'friday_kahf', icon: Symbols.menu_book, legacyEmoji: '', category: HabitOutlineCategory.spiritual, labelAr: 'سورة الكهف', tags: ['جمعة', 'قرآن', 'kahf', 'friday']),
+    HabitOutlineIconItem(iconKey: 'duha_prayer', icon: Symbols.wb_sunny, legacyEmoji: '', category: HabitOutlineCategory.spiritual, labelAr: 'صلاة الضحى', tags: ['ضحى', 'نافلة', 'duha', 'prayer']),
+    HabitOutlineIconItem(iconKey: 'sunnah_prayers', icon: Symbols.mosque, legacyEmoji: '', category: HabitOutlineCategory.spiritual, labelAr: 'السنن الرواتب', tags: ['صلاة', 'نوافل', 'sunnah', 'prayer']),
+    HabitOutlineIconItem(iconKey: 'wudu', icon: Symbols.water_drop, legacyEmoji: '', category: HabitOutlineCategory.spiritual, labelAr: 'الوضوء والطهارة', tags: ['وضوء', 'صلاة', 'wudu', 'purity']),
+    HabitOutlineIconItem(iconKey: 'ironing', icon: Symbols.iron, legacyEmoji: '', category: HabitOutlineCategory.homeLife, labelAr: 'كي الملابس', tags: ['ملابس', 'ترتيب', 'ironing', 'clothes']),
+    HabitOutlineIconItem(iconKey: 'vacuum', icon: Symbols.cleaning_services, legacyEmoji: '', category: HabitOutlineCategory.homeLife, labelAr: 'تنظيف الأرضيات', tags: ['مكنسة', 'بيت', 'vacuum', 'clean']),
+    HabitOutlineIconItem(iconKey: 'donate', icon: Symbols.card_giftcard, legacyEmoji: '', category: HabitOutlineCategory.homeLife, labelAr: 'إهداء وتبرع', tags: ['كرم', 'هدية', 'donate', 'gift']),
+    HabitOutlineIconItem(iconKey: 'deep_breath', icon: Symbols.spa, legacyEmoji: '', category: HabitOutlineCategory.mindfulness, labelAr: 'تنفس عميق', tags: ['استرخاء', 'هدوء', 'breath', 'calm']),
+    HabitOutlineIconItem(iconKey: 'unplug', icon: Symbols.wifi_off, legacyEmoji: '', category: HabitOutlineCategory.mindfulness, labelAr: 'فصل الإنترنت', tags: ['هدوء', 'تركيز', 'unplug', 'offline']),
+    HabitOutlineIconItem(iconKey: 'origami_art', icon: Symbols.auto_awesome, legacyEmoji: '', category: HabitOutlineCategory.hobbies, labelAr: 'إبداع وفن', tags: ['هواية', 'تشكيل', 'art', 'creative']),
   ];
 
   static final Map<String, HabitOutlineIconItem> _byKey = {

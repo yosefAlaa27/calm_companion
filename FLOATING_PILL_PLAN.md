@@ -1,42 +1,34 @@
-# Floating Pill Flicker Fix & Full Audit – Living Plan
+# Floating Pill Architecture & Verification Plan
 
-## Part 1: Floating Pill Flicker Root Cause & Solution
+## Root Causes Found in Full Forensic Trace
+1. **Two competing overlay owners + background `startService()` failures**:
+   - Both `WellbeingOverlayActivity.startMindfulSessionAndFinish()` and `WellbeingMonitorService.showForegroundIndicator()` directly started `FloatingSessionBubbleService`.
+   - `FloatingSessionBubbleService` was a separate non-foreground `Service`; on Android 12+, calling `startService()` from background throws `BackgroundServiceStartNotAllowedException` (silently swallowed) and raced with `stopSelf()`.
+2. **Accessibility vs. `UsageEvents` polling race**:
+   - Even when `MizanAccessibilityService` was active, the 500 ms `pollRunnable` queried a lagging 10 s `UsageEvents` window that could still report `WellbeingOverlayActivity` (`packageName`) or the launcher, causing `checkForegroundApp` to flip back and forth and hide/show the pill or re-launch the full-screen overlay.
+3. **`WellbeingOverlayActivity` forwarded by Accessibility + 60 s lock-in**:
+   - `MizanAccessibilityService` forwarded `WellbeingOverlayActivity` (because its class name contains `"Activity"`), setting `lastAccessibilityPkg = packageName` and hiding the pill.
+4. **Delayed `hide()` on `onDestroy()` and before full-screen overlays**:
+   - `hideForegroundIndicatorOnly()` defaulted to a 450 ms delayed `Runnable`, leaking the overlay view on `onDestroy()` and allowing the pill to overlap `WellbeingOverlayActivity`.
+5. **Right-edge `measure()` / `post { snap }` jump**:
+   - Computing `x = screenW - measuredW` after `addView` caused a 1-frame horizontal jump when appearing, expanding, or rotating.
+6. **Swallowed `addView` / `updateViewLayout` exceptions**:
+   - References (`rootContainer`) were stored before `WindowManager.addView()` succeeded, leaving half-attached state if `addView` threw.
+7. **Stuck full-screen state if user pressed system Home on `WellbeingOverlayActivity`**:
+   - Relying only on `onDestroy()` risked leaving the monitor thinking the full-screen overlay was still visible when `onStop()` ran instead.
 
-### Root Causes Found in Code
-1. **Self-overlay feedback loop (`MizanAccessibilityService.kt` + `WellbeingMonitorService.kt`)**:
-   - When `FloatingSessionBubbleService` called `windowManager.addView(pill, params)`, Android emitted `AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED` with `event.packageName == com.calmdaily.calm_companion` (our own package, class `android.widget.LinearLayout`).
-   - `MizanAccessibilityService` forwarded this as `ACTION_FOREGROUND_CHANGED` to `WellbeingMonitorService`.
-   - `WellbeingMonitorService.checkForegroundApp` saw `pkg == packageName` and immediately called `hideForegroundIndicatorOnly()`, which called `stopService(FloatingSessionBubbleService)` -> `windowManager.removeView(pill)`.
-   - On the next 500ms poll tick, `getForegroundPackage(null)` saw the limited app still in foreground and called `startService(ACTION_SHOW)` -> `windowManager.addView(pill)` again, repeating the disappear/reappear flicker loop.
-2. **Transient windows (IME keyboards, popups, dialogs) causing immediate teardown**:
-   - `MizanAccessibilityService` forwarded keyboard/IME, popup, and toast `TYPE_WINDOW_STATE_CHANGED` events as foreground app switches, immediately hiding/destroying the pill with zero debounce.
-3. **Redundant `startService` / `stopService` races every 500ms**:
-   - `WellbeingMonitorService` called `FloatingSessionBubbleService.showCompactPill(...)` on every 500ms poll tick even when `(pkg, method, timeText, actionText)` had not changed.
-   - `FloatingSessionBubbleService.hide()` called `stopService()`, racing against `startService(ACTION_SHOW)` and repeatedly destroying/recreating the overlay view.
+## State Machine & Single-Owner Architecture
+- **Sole owner**: [FloatingPillController.kt](android/app/src/main/kotlin/com/calmdaily/calm_companion/FloatingPillController.kt), instantiated and destroyed exclusively by `WellbeingMonitorService` on `Looper.getMainLooper()`.
+- **States (`PillOverlayState`)**: `HIDDEN`, `DOCKED_COLLAPSED`, `EXPANDED`, `BLOCKED_FULLSCREEN`.
+- **View lifecycle**: `WindowManager.addView()` runs at most once per service lifetime. Hidden states set `View.GONE` + `0×0` + `FLAG_NOT_TOUCHABLE` (zero repeated `addView`/`removeView` flicker). Visible states strictly use `WRAP_CONTENT` + `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_NO_LIMITS`.
+- **Zero-jump edge docking**: Left dock uses `Gravity.TOP | Gravity.LEFT` with `x = 0`; right dock uses `Gravity.TOP | Gravity.RIGHT` with `x = 0`. Persists `floating_pill_side_right` and `floating_pill_y`.
+- **Hysteresis**: Non-immediate hides debounce by `600 ms` (cancelled immediately if the limited app stays foreground). Screen-off, explicit Relock/End, overlay launch, and `onDestroy()` transition immediately.
+- **No A11y vs. UsageEvents fighting**: When `MizanAccessibilityService` is enabled in `Settings.Secure`, it is the sole foreground detector; `pollRunnable` ticks timers without querying `UsageEvents`.
+- **Legacy service shim**: `FloatingSessionBubbleService.kt` owns zero views and stops immediately if ever invoked.
+- **Debug logging**: Single tag `MizanPill` (`MizanPillLogger`), gated by `ENABLE_TEMP_DEBUG_LOGS` / `ApplicationInfo.FLAG_DEBUGGABLE`. Capture with:
+  `adb logcat -s MizanPill`
 
-### Solution Implemented
-- [x] **Filter self-overlay & transient windows in `MizanAccessibilityService.kt`**: Ignore our own package unless `className` is an Activity, and ignore IME/keyboard/popup/toast windows.
-- [x] **Single source of truth, deduplication & hide debounce in `WellbeingMonitorService.kt`**:
-  - Deduplicate `showForegroundIndicator` by `(pkg, method, timeText, actionText)` signature so unchanged ticks do not send redundant `startService` intents.
-  - Cancel any pending hide when `showForegroundIndicator` runs.
-  - Debounce non-immediate hides by `450ms` so transient window changes during app load never flicker the pill; keep immediate hide for explicit Relock/End, block overlay, launcher, or screen-off.
-- [x] **Update-in-place & race-free hide in `FloatingSessionBubbleService.kt`**:
-  - Track `isRunning` and update existing `TextView`/`ImageView` only when values actually change; never call `updateViewLayout` outside user drag.
-  - Send `ACTION_HIDE` instead of `stopService()` from `hide(context)` when running so `onStartCommand` serializes show/hide cleanly on the main thread.
-
-### Manual Device Test Steps (Part 1)
-1. Enable a Mindful Pause or Time Limit rule on Chrome (or YouTube).
-2. Open the limited app and wait 10 seconds while it finishes loading — verify the pill appears once and stays rock-solid without shaking, disappearing, or reappearing.
-3. Tap the search/address bar to open the keyboard — verify the pill stays visible and does not flicker.
-4. Drag the pill to a new position — verify it moves smoothly and stays put across timer ticks.
-5. Tap the action button (`Relock (+0.5)` / `End`) — verify the pill disappears immediately and returns to home.
-6. Press Home or switch to an unlimited app — verify the pill disappears cleanly within ~0.5s.
-
----
-
-## Part 2: Security & iOS-Readiness Audit Checklist
-- [x] Inspect `AndroidManifest.xml`, `build.gradle.kts`, `pubspec.yaml`, and Kotlin/Dart files for security issues
-- [x] Check dependency versions (22 packages have newer versions; no critical blockers)
-- [x] Audit iOS readiness (platform guards clean, zero `dart:io` assumptions, all plugins iOS-compatible, `Info.plist` TODOs & Screen Time/Alarm/WidgetKit product blockers documented)
-- [x] Apply safe security fixes (`android:usesCleartextTraffic="false"` in `AndroidManifest.xml`, `filterTouchesWhenObscured = true` on floating pill action button)
-- [x] Run `flutter analyze` and `flutter test`
+## Remaining Risks (No Local Android SDK Compilation)
+- Kotlin files were statically reviewed line-by-line (imports, nullability, main Looper thread safety, API 24–37 flags, no `BuildConfig` reference), **not compiled locally**. Compile in GitHub Actions / Android Studio to verify.
+- Some OEMs (Samsung One UI Edge Panels) share the screen edge gesture zone; dragging the pill vertically away from the Edge Panel handle avoids gesture collision.
+- Once confirmed stable on device, flip `MizanPillLogger.ENABLE_TEMP_DEBUG_LOGS = false`.
