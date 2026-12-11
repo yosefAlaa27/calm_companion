@@ -6,7 +6,10 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -70,9 +73,9 @@ class WellbeingOverlayActivity : Activity() {
         val canExtend = intent.getBooleanExtra(EXTRA_CAN_EXTEND, false)
         val isFocusLock = intent.getBooleanExtra(EXTRA_IS_FOCUS_LOCK, false)
         val pauseSeconds = intent.getIntExtra(EXTRA_PAUSE_SECONDS, 5).coerceAtLeast(1)
-        val sessionMinutes = intent.getIntExtra(EXTRA_SESSION_MINUTES, 10).coerceAtLeast(1)
+        val sessionMinutes = intent.getIntExtra(EXTRA_SESSION_MINUTES, 5).coerceAtLeast(1)
         val sessionsPerDay = intent.getIntExtra(EXTRA_SESSIONS_PER_DAY, 10).coerceAtLeast(1)
-        val sessionsUsed = intent.getIntExtra(EXTRA_SESSIONS_USED, 0).coerceAtLeast(0)
+        val sessionsUsed = intent.getDoubleExtra(EXTRA_SESSIONS_USED, 0.0).coerceAtLeast(0.0)
         val sessionCost = intent.getDoubleExtra(EXTRA_SESSION_COST, 1.0).coerceIn(0.1, 1.0)
         val unlockText = intent.getStringExtra(EXTRA_UNLOCK_TEXT) ?: "تفتح غدًا"
         val unlockAtMs = intent.getLongExtra(EXTRA_UNLOCK_AT_MS, 0L)
@@ -271,7 +274,7 @@ class WellbeingOverlayActivity : Activity() {
         pauseSeconds: Int,
         sessionMinutes: Int,
         sessionsPerDay: Int,
-        sessionsUsed: Int,
+        sessionsUsed: Double,
         sessionCost: Double,
         px: (Int) -> Int
     ) {
@@ -285,18 +288,53 @@ class WellbeingOverlayActivity : Activity() {
         }
         root.addView(title)
 
-        val remainingSessions = (sessionsPerDay - sessionsUsed).coerceAtLeast(0)
+        val remainingSessions = (sessionsPerDay.toDouble() - sessionsUsed).coerceAtLeast(0.0)
+        val remFormatted = if (kotlin.math.abs(remainingSessions - remainingSessions.toInt()) < 0.05) {
+            "${remainingSessions.toInt()}"
+        } else {
+            String.format(Locale.US, "%.1f", remainingSessions)
+        }
         val effectiveSessionMin = ((sessionMinutes * sessionCost)).let {
             if (it < 1.0) 1 else it.toInt()
         }
         val quietSessions = TextView(this).apply {
-            text = "تبقّت $remainingSessions من أصل $sessionsPerDay جلسات اليوم · مدة الجلسة $effectiveSessionMin د"
-            textSize = 13f
-            setTextColor(Color.parseColor("#94A3B8"))
+            text = "$remFormatted/$sessionsPerDay left · ${effectiveSessionMin}m"
+            textSize = 13.5f
+            setTextColor(Color.parseColor("#CBD5E1"))
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, px(28))
+            setPadding(0, 0, 0, px(10))
         }
         root.addView(quietSessions)
+
+        val dotsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        val dotCount = sessionsPerDay.coerceAtMost(12)
+        val fullCount = remainingSessions.toInt().coerceIn(0, dotCount)
+        val hasHalf = (remainingSessions - fullCount) >= 0.25 && fullCount < dotCount
+        for (i in 0 until dotCount) {
+            val fillType = when {
+                i < fullCount -> 2 // full
+                i == fullCount && hasHalf -> 1 // half
+                else -> 0 // empty
+            }
+            dotsRow.addView(
+                SessionDotView(this, fillType),
+                LinearLayout.LayoutParams(px(10), px(10)).apply {
+                    marginStart = px(3)
+                    marginEnd = px(3)
+                }
+            )
+        }
+        root.addView(
+            dotsRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = px(22) }
+        )
 
         val circleHost = FrameLayout(this).apply {
             clipChildren = false
@@ -456,20 +494,13 @@ class WellbeingOverlayActivity : Activity() {
             .apply()
 
         if (Settings.canDrawOverlays(this)) {
-            val remaining = (sessionsPerDay.toDouble() - newUsed).coerceAtLeast(0.0)
-            val remFmt = if ((remaining - remaining.toInt()) < 0.05) {
-                "${remaining.toInt()}"
-            } else {
-                String.format(Locale.US, "%.1f", remaining)
-            }
-            FloatingSessionBubbleService.showForRule(
+            val timeText = if (remSec >= 60) "${(remSec + 59) / 60}m" else "${remSec}s"
+            FloatingSessionBubbleService.showCompactPill(
                 context = this,
                 packageName = targetPkg,
                 method = "mindfulPause",
-                remainingSec = remSec,
-                totalSec = remSec,
-                primaryLabel = "متبقي $remFmt من $sessionsPerDay",
-                hintLabel = "الإنهاء الآن يُحتسب نصف جلسة"
+                timeText = timeText,
+                actionText = "Relock (+0.5)"
             )
         }
         val notifySvc = Intent(this, WellbeingMonitorService::class.java).apply {
@@ -505,5 +536,35 @@ class WellbeingOverlayActivity : Activity() {
         timer?.cancel()
         breathingAnim?.cancel()
         super.onDestroy()
+    }
+
+    private class SessionDotView(
+        context: Context,
+        private val fillType: Int // 0 = empty, 1 = half, 2 = full
+    ) : View(context) {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.WHITE
+        }
+        private val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#33FFFFFF")
+        }
+        private val oval = RectF()
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            oval.set(0f, 0f, w, h)
+            when (fillType) {
+                2 -> canvas.drawOval(oval, fillPaint)
+                1 -> {
+                    canvas.drawOval(oval, dimPaint)
+                    canvas.drawArc(oval, 90f, 180f, true, fillPaint)
+                }
+                else -> canvas.drawOval(oval, dimPaint)
+            }
+        }
     }
 }

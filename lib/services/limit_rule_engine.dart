@@ -425,7 +425,7 @@ class LimitRuleEngine {
     final reserved =
         s.activeSessionReserved > 0.0 ? s.activeSessionReserved : 1.0;
     final halfNormalSec = (rule.sessionMinutes * 60) / 2.0;
-    final endedBeforeHalf = s.activeSessionElapsedSec < halfNormalSec;
+    final endedBeforeHalf = s.activeSessionElapsedSec <= halfNormalSec;
     final actualCost = endedBeforeHalf && reserved >= 1.0 ? 0.5 : reserved;
     final refund = (reserved - actualCost).clamp(0.0, 1.0);
     final nextUsed =
