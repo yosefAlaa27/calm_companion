@@ -72,6 +72,7 @@ abstract class NotificationScheduler {
     required bool isAlarm,
     DateTimeComponents? matchDateTimeComponents,
     bool withHabitActions = false,
+    bool isFocus = false,
   });
 
   Future<void> showImmediate({
@@ -81,6 +82,7 @@ abstract class NotificationScheduler {
     String? payload,
     bool highPriority = true,
     bool isAlarm = false,
+    bool isFocus = false,
   });
 
   Future<void> cancel(int id);
@@ -107,6 +109,7 @@ class WebNoOpNotificationScheduler implements NotificationScheduler {
     required bool isAlarm,
     DateTimeComponents? matchDateTimeComponents,
     bool withHabitActions = false,
+    bool isFocus = false,
   }) async {}
 
   @override
@@ -117,6 +120,7 @@ class WebNoOpNotificationScheduler implements NotificationScheduler {
     String? payload,
     bool highPriority = true,
     bool isAlarm = false,
+    bool isFocus = false,
   }) async {}
 
   @override
@@ -138,31 +142,51 @@ class AndroidNotificationScheduler implements NotificationScheduler {
   static const String channelStandardDesc =
       'Calm scheduled reminders for your daily habits';
 
-  static const String channelAlarmId = 'mizan_habit_alarms';
-  static const String channelAlarmName = 'Mizan 360 Full-Screen Alarms';
-  static const String channelAlarmDesc =
-      'High-priority full-screen alerts for important habits';
-
-  static const List<AndroidNotificationAction> habitActions = [
-    AndroidNotificationAction(
-      'habit_done',
-      'تمّت ✓',
-      showsUserInterface: false,
-      cancelNotification: true,
-    ),
-    AndroidNotificationAction(
-      'habit_later',
-      'بعد 15 دقيقة',
-      showsUserInterface: false,
-      cancelNotification: true,
-    ),
-    AndroidNotificationAction(
-      'habit_skip',
-      'تخطّي',
-      showsUserInterface: false,
-      cancelNotification: true,
-    ),
+  /// Removed notification channels deleted automatically on startup so existing
+  /// installs don't keep stale channels in Android notification settings.
+  static const List<String> deletedChannelIds = [
+    'mizan_habit_alarms',
+    'mizan_habit_alarms_v3_sound_only',
+    'mizan_focus_service',
+    'mizan_focus_alerts',
   ];
+
+  static const String channelFocusId = 'mizan_focus_notifications';
+  static const String channelFocusName = 'Mizan 360 Focus Timer';
+  static const String channelFocusDesc =
+      'Focus timer completion and strict-mode warnings';
+
+  static List<AndroidNotificationAction> habitActionsForLocale(
+    String langCode, {
+    int snoozeMinutes = 15,
+  }) {
+    final isAr = langCode == 'ar';
+    return [
+      AndroidNotificationAction(
+        'habit_done',
+        isAr ? 'تمّت ✓' : 'Mark as done',
+        showsUserInterface: false,
+        cancelNotification: true,
+      ),
+      AndroidNotificationAction(
+        'habit_later',
+        formatSnoozeActionLabel(snoozeMinutes, localeCode: langCode),
+        showsUserInterface: false,
+        cancelNotification: true,
+      ),
+    ];
+  }
+
+  String _localeCode = 'ar';
+  int _snoozeMinutes = 15;
+
+  void setLocaleCode(String code) {
+    _localeCode = code == 'en' ? 'en' : 'ar';
+  }
+
+  void setSnoozeMinutes(int minutes) {
+    _snoozeMinutes = minutes.clamp(1, 240);
+  }
 
   @override
   Future<void> init({
@@ -176,31 +200,38 @@ class AndroidNotificationScheduler implements NotificationScheduler {
       onDidReceiveNotificationResponse: onForegroundResponse,
       onDidReceiveBackgroundNotificationResponse: onBackgroundResponse,
     );
+    try {
+      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      for (final oldChannelId in deletedChannelIds) {
+        await androidPlugin?.deleteNotificationChannel(channelId: oldChannelId);
+      }
+    } catch (_) {}
   }
 
   NotificationDetails _details({
     required bool isAlarm,
     required bool withHabitActions,
     bool highPriority = true,
+    bool isFocus = false,
   }) {
+    final String channelId = isFocus ? channelFocusId : channelStandardId;
+    final String channelName = isFocus ? channelFocusName : channelStandardName;
+    final String channelDesc = isFocus ? channelFocusDesc : channelStandardDesc;
     final androidDetails = AndroidNotificationDetails(
-      isAlarm ? channelAlarmId : channelStandardId,
-      isAlarm ? channelAlarmName : channelStandardName,
-      channelDescription: isAlarm ? channelAlarmDesc : channelStandardDesc,
-      importance: isAlarm || highPriority ? Importance.max : Importance.high,
-      priority: isAlarm || highPriority ? Priority.max : Priority.high,
-      fullScreenIntent: isAlarm,
-      category: isAlarm
-          ? AndroidNotificationCategory.alarm
-          : AndroidNotificationCategory.reminder,
-      audioAttributesUsage: isAlarm
-          ? AudioAttributesUsage.alarm
-          : AudioAttributesUsage.notification,
-      additionalFlags: isAlarm ? Int32List.fromList(<int>[4]) : null,
+      channelId,
+      channelName,
+      channelDescription: channelDesc,
+      importance: highPriority ? Importance.max : Importance.high,
+      priority: highPriority ? Priority.max : Priority.high,
+      category: AndroidNotificationCategory.reminder,
+      audioAttributesUsage: AudioAttributesUsage.notification,
       visibility: NotificationVisibility.public,
       playSound: true,
       enableVibration: true,
-      actions: withHabitActions ? habitActions : null,
+      actions: withHabitActions && !isFocus
+          ? habitActionsForLocale(_localeCode, snoozeMinutes: _snoozeMinutes)
+          : null,
     );
     return NotificationDetails(android: androidDetails);
   }
@@ -215,6 +246,7 @@ class AndroidNotificationScheduler implements NotificationScheduler {
     required bool isAlarm,
     DateTimeComponents? matchDateTimeComponents,
     bool withHabitActions = false,
+    bool isFocus = false,
   }) async {
     final tzDate = tz.TZDateTime(
       tz.local,
@@ -233,8 +265,9 @@ class AndroidNotificationScheduler implements NotificationScheduler {
       notificationDetails: _details(
         isAlarm: isAlarm,
         withHabitActions: withHabitActions,
+        isFocus: isFocus,
       ),
-      androidScheduleMode: isAlarm
+      androidScheduleMode: isAlarm && !isFocus
           ? AndroidScheduleMode.alarmClock
           : AndroidScheduleMode.exactAllowWhileIdle,
       matchDateTimeComponents: matchDateTimeComponents,
@@ -250,6 +283,7 @@ class AndroidNotificationScheduler implements NotificationScheduler {
     String? payload,
     bool highPriority = true,
     bool isAlarm = false,
+    bool isFocus = false,
   }) async {
     await _plugin.show(
       id: id,
@@ -259,6 +293,7 @@ class AndroidNotificationScheduler implements NotificationScheduler {
         isAlarm: isAlarm,
         withHabitActions: false,
         highPriority: highPriority,
+        isFocus: isFocus,
       ),
       payload: payload,
     );
@@ -372,9 +407,16 @@ class NotificationService {
   }
 
   Future<void> _handleForegroundResponse(NotificationResponse response) async {
+    // Gracefully dismiss legacy removed 'habit_skip' action from pre-update notifications.
+    if (response.actionId == 'habit_skip') {
+      if (response.id != null) {
+        await cancelById(response.id!);
+      }
+      return;
+    }
+
     if (response.actionId == 'habit_done' ||
-        response.actionId == 'habit_later' ||
-        response.actionId == 'habit_skip') {
+        response.actionId == 'habit_later') {
       final prefs = await SharedPreferences.getInstance();
       final res = await applyNotificationAction(
         prefs: prefs,
@@ -486,6 +528,57 @@ class NotificationService {
     return scheduled;
   }
 
+  Future<void> cancelAllHabitReminders({List<Habit> previousHabits = const []}) async {
+    if (!_initialized) await init();
+
+    try {
+      final pending = await _scheduler.pendingRequests();
+      for (final req in pending) {
+        final payload = req.payload;
+        if (payload == null || payload.isEmpty) continue;
+        try {
+          final map = jsonDecode(payload);
+          if (map is Map<String, dynamic> && map.containsKey('habitId')) {
+            await _scheduler.cancel(req.id);
+          }
+        } catch (_) {}
+      }
+
+      for (final habit in previousHabits) {
+        await _scheduler.cancel(deterministicNotificationId(habit.id));
+        await _scheduler
+            .cancel(deterministicNotificationId(habit.id, suffix: 'snooze'));
+        for (int weekday = 1; weekday <= 7; weekday++) {
+          await _scheduler
+              .cancel(deterministicNotificationId(habit.id, suffix: 'w$weekday'));
+        }
+      }
+
+      if (_useNativeAlarmChannel && isSupportedAndroid) {
+        try {
+          await _alarmsChannel.invokeMethod('cancelAllHabitAlarms');
+        } catch (e) {
+          debugPrint('Native cancelAllHabitAlarms error: $e');
+        }
+      }
+    } catch (e) {
+      debugPrint('Notification cancelAllHabitReminders error: $e');
+    }
+  }
+
+  Future<void> rescheduleAllHabitReminders(
+    List<Habit> habits, {
+    List<Habit> previousHabits = const [],
+    DateTime? now,
+  }) async {
+    await cancelAllHabitReminders(previousHabits: previousHabits);
+    for (final habit in habits) {
+      if (habit.hasAlert) {
+        await scheduleHabitReminder(habit, now: now);
+      }
+    }
+  }
+
   Future<void> cancelHabitReminder(String habitId) async {
     if (!_initialized) await init();
 
@@ -524,6 +617,39 @@ class NotificationService {
     }
   }
 
+  Future<void> setSnoozeMinutes(int minutes) async {
+    final clamped = minutes.clamp(1, 240);
+    if (_scheduler is AndroidNotificationScheduler) {
+      _scheduler.setSnoozeMinutes(clamped);
+    }
+    if (_useNativeAlarmChannel && isSupportedAndroid) {
+      try {
+        await _alarmsChannel.invokeMethod('setSnoozeMinutes', {
+          'minutes': clamped,
+        });
+      } catch (_) {}
+    }
+  }
+
+  Future<String> _loadActiveLocaleCode() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final prefix = prefs.getString('active_prefix') ?? 'guest_';
+      final code = prefs.getString('${prefix}mizan_locale') ??
+          prefs.getString('mizan_locale') ??
+          'ar';
+      final snoozeMinutes =
+          (prefs.getInt('${prefix}mizan_snooze_minutes') ?? 15).clamp(1, 240);
+      if (_scheduler is AndroidNotificationScheduler) {
+        _scheduler.setLocaleCode(code);
+        _scheduler.setSnoozeMinutes(snoozeMinutes);
+      }
+      return code == 'en' ? 'en' : 'ar';
+    } catch (_) {
+      return 'ar';
+    }
+  }
+
   Future<void> scheduleHabitReminder(Habit habit, {DateTime? now}) async {
     if (!_initialized) await init();
 
@@ -531,8 +657,9 @@ class NotificationService {
     if (!habit.hasAlert) return;
 
     final currentNow = now ?? DateTime.now();
-    final title = habitNotificationTitle(habit);
-    final body = habitNotificationBody();
+    final localeCode = await _loadActiveLocaleCode();
+    final title = habitNotificationTitle(habit, localeCode: localeCode);
+    final body = habitNotificationBody(localeCode: localeCode);
 
     if (habit.isFullScreenAlarm && _useNativeAlarmChannel && isSupportedAndroid) {
       try {
@@ -551,10 +678,11 @@ class NotificationService {
           'specificWeekdays': habit.specificWeekdays,
           'oneShot': habit.frequencyType == FrequencyType.once,
         });
-        return;
       } catch (e) {
-        debugPrint('Native scheduleHabitAlarm fallback: $e');
+        debugPrint('Native scheduleHabitAlarm error: $e');
       }
+      // Full-screen alarms run exclusively through native HabitAlarmService (no Flutter fallback #6).
+      return;
     }
 
     try {
@@ -708,6 +836,9 @@ class NotificationService {
         if (!habit.hasAlert || habit.frequencyType != FrequencyType.everyXDays) {
           continue;
         }
+        if (habit.isFullScreenAlarm && _useNativeAlarmChannel && isSupportedAndroid) {
+          continue;
+        }
         await _scheduleEveryXDaysWindow(
           habit,
           now: currentNow,
@@ -718,6 +849,24 @@ class NotificationService {
     } catch (e) {
       debugPrint('topUpHabitReminders error: $e');
     }
+  }
+
+  /// Runs a full habit-reminder reschedule once after an app update (so pre-update
+  /// notifications with old channels or removed actions are replaced), and falls
+  /// back to [topUpHabitReminders] on subsequent launches.
+  Future<bool> rescheduleOnceAfterUpdate(
+    SharedPreferences prefs,
+    List<Habit> habits, {
+    String migrationKey = 'mizan_notif_reschedule_v3',
+    DateTime? now,
+  }) async {
+    if (prefs.getBool(migrationKey) != true) {
+      await rescheduleAllHabitReminders(habits, now: now);
+      await prefs.setBool(migrationKey, true);
+      return true;
+    }
+    await topUpHabitReminders(habits, now: now);
+    return false;
   }
 
   Future<void> showTimerCompleteNotification({
@@ -731,6 +880,7 @@ class NotificationService {
         title: title,
         body: body,
         highPriority: true,
+        isFocus: true,
       );
     } catch (e) {
       debugPrint('Timer notification error: $e');
@@ -753,6 +903,7 @@ class NotificationService {
           scheduledLocal: scheduledAt,
           payload: jsonEncode({'type': 'focus_end'}),
           isAlarm: false,
+          isFocus: true,
         );
       }
     } catch (e) {
@@ -776,6 +927,7 @@ class NotificationService {
         title: title,
         body: body,
         highPriority: true,
+        isFocus: true,
       );
     } catch (e) {
       debugPrint('Stay-in-app warning notification error: $e');

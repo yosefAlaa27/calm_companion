@@ -3,6 +3,8 @@ import '../l10n/app_localizations.dart';
 import '../services/auth_service.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/launcher_icon_service.dart';
+import '../services/notification_action_handler.dart';
+import '../services/notification_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_icon_catalog.dart';
 import '../theme/colors.dart';
@@ -164,6 +166,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         await widget.storageService.migrateGuestDataToUser(user.uid);
       }
       await widget.storageService.setCurrentUserUid(user.uid);
+      await NotificationService.instance
+          .rescheduleAllHabitReminders(widget.storageService.loadHabits());
     }
 
     if (mounted) {
@@ -180,7 +184,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (widget.cloudSyncService != null) {
       await widget.cloudSyncService!.handleSignOut();
     } else {
+      final previousHabits = widget.storageService.loadHabits();
       await widget.storageService.setCurrentUserUid(null);
+      await NotificationService.instance.rescheduleAllHabitReminders(
+        widget.storageService.loadHabits(),
+        previousHabits: previousHabits,
+      );
     }
     if (mounted) {
       setState(() {
@@ -242,15 +251,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [
                       CircleAvatar(
                         radius: 20,
-                        backgroundColor: (isDark
-                                ? MizanColors.primaryLavenderDark
-                                : MizanColors.primaryLavender)
+                        backgroundColor: Theme.of(context)
+                            .colorScheme
+                            .primary
                             .withValues(alpha: 0.16),
                         child: Icon(
                           Icons.person_outline_rounded,
-                          color: isDark
-                              ? MizanColors.primaryLavenderDark
-                              : MizanColors.primaryLavender,
+                          color: Theme.of(context).colorScheme.primary,
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -343,7 +350,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
                     ),
                   ),
-                  activeColor: MizanColors.clayTerracotta,
                   value: _autoDeleteOnce,
                   onChanged: (val) {
                     setState(() => _autoDeleteOnce = val);
@@ -364,20 +370,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
                     ),
                   ),
-                  trailing: DropdownButton<int>(
-                    value: widget.storageService.loadSnoozeMinutes(),
-                    underline: const SizedBox.shrink(),
-                    items: [5, 10, 15, 30, 60]
-                        .map((m) => DropdownMenuItem<int>(
-                              value: m,
-                              child: Text('$m ${l10n.translate('minutes_unit')}'),
-                            ))
-                        .toList(),
-                    onChanged: (val) async {
-                      if (val != null) {
-                        await widget.storageService.saveSnoozeMinutes(val);
-                        setState(() {});
-                      }
+                  trailing: Builder(
+                    builder: (context) {
+                      final currentSnooze =
+                          widget.storageService.loadSnoozeMinutes();
+                      final options = <int>{
+                        ...kSnoozeMinuteOptions,
+                        currentSnooze,
+                      }.toList()
+                        ..sort();
+                      final langCode = l10n.locale.languageCode;
+                      return DropdownButton<int>(
+                        value: currentSnooze,
+                        underline: const SizedBox.shrink(),
+                        items: options
+                            .map((m) => DropdownMenuItem<int>(
+                                  value: m,
+                                  child: Text(
+                                    formatSnoozeOptionLabel(
+                                      m,
+                                      localeCode: langCode,
+                                    ),
+                                  ),
+                                ))
+                            .toList(),
+                        onChanged: (val) async {
+                          if (val != null) {
+                            await widget.storageService.saveSnoozeMinutes(val);
+                            await NotificationService.instance
+                                .setSnoozeMinutes(val);
+                            await NotificationService.instance
+                                .rescheduleAllHabitReminders(
+                              widget.storageService.loadHabits(),
+                            );
+                            if (mounted) setState(() {});
+                          }
+                        },
+                      );
                     },
                   ),
                 ),
@@ -393,7 +422,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: ListTile(
               leading: Icon(
                 Icons.tune_rounded,
-                color: isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender,
+                color: Theme.of(context).colorScheme.primary,
               ),
               title: Text(
                 l10n.translate('more_customization_title'),
@@ -433,7 +462,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                   ),
                   value: _quotesEnabled,
-                  activeColor: MizanColors.primaryLavender,
                   onChanged: (val) async {
                     setState(() => _quotesEnabled = val);
                     await widget.storageService.saveQuotesEnabled(val);
@@ -1085,7 +1113,7 @@ class _SettingRadioTile<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isSelected = value == groupValue;
-    final activeColor = isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender;
+    final activeColor = Theme.of(context).colorScheme.primary;
 
     return ListTile(
       leading: Icon(

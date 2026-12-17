@@ -20,6 +20,7 @@ class FocusSettings {
   final bool soundsEnabled;
   final FocusStrictMode strictMode;
   final bool keepScreenOnInFlexible;
+  final String ambientSoundId;
 
   const FocusSettings({
     this.focusMin = 25,
@@ -30,6 +31,7 @@ class FocusSettings {
     this.soundsEnabled = true,
     this.strictMode = FocusStrictMode.flexible,
     this.keepScreenOnInFlexible = true,
+    this.ambientSoundId = 'none',
   });
 
   FocusSettings copyWith({
@@ -41,6 +43,7 @@ class FocusSettings {
     bool? soundsEnabled,
     FocusStrictMode? strictMode,
     bool? keepScreenOnInFlexible,
+    String? ambientSoundId,
   }) {
     return FocusSettings(
       focusMin: focusMin ?? this.focusMin,
@@ -53,6 +56,7 @@ class FocusSettings {
       strictMode: strictMode ?? this.strictMode,
       keepScreenOnInFlexible:
           keepScreenOnInFlexible ?? this.keepScreenOnInFlexible,
+      ambientSoundId: ambientSoundId ?? this.ambientSoundId,
     );
   }
 
@@ -65,6 +69,7 @@ class FocusSettings {
         'soundsEnabled': soundsEnabled,
         'strictMode': strictMode.name,
         'keepScreenOnInFlexible': keepScreenOnInFlexible,
+        'ambientSoundId': ambientSoundId,
       };
 
   factory FocusSettings.fromJson(Map<String, dynamic> json) => FocusSettings(
@@ -77,5 +82,6 @@ class FocusSettings {
         soundsEnabled: json['soundsEnabled'] as bool? ?? true,
         strictMode: FocusStrictMode.fromKey(json['strictMode'] as String?),
         keepScreenOnInFlexible: json['keepScreenOnInFlexible'] as bool? ?? true,
+        ambientSoundId: json['ambientSoundId'] as String? ?? 'none',
       );
 }

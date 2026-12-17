@@ -16,9 +16,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.provider.Settings
 import androidx.annotation.Keep
 import androidx.core.app.NotificationCompat
@@ -26,9 +23,21 @@ import androidx.core.app.NotificationCompat
 @Keep
 class HabitAlarmService : Service() {
     companion object {
-        // Brand new channel ID so old immutable low-importance channel settings cannot mute or downgrade alarms
-        const val CHANNEL_ID = "mizan_habit_alarms_v2"
+        // Brand new channel ID (v3) with vibration disabled so existing installs migrate cleanly
+        const val CHANNEL_ID = "mizan_habit_alarms_v3"
+        private val LEGACY_CHANNEL_IDS = listOf("mizan_habit_alarms", "mizan_habit_alarms_v2")
         const val NOTIFICATION_ID_BASE = 9400
+
+        fun migrateAlarmChannels(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            for (oldId in LEGACY_CHANNEL_IDS) {
+                try {
+                    nm.deleteNotificationChannel(oldId)
+                } catch (_: Exception) {
+                }
+            }
+        }
 
         const val ACTION_START_ALARM = "com.calmdaily.calm_companion.HABIT_ALARM_START"
         const val ACTION_DONE = "com.calmdaily.calm_companion.HABIT_ALARM_DONE"
@@ -47,7 +56,6 @@ class HabitAlarmService : Service() {
     }
 
     private var mediaPlayer: MediaPlayer? = null
-    private var vibrator: Vibrator? = null
     private var activeNotifId = NOTIFICATION_ID_BASE
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -79,7 +87,7 @@ class HabitAlarmService : Service() {
                     body = body,
                     iconKey = iconKey,
                     accentColor = accentColor,
-                    minutes = 15
+                    minutes = HabitAlarmManager.getSnoozeMinutes(this)
                 )
                 cancelAndStop(alarmId)
                 return START_NOT_STICKY
@@ -132,7 +140,7 @@ class HabitAlarmService : Service() {
             startForeground(activeNotifId, notification)
         }
 
-        startLoopingAlarmAudioAndVibration()
+        startLoopingAlarmAudio()
 
         // When unlocked/in use, Android downgrades fullScreenIntent to heads-up only.
         // If overlay permission is granted, also launch the full-screen alarm Activity directly.
@@ -174,6 +182,7 @@ class HabitAlarmService : Service() {
 
     private fun ensureAlarmChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        migrateAlarmChannels(this)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val alarmSound = Uri.parse("android.resource://$packageName/${R.raw.habit_alarm}")
         val attrs = AudioAttributes.Builder()
@@ -188,7 +197,8 @@ class HabitAlarmService : Service() {
             description = "تنبيهات المنبّه الكامل للعادات المهمة حتى على شاشة القفل"
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setBypassDnd(true)
-            enableVibration(true)
+            enableVibration(false)
+            vibrationPattern = null
             setSound(alarmSound, attrs)
         }
         nm.createNotificationChannel(channel)
@@ -229,19 +239,23 @@ class HabitAlarmService : Service() {
             true
         }
 
+        val isAr = isArabicLocale()
+        val safeTitle = title.ifBlank { if (isAr) "تذكير عادة" else "Habit Reminder" }
+        val safeBody = body.ifBlank {
+            if (isAr) "حان وقت عادتك الآن" else "Time for your habit"
+        }
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(body)
+            .setContentTitle(safeTitle)
+            .setContentText(safeBody)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
             .setContentIntent(fullScreenPi)
-            .addAction(0, "تمّت ✓", actionPending(ACTION_DONE, 2))
-            .addAction(0, "+15 دقيقة", actionPending(ACTION_SNOOZE, 3))
-            .addAction(0, "تجاهل", actionPending(ACTION_DISMISS, 4))
+            .addAction(0, if (isAr) "تمّت ✓" else "Mark as done", actionPending(ACTION_DONE, 2))
+            .addAction(0, HabitAlarmManager.formatSnoozeLabel(this, isAr, longForm = false), actionPending(ACTION_SNOOZE, 3))
 
         if (canFullScreen) {
             builder.setFullScreenIntent(fullScreenPi, true)
@@ -252,7 +266,20 @@ class HabitAlarmService : Service() {
         }
     }
 
-    private fun startLoopingAlarmAudioAndVibration() {
+    private fun isArabicLocale(): Boolean {
+        return try {
+            val fp = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            val prefix = fp.getString("flutter.active_prefix", "guest_") ?: "guest_"
+            val lang = fp.getString("flutter.${prefix}mizan_locale", null)
+                ?: fp.getString("flutter.mizan_locale", null)
+                ?: java.util.Locale.getDefault().language
+            lang.lowercase(java.util.Locale.US).startsWith("ar")
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun startLoopingAlarmAudio() {
         stopAlarmPlayback()
         try {
             val attrs = AudioAttributes.Builder()
@@ -284,33 +311,6 @@ class HabitAlarmService : Service() {
             }
         } catch (_: Exception) {
         }
-
-        try {
-            vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                vm.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-            }
-            val pattern = longArrayOf(0, 600, 600)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val effect = VibrationEffect.createWaveform(pattern, 0)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    val vAttrs = android.os.VibrationAttributes.Builder()
-                        .setUsage(android.os.VibrationAttributes.USAGE_ALARM)
-                        .build()
-                    vibrator?.vibrate(effect, vAttrs)
-                } else {
-                    @Suppress("DEPRECATION")
-                    vibrator?.vibrate(effect)
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator?.vibrate(pattern, 0)
-            }
-        } catch (_: Exception) {
-        }
     }
 
     private fun stopAlarmPlayback() {
@@ -320,11 +320,6 @@ class HabitAlarmService : Service() {
         } catch (_: Exception) {
         }
         mediaPlayer = null
-        try {
-            vibrator?.cancel()
-        } catch (_: Exception) {
-        }
-        vibrator = null
     }
 
     override fun onDestroy() {

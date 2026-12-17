@@ -90,21 +90,38 @@ class _FocusAnalyticsSettingsScreenState
     }
   }
 
-  String _periodTitle() {
+  String _toLatinDigits(String input) {
+    const arabicIndic = '٠١٢٣٤٥٦٧٨٩';
+    final buf = StringBuffer();
+    for (int i = 0; i < input.length; i++) {
+      final idx = arabicIndic.indexOf(input[i]);
+      buf.write(idx >= 0 ? '$idx' : input[i]);
+    }
+    return buf.toString();
+  }
+
+  String _formatDate(DateTime d, String localeCode, {bool monthOnly = false, bool short = false}) {
+    final pattern = monthOnly
+        ? 'MMMM y'
+        : (short ? 'd MMM' : 'd MMMM y');
+    return _toLatinDigits(DateFormat(pattern, localeCode).format(d));
+  }
+
+  String _periodTitle(String localeCode) {
     final now = DateTime.now();
     if (_period == 'day') {
       final d = DateTime(now.year, now.month, now.day)
           .add(Duration(days: _periodOffset));
-      return DateFormat.yMMMd('ar').format(d);
+      return _formatDate(d, localeCode);
     } else if (_period == 'week') {
       final start = DateTime(now.year, now.month, now.day)
           .subtract(Duration(days: now.weekday % 7))
           .add(Duration(days: _periodOffset * 7));
       final end = start.add(const Duration(days: 6));
-      return '${DateFormat.MMMd('ar').format(start)} - ${DateFormat.MMMd('ar').format(end)}';
+      return '${_formatDate(start, localeCode, short: true)} - ${_formatDate(end, localeCode, short: true)}';
     } else {
       final m = DateTime(now.year, now.month + _periodOffset, 1);
-      return DateFormat.yMMMM('ar').format(m);
+      return _formatDate(m, localeCode, monthOnly: true);
     }
   }
 
@@ -122,8 +139,9 @@ class _FocusAnalyticsSettingsScreenState
       ),
     );
     if (mounted) {
+      final l10n = AppLocalizations.of(context);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم حفظ إعدادات المؤقت')),
+        SnackBar(content: Text(l10n.translate('focus_settings_saved'))),
       );
     }
   }
@@ -132,19 +150,26 @@ class _FocusAnalyticsSettingsScreenState
     String? existingId,
     String initialName = '',
   }) async {
+    final l10n = AppLocalizations.of(context);
     final ctrl = TextEditingController(text: initialName);
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(existingId == null ? 'إضافة تصنيف' : 'تعديل التصنيف'),
+        title: Text(
+          existingId == null
+              ? l10n.translate('focus_add_category_title')
+              : l10n.translate('focus_edit_category_title'),
+        ),
         content: TextField(
           controller: ctrl,
-          decoration: const InputDecoration(hintText: 'اسم التصنيف...'),
+          decoration: InputDecoration(
+            hintText: l10n.translate('focus_category_name_hint'),
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('إلغاء'),
+            child: Text(l10n.translate('cancel')),
           ),
           ElevatedButton(
             onPressed: () async {
@@ -155,7 +180,7 @@ class _FocusAnalyticsSettingsScreenState
               }
               if (ctx.mounted) Navigator.of(ctx).pop();
             },
-            child: const Text('حفظ'),
+            child: Text(l10n.translate('save')),
           ),
         ],
       ),
@@ -165,10 +190,15 @@ class _FocusAnalyticsSettingsScreenState
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final l10n = AppLocalizations.of(context);
+    final localeCode = l10n.locale.languageCode;
+    final isAr = localeCode == 'ar';
+    final prevIcon = isAr ? Symbols.chevron_right : Symbols.chevron_left;
+    final nextIcon = isAr ? Symbols.chevron_left : Symbols.chevron_right;
 
     final content = Scaffold(
       appBar: AppBar(
-        title: const Text('التحليلات والإعدادات'),
+        title: Text(l10n.translate('focus_analytics_settings')),
       ),
       body: AnimatedBuilder(
         animation: Listenable.merge([widget.storageService, widget.focusController]),
@@ -204,10 +234,19 @@ class _FocusAnalyticsSettingsScreenState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       SegmentedButton<String>(
-                        segments: const [
-                          ButtonSegment(value: 'day', label: Text('يوم')),
-                          ButtonSegment(value: 'week', label: Text('أسبوع')),
-                          ButtonSegment(value: 'month', label: Text('شهر')),
+                        segments: [
+                          ButtonSegment(
+                            value: 'day',
+                            label: Text(l10n.translate('focus_period_day')),
+                          ),
+                          ButtonSegment(
+                            value: 'week',
+                            label: Text(l10n.translate('focus_period_week')),
+                          ),
+                          ButtonSegment(
+                            value: 'month',
+                            label: Text(l10n.translate('focus_period_month')),
+                          ),
                         ],
                         selected: {_period},
                         onSelectionChanged: (val) {
@@ -222,18 +261,18 @@ class _FocusAnalyticsSettingsScreenState
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           IconButton(
-                            icon: const Icon(Symbols.chevron_left),
+                            icon: Icon(prevIcon),
                             onPressed: () => setState(() => _periodOffset--),
                           ),
                           Text(
-                            _periodTitle(),
+                            _periodTitle(localeCode),
                             style: const TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
                           IconButton(
-                            icon: const Icon(Symbols.chevron_right),
+                            icon: Icon(nextIcon),
                             onPressed: _periodOffset < 0
                                 ? () => setState(() => _periodOffset++)
                                 : null,
@@ -242,14 +281,14 @@ class _FocusAnalyticsSettingsScreenState
                       ),
                       const Divider(),
                       if (byCategory.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 8),
-                          child: Text('لا توجد جلسات تركيز في هذه الفترة.'),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Text(l10n.translate('focus_no_sessions_period')),
                         )
                       else
                         ...byCategory.entries.map((entry) {
-                          final catName =
-                              widget.storageService.resolveCategoryName(entry.key);
+                          final catName = widget.storageService
+                              .resolveCategoryName(entry.key, l10n: l10n);
                           final totalMins = entry.value.fold<int>(
                               0, (sum, s) => sum + (s.actualSec ~/ 60));
                           return ListTile(
@@ -259,7 +298,13 @@ class _FocusAnalyticsSettingsScreenState
                             title: Text(catName,
                                 style: const TextStyle(fontWeight: FontWeight.w600)),
                             trailing: Text(
-                              '$totalMins د • ${entry.value.length} جلسات',
+                              l10n.translate(
+                                'focus_cat_summary',
+                                params: {
+                                  'mins': '$totalMins',
+                                  'count': '${entry.value.length}',
+                                },
+                              ),
                               style: const TextStyle(fontWeight: FontWeight.w700),
                             ),
                           );
@@ -306,7 +351,7 @@ class _FocusAnalyticsSettingsScreenState
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           IconButton(
-                            icon: const Icon(Symbols.chevron_left),
+                            icon: Icon(prevIcon),
                             onPressed: () => setState(() {
                               _calendarMonth = DateTime(
                                 _calendarMonth.year,
@@ -315,14 +360,14 @@ class _FocusAnalyticsSettingsScreenState
                             }),
                           ),
                           Text(
-                            DateFormat.yMMMM('ar').format(_calendarMonth),
+                            _formatDate(_calendarMonth, localeCode, monthOnly: true),
                             style: const TextStyle(
                               fontSize: 14.5,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
                           IconButton(
-                            icon: const Icon(Symbols.chevron_right),
+                            icon: Icon(nextIcon),
                             onPressed: () => setState(() {
                               _calendarMonth = DateTime(
                                 _calendarMonth.year,
@@ -336,7 +381,13 @@ class _FocusAnalyticsSettingsScreenState
                       _buildCalendarGrid(allSessions, isDark),
                       const Divider(height: 20),
                       Text(
-                        'جلسات ${DateFormat.yMMMd('ar').format(_selectedDay)} (${selectedDaySessions.length})',
+                        l10n.translate(
+                          'focus_sessions_for_date',
+                          params: {
+                            'date': _formatDate(_selectedDay, localeCode),
+                            'count': '${selectedDaySessions.length}',
+                          },
+                        ),
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
@@ -344,12 +395,14 @@ class _FocusAnalyticsSettingsScreenState
                       ),
                       const SizedBox(height: 6),
                       if (selectedDaySessions.isEmpty)
-                        const Text('لا توجد جلسات في هذا اليوم.',
-                            style: TextStyle(fontSize: 12))
+                        Text(
+                          l10n.translate('focus_no_sessions_day'),
+                          style: const TextStyle(fontSize: 12),
+                        )
                       else
                         ...selectedDaySessions.map((s) {
-                          final catName =
-                              widget.storageService.resolveCategoryName(s.categoryId);
+                          final catName = widget.storageService
+                              .resolveCategoryName(s.categoryId, l10n: l10n);
                           final mins = (s.actualSec / 60).toStringAsFixed(1);
                           return Padding(
                             padding: const EdgeInsets.symmetric(vertical: 3),
@@ -359,8 +412,13 @@ class _FocusAnalyticsSettingsScreenState
                                 Text(catName,
                                     style: const TextStyle(
                                         fontSize: 12.5, fontWeight: FontWeight.w600)),
-                                Text('$mins دقيقة',
-                                    style: const TextStyle(fontSize: 12.5)),
+                                Text(
+                                  l10n.translate(
+                                    'focus_session_mins',
+                                    params: {'mins': mins},
+                                  ),
+                                  style: const TextStyle(fontSize: 12.5),
+                                ),
                               ],
                             ),
                           );
@@ -379,9 +437,10 @@ class _FocusAnalyticsSettingsScreenState
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'إعدادات المؤقت',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                      Text(
+                        l10n.translate('focus_timer_settings'),
+                        style: const TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 10),
                       Row(
@@ -390,7 +449,9 @@ class _FocusAnalyticsSettingsScreenState
                             child: TextField(
                               controller: _focusMinCtrl,
                               keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'التركيز (د)'),
+                              decoration: InputDecoration(
+                                labelText: l10n.translate('focus_duration_focus_label'),
+                              ),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -398,7 +459,9 @@ class _FocusAnalyticsSettingsScreenState
                             child: TextField(
                               controller: _shortBreakCtrl,
                               keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'قصيرة (د)'),
+                              decoration: InputDecoration(
+                                labelText: l10n.translate('focus_duration_short_label'),
+                              ),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -406,7 +469,9 @@ class _FocusAnalyticsSettingsScreenState
                             child: TextField(
                               controller: _longBreakCtrl,
                               keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'طويلة (د)'),
+                              decoration: InputDecoration(
+                                labelText: l10n.translate('focus_duration_long_label'),
+                              ),
                             ),
                           ),
                         ],
@@ -418,27 +483,29 @@ class _FocusAnalyticsSettingsScreenState
                             child: TextField(
                               controller: _sessionsBeforeLongCtrl,
                               keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'عدد الجلسات قبل الاستراحة الطويلة',
+                              decoration: InputDecoration(
+                                labelText: l10n.translate('focus_sessions_before_long'),
                               ),
                             ),
                           ),
                           const SizedBox(width: 10),
                           ElevatedButton(
                             onPressed: _saveDurations,
-                            child: const Text('حفظ'),
+                            child: Text(l10n.translate('save')),
                           ),
                         ],
                       ),
                       const Divider(height: 22),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('انتقال تلقائي',
-                            style: TextStyle(fontWeight: FontWeight.w600)),
+                        title: Text(
+                          l10n.translate('focus_auto_transition'),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
                         subtitle: Text(
                           settings.autoTransition
-                              ? 'انتقال تلقائي للفترة التالية عند الصفر'
-                              : 'متابعة العدّ بعد الصفر (+00:01...)',
+                              ? l10n.translate('focus_auto_transition_on')
+                              : l10n.translate('focus_auto_transition_off'),
                           style: const TextStyle(fontSize: 11.5),
                         ),
                         value: settings.autoTransition,
@@ -450,8 +517,10 @@ class _FocusAnalyticsSettingsScreenState
                       ),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('تفعيل الأصوات',
-                            style: TextStyle(fontWeight: FontWeight.w600)),
+                        title: Text(
+                          l10n.translate('focus_enable_sounds'),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
                         value: settings.soundsEnabled,
                         onChanged: (val) {
                           widget.focusController.updateSettings(
@@ -463,18 +532,20 @@ class _FocusAnalyticsSettingsScreenState
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
-                            'تصنيفات التركيز',
-                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                          Text(
+                            l10n.translate('focus_categories_title'),
+                            style: const TextStyle(
+                                fontSize: 14, fontWeight: FontWeight.w700),
                           ),
                           TextButton.icon(
                             icon: const Icon(Symbols.add, size: 18),
-                            label: const Text('إضافة'),
+                            label: Text(l10n.translate('focus_add_category')),
                             onPressed: () => _showAddOrRenameCategoryDialog(),
                           ),
                         ],
                       ),
                       ...categories.map((cat) {
+                        final displayName = cat.localizedName(l10n);
                         return ListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
@@ -482,7 +553,7 @@ class _FocusAnalyticsSettingsScreenState
                             radius: 8,
                             backgroundColor: Color(cat.colorValue),
                           ),
-                          title: Text(cat.name),
+                          title: Text(displayName),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -490,7 +561,7 @@ class _FocusAnalyticsSettingsScreenState
                                 icon: const Icon(Symbols.edit, size: 18),
                                 onPressed: () => _showAddOrRenameCategoryDialog(
                                   existingId: cat.id,
-                                  initialName: cat.name,
+                                  initialName: displayName,
                                 ),
                               ),
                               IconButton(
@@ -547,7 +618,7 @@ class _FocusAnalyticsSettingsScreenState
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: isSelected
-                  ? (isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender)
+                  ? Theme.of(context).colorScheme.primary
                   : (hasSession
                       ? MizanColors.oliveSagePrimary.withValues(alpha: 0.2)
                       : Colors.transparent),

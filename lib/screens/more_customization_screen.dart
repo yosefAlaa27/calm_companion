@@ -119,7 +119,6 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                       ),
                     ),
                     value: _extraJoy,
-                    activeTrackColor: MizanColors.primaryLavender,
                     onChanged: (val) async {
                       setState(() => _extraJoy = val);
                       await widget.storageService.saveExtraJoy(val);
@@ -130,11 +129,14 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                     secondary: Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: MizanColors.primaryLavender.withValues(alpha: 0.15),
+                        color: Theme.of(context)
+                            .colorScheme
+                            .primary
+                            .withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Icon(Icons.music_note_rounded,
-                          color: MizanColors.primaryLavender, size: 20),
+                      child: Icon(Icons.music_note_rounded,
+                          color: Theme.of(context).colorScheme.primary, size: 20),
                     ),
                     title: Text(
                       l10n.translate('completion_sound_title'),
@@ -148,7 +150,6 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                       ),
                     ),
                     value: _completionSound,
-                    activeTrackColor: MizanColors.primaryLavender,
                     onChanged: (val) async {
                       setState(() => _completionSound = val);
                       await widget.storageService.saveCompletionSound(val);
@@ -180,7 +181,6 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                       ),
                     ),
                     value: _allDoneSound,
-                    activeTrackColor: MizanColors.primaryLavender,
                     onChanged: (val) async {
                       setState(() => _allDoneSound = val);
                       await widget.storageService.saveAllDoneSound(val);
@@ -222,7 +222,6 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                     ),
                     value: 'bottom',
                     groupValue: _completedDisplayMode,
-                    activeColor: MizanColors.primaryLavender,
                     onChanged: (val) async {
                       if (val != null) {
                         setState(() => _completedDisplayMode = val);
@@ -245,7 +244,6 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                     ),
                     value: 'inline',
                     groupValue: _completedDisplayMode,
-                    activeColor: MizanColors.primaryLavender,
                     onChanged: (val) async {
                       if (val != null) {
                         setState(() => _completedDisplayMode = val);
@@ -268,7 +266,6 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                     ),
                     value: 'custom',
                     groupValue: _completedDisplayMode,
-                    activeColor: MizanColors.primaryLavender,
                     onChanged: (val) async {
                       if (val != null) {
                         setState(() => _completedDisplayMode = val);
@@ -309,7 +306,6 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                     ),
                     value: 'period',
                     groupValue: _sortMode,
-                    activeColor: MizanColors.primaryLavender,
                     onChanged: (val) async {
                       if (val != null) {
                         setState(() => _sortMode = val);
@@ -332,7 +328,6 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
                     ),
                     value: 'custom',
                     groupValue: _sortMode,
-                    activeColor: MizanColors.primaryLavender,
                     onChanged: (val) async {
                       if (val != null) {
                         setState(() => _sortMode = val);
@@ -656,7 +651,6 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Text(
@@ -664,7 +658,7 @@ class _SectionHeader extends StatelessWidget {
         style: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w700,
-          color: isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender,
+          color: Theme.of(context).colorScheme.primary,
         ),
       ),
     );

@@ -3,12 +3,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../l10n/app_localizations.dart';
 import '../models/focus_category.dart';
 import '../models/focus_session.dart';
 import '../models/focus_settings.dart';
 import '../models/habit.dart';
 import '../theme/app_icon_catalog.dart';
 import '../theme/tokens.dart';
+import 'habit_ordering.dart';
 import 'notification_service.dart';
 
 typedef HabitReminderScheduler = Future<void> Function(Habit habit);
@@ -202,9 +204,15 @@ class StorageService extends ChangeNotifier {
   Future<void> syncHomeWidget() async {
     final today = DateTime.now();
     final startOfWeek = loadStartOfWeek();
-    final habits = loadHabits();
-    final snapshot = habits
-        .where((h) => h.isScheduledFor(today, startOfWeek: startOfWeek))
+    final ordered = orderHabitsForDate(
+      loadHabits(),
+      date: today,
+      startOfWeek: startOfWeek,
+      sortMode: loadHabitSortMode(),
+      completedDisplayMode: loadCompletedHabitsDisplayMode(),
+      customOrder: loadCustomHabitOrder(),
+    );
+    final snapshot = ordered
         .map((h) => {
               'id': h.id,
               'emoji': h.emoji,
@@ -388,6 +396,7 @@ class StorageService extends ChangeNotifier {
   Future<void> saveStartOfWeek(int day) async {
     await _prefs.setInt(_k(_keyStartOfWeek), day);
     _notifyAndSync();
+    await syncHomeWidget();
   }
 
   bool loadAutoDeleteOnce() => _prefs.getBool(_k(_keyAutoDeleteOnce)) ?? false;
@@ -445,6 +454,7 @@ class StorageService extends ChangeNotifier {
   Future<void> saveCompletedHabitsDisplayMode(String mode) async {
     await _prefs.setString(_k(_keyCompletedDisplayMode), mode);
     _notifyAndSync();
+    await syncHomeWidget();
   }
 
   String loadHabitSortMode() {
@@ -456,6 +466,7 @@ class StorageService extends ChangeNotifier {
   Future<void> saveHabitSortMode(String mode) async {
     await _prefs.setString(_k(_keyHabitSortMode), mode);
     _notifyAndSync();
+    await syncHomeWidget();
   }
 
   List<String> loadCustomHabitOrder() =>
@@ -464,6 +475,7 @@ class StorageService extends ChangeNotifier {
   Future<void> saveCustomHabitOrder(List<String> ids) async {
     await _prefs.setStringList(_k(_keyCustomHabitOrder), ids);
     _notifyAndSync();
+    await syncHomeWidget();
   }
 
   // --- Quotes ---
@@ -545,15 +557,17 @@ class StorageService extends ChangeNotifier {
     _notifyAndSync();
   }
 
-  String resolveCategoryName(String categoryId) {
+  String resolveCategoryName(String categoryId, {AppLocalizations? l10n}) {
     if (categoryId.isEmpty || categoryId == 'uncategorized') {
-      return 'غير مصنّف';
+      return l10n != null ? l10n.translate('focus_uncategorized') : 'غير مصنّف';
     }
     final cats = loadFocusCategories();
     for (final c in cats) {
-      if (c.id == categoryId) return c.name;
+      if (c.id == categoryId) {
+        return l10n != null ? c.localizedName(l10n) : c.name;
+      }
     }
-    return 'محذوفة';
+    return l10n != null ? l10n.translate('focus_cat_deleted') : 'محذوفة';
   }
 
   List<FocusSession> loadFocusSessions() {

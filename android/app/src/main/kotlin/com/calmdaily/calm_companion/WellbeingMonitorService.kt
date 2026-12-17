@@ -520,8 +520,27 @@ class WellbeingMonitorService : Service() {
         var totalMs = 0L
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            if (event.packageName != pkg) continue
             val ts = event.timeStamp.coerceIn(start, now)
+            if (event.eventType == UsageEvents.Event.SCREEN_NON_INTERACTIVE ||
+                event.eventType == UsageEvents.Event.KEYGUARD_SHOWN
+            ) {
+                if (activeStart >= 0L && ts >= activeStart) {
+                    totalMs += (ts - activeStart)
+                }
+                activeStart = -1L
+                continue
+            }
+            if (event.packageName != pkg) {
+                if ((event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                        @Suppress("DEPRECATION") (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND)) &&
+                    activeStart >= 0L &&
+                    ts >= activeStart
+                ) {
+                    totalMs += (ts - activeStart)
+                    activeStart = -1L
+                }
+                continue
+            }
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED,
                 @Suppress("DEPRECATION") UsageEvents.Event.MOVE_TO_FOREGROUND -> {
@@ -647,19 +666,39 @@ class WellbeingMonitorService : Service() {
 
     private fun recordLeftForeground(pkg: String, now: Long) {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString("state_v3_$pkg", null) ?: return
-        val obj = try {
-            JSONObject(raw)
-        } catch (_: Exception) {
-            return
+        val ed = prefs.edit()
+        val raw = prefs.getString("state_v3_$pkg", null)
+        if (raw != null) {
+            try {
+                val obj = JSONObject(raw)
+                obj.put("lastLeftForegroundMs", now)
+                if (obj.optInt("activeSessionRemainingSec", 0) > 0 &&
+                    obj.optLong("lastLeftSessionMs", 0L) == 0L
+                ) {
+                    obj.put("lastLeftSessionMs", now)
+                }
+                ed.putString("state_v3_$pkg", obj.toString())
+            } catch (_: Exception) {
+            }
         }
-        obj.put("lastLeftForegroundMs", now)
-        if (obj.optInt("activeSessionRemainingSec", 0) > 0 &&
-            obj.optLong("lastLeftSessionMs", 0L) == 0L
-        ) {
-            obj.put("lastLeftSessionMs", now)
+
+        val ruleRaw = prefs.getString("rule_v3_$pkg", null)
+        if (ruleRaw != null) {
+            try {
+                val ruleObj = JSONObject(ruleRaw)
+                val sharedGroup = ruleObj.optBoolean("sharedGroupCounter", false)
+                val groupId = ruleObj.optString("groupId", "").trim()
+                if (sharedGroup && groupId.isNotEmpty()) {
+                    val groupKey = "state_v3_group_$groupId"
+                    val groupRaw = prefs.getString(groupKey, null)
+                    val groupObj = if (groupRaw != null) JSONObject(groupRaw) else JSONObject()
+                    groupObj.put("lastLeftForegroundMs", now)
+                    ed.putString(groupKey, groupObj.toString())
+                }
+            } catch (_: Exception) {
+            }
         }
-        prefs.edit().putString("state_v3_$pkg", obj.toString()).apply()
+        ed.apply()
         if (showingIndicatorPkg == pkg) {
             hideForegroundIndicatorOnly()
         }
@@ -725,6 +764,11 @@ class WellbeingMonitorService : Service() {
             return
         }
         if (!rule.optBoolean("enabled", true)) {
+            hideForegroundIndicatorOnly()
+            return
+        }
+        val pausedUntilMs = rule.optLong("pausedUntilMs", 0L)
+        if (pausedUntilMs > now) {
             hideForegroundIndicatorOnly()
             return
         }
@@ -1211,10 +1255,11 @@ class WellbeingMonitorService : Service() {
             append(primaryLabel)
         }
 
+        val isAr = isArabicLocale()
         val builder = NotificationCompat.Builder(this, SESSION_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("ميزان ٣٦٠ · $appName")
-            .setContentText(body)
+            .setContentTitle(if (isAr) "ميزان 360 · $appName" else "Mizan 360 · $appName")
+            .setContentText(body.ifBlank { if (isAr) "الحد النشط" else "Active limit" })
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -1226,7 +1271,7 @@ class WellbeingMonitorService : Service() {
             }
             val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             val endPi = PendingIntent.getService(this, 9208, endIntent, piFlags)
-            builder.addAction(0, "إنهاء الجلسة", endPi)
+            builder.addAction(0, if (isAr) "إنهاء الجلسة" else "End session", endPi)
         }
 
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -1234,10 +1279,17 @@ class WellbeingMonitorService : Service() {
     }
 
     private fun showOneMinuteWarning(appName: String) {
+        val isAr = isArabicLocale()
         val notif = NotificationCompat.Builder(this, WARN_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("تبقّت دقيقة واحدة")
-            .setContentText("تبقّت دقيقة واحدة فقط لاستخدام «$appName» اليوم.")
+            .setContentTitle(if (isAr) "تبقّت دقيقة واحدة" else "1 minute left")
+            .setContentText(
+                if (isAr) {
+                    "تبقّت دقيقة واحدة فقط لاستخدام «$appName» قبل بدء الحظر."
+                } else {
+                    "1 minute left for $appName before the block starts."
+                }
+            )
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
@@ -1340,10 +1392,19 @@ class WellbeingMonitorService : Service() {
             MizanPillLogger.w(this, "startActivity(WellbeingOverlayActivity) failed; falling back to FSI", t)
             val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             val fullPi = PendingIntent.getActivity(this, 9209, intent, piFlags)
+            val isAr = isArabicLocale()
+            val fallbackTitle = if (mode == "pause") {
+                if (isAr) "وقفة تأمل: $appName" else "Mindful pause: $appName"
+            } else {
+                if (isAr) "انتهى وقت $appName" else "Time limit reached: $appName"
+            }
+            val fallbackBody = unlockText.ifBlank {
+                if (isAr) "تم تفعيل حد التطبيق" else "App limit active"
+            }
             val fallbackNotif = NotificationCompat.Builder(this, WARN_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(if (mode == "pause") "وقفة تأمل: $appName" else "انتهى وقت $appName")
-                .setContentText(unlockText)
+                .setContentTitle(fallbackTitle)
+                .setContentText(fallbackBody)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setFullScreenIntent(fullPi, true)
@@ -1393,9 +1454,31 @@ class WellbeingMonitorService : Service() {
         }
     }
 
+    private fun isArabicLocale(): Boolean {
+        return try {
+            val fp = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            val prefix = fp.getString("flutter.active_prefix", "guest_") ?: "guest_"
+            val lang = fp.getString("flutter.${prefix}mizan_locale", null)
+                ?: fp.getString("flutter.mizan_locale", null)
+                ?: Locale.getDefault().language
+            lang.lowercase(Locale.US).startsWith("ar")
+        } catch (_: Exception) {
+            true
+        }
+    }
+
     private fun buildNotification(): Notification {
+        val isAr = isArabicLocale()
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val contentPi = PendingIntent.getActivity(this, NOTIFICATION_ID, launchIntent, piFlags)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(if (isAr) "ميزان 360" else "Mizan 360")
+            .setContentText(if (isAr) "حماية حدود التطبيقات نشطة" else "App limits protection is active")
+            .setContentIntent(contentPi)
             .setOngoing(true)
             .setSilent(true)
             .setShowWhen(false)

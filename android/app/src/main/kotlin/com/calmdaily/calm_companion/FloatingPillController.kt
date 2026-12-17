@@ -39,7 +39,7 @@ enum class PillOverlayState {
  */
 object MizanPillLogger {
     const val TAG = "MizanPill"
-    const val ENABLE_TEMP_DEBUG_LOGS = true
+    const val ENABLE_TEMP_DEBUG_LOGS = false
 
     private fun isEnabled(context: Context?): Boolean {
         if (ENABLE_TEMP_DEBUG_LOGS) return true

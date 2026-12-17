@@ -1,6 +1,7 @@
 package com.calmdaily.calm_companion
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -135,8 +136,19 @@ class HabitAlarmActivity : Activity() {
         }
         root.addView(bodyTv)
 
+        val isAr = try {
+            val fp = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            val prefix = fp.getString("flutter.active_prefix", "guest_") ?: "guest_"
+            val lang = fp.getString("flutter.${prefix}mizan_locale", null)
+                ?: fp.getString("flutter.mizan_locale", null)
+                ?: java.util.Locale.getDefault().language
+            lang.lowercase(java.util.Locale.US).startsWith("ar")
+        } catch (_: Exception) {
+            true
+        }
+
         val doneBtn = Button(this).apply {
-            text = "تمّت ✓"
+            text = if (isAr) "تمّت ✓" else "Mark as done"
             textSize = 17f
             setTypeface(null, Typeface.BOLD)
             isAllCaps = false
@@ -157,7 +169,7 @@ class HabitAlarmActivity : Activity() {
         )
 
         val snoozeBtn = Button(this).apply {
-            text = "ذكّرني بعد 15 دقيقة"
+            text = HabitAlarmManager.formatSnoozeLabel(this@HabitAlarmActivity, isAr, longForm = true)
             textSize = 16f
             setTypeface(null, Typeface.BOLD)
             isAllCaps = false
@@ -172,26 +184,6 @@ class HabitAlarmActivity : Activity() {
         }
         root.addView(
             snoozeBtn,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = px(12) }
-        )
-
-        val dismissBtn = Button(this).apply {
-            text = "تخطّي اليوم"
-            textSize = 15f
-            isAllCaps = false
-            setTextColor(Color.parseColor("#94A3B8"))
-            background = GradientDrawable().apply {
-                setColor(Color.TRANSPARENT)
-                cornerRadius = px(24).toFloat()
-            }
-            setPadding(px(20), px(12), px(20), px(12))
-            setOnClickListener { dispatchServiceAction(HabitAlarmService.ACTION_DISMISS) }
-        }
-        root.addView(
-            dismissBtn,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT

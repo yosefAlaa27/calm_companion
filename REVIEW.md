@@ -1,20 +1,20 @@
 # Mizan 360 (`calm_companion`) — Read-Only Code Review
 
 > **Scope & Context**: Read-only review of the Flutter (`lib/`, `test/`) and native Android (`android/app/src/main/kotlin/`) codebase, focusing on recent Floating Pill (`FloatingPillController.kt`, `WellbeingMonitorService.kt`, `WellbeingOverlayActivity.kt`, `MizanAccessibilityService.kt`), Limits Redesign (`app_limit_rule.dart`, `limit_rule_engine.dart`, `limit_rule_flow.dart`, `limit_rule_widgets.dart`), Wellbeing bucketing (`wellbeing_buckets.dart`, `MainActivity.kt`), Habit scheduling/stats, Cloud Sync, Localization, Security, and Test coverage.
-> **Temporary Debug Flag Status**: `MizanPillLogger.ENABLE_TEMP_DEBUG_LOGS` in `android/app/src/main/kotlin/com/calmdaily/calm_companion/FloatingPillController.kt:42` is currently `true` (left unchanged).
+> **Temporary Debug Flag Status**: `MizanPillLogger.ENABLE_TEMP_DEBUG_LOGS` in `android/app/src/main/kotlin/com/calmdaily/calm_companion/FloatingPillController.kt:42` is now `false` (fixed).
 
 ---
 
 ## High Priority
 
-### 1. `excludePackage` does not remove v3 limit rules
+### 1. [FIXED] `excludePackage` does not remove v3 limit rules
 - **File**: `lib/services/wellbeing_service.dart` (`excludePackage`, lines 47–57)
 - **Issue**: `excludePackage()` only clears legacy v2 keys (`saveLimit(packageName, 0)` and `toggleFocusLock(packageName, false)`) and never calls `deleteLimitRule(packageName)`.
 - **Why it matters**: If a user excludes an app that has an active v3 rule (`mizan_limit_rules_v3` / `rule_v3_<pkg>`), the app disappears from the Wellbeing UI lists, yet `WellbeingMonitorService` continues enforcing the rule and showing the floating pill/overlay for an excluded app.
 - **Suggested fix**: Call `await deleteLimitRule(packageName);` inside `excludePackage(packageName)`.
 - **Effort**: Small
 
-### 2. `mizan_limit_rules_v3` is omitted from Guest Migration and Cloud Sync
+### 2. [FIXED] `mizan_limit_rules_v3` is omitted from Guest Migration and Cloud Sync
 - **File**: `lib/services/wellbeing_service.dart` (`migrateGuestToUser`, lines 69–88; `exportUserSettings`, lines 90–96; `importUserSettings`, lines 98–133) and `lib/services/cloud_sync_service.dart` (`applySnapshotToLocal`, lines 397–401)
 - **Issue**: `_keyLimitRulesV3` is not included in `migrateGuestToUser`, `exportUserSettings`, or `importUserSettings`. Additionally, `importUserSettings` does not push restored rules to native `WellbeingMonitorService` via `setAppRule`.
 - **Why it matters**:
@@ -23,21 +23,21 @@
 - **Suggested fix**: Add `_keyLimitRulesV3` to `migrateGuestToUser`, `exportUserSettings`, and `importUserSettings`, and re-sync restored rules to Android via `setAppRule` (and `WellbeingMonitorService.startIfNeeded`) after import.
 - **Effort**: Small
 
-### 3. Shared-group `launchCount` bypasses the 10-second launch debounce
+### 3. [FIXED] Shared-group `launchCount` bypasses the 10-second launch debounce
 - **File**: `android/app/src/main/kotlin/com/calmdaily/calm_companion/WellbeingMonitorService.kt` (`recordLeftForeground`, lines 648–666; `evaluateV3Rule`, lines 822–826 & 898–903)
 - **Issue**: When `sharedGroupCounter == true`, `launchCount` reads `lastLeftForegroundMs` from `"state_v3_group_$groupId"`, but `recordLeftForeground()` only writes `lastLeftForegroundMs` to `"state_v3_$pkg"`.
 - **Why it matters**: `lastLeftForegroundMs` in the shared group state stays `0L`, so `(lastLeft == 0L || now - lastLeft >= 10_000L)` is always true. Brief app switches or transient interruptions within 10 seconds double-count launches in shared groups.
 - **Suggested fix**: In `recordLeftForeground()`, check `rule_v3_$pkg` for `sharedGroupCounter && groupId.isNotEmpty()` and update `lastLeftForegroundMs` on `"state_v3_group_$groupId"` as well (or instead).
 - **Effort**: Small
 
-### 4. `getUsageSecondsInPeriod` counts screen-off time if pause event is missed
+### 4. [FIXED] `getUsageSecondsInPeriod` counts screen-off time if pause event is missed
 - **File**: `android/app/src/main/kotlin/com/calmdaily/calm_companion/WellbeingMonitorService.kt` (`getUsageSecondsInPeriod`, lines 502–544)
 - **Issue**: `getUsageSecondsInPeriod()` filters `UsageEvents` by `event.packageName != pkg` before checking event types, so it never observes `SCREEN_NON_INTERACTIVE` or `KEYGUARD_SHOWN` (unlike `MainActivity.queryUsageStatsForRange` at lines 605–609).
 - **Why it matters**: If the screen locks/turns off while `pkg` is foregrounded without an immediate `ACTIVITY_PAUSED`, `activeStart` remains open until `now`, inflating `usedSecondsInPeriod` and potentially triggering premature `useLimit` blocks.
 - **Suggested fix**: Track `SCREEN_NON_INTERACTIVE` / `KEYGUARD_SHOWN` (and other apps' `ACTIVITY_RESUMED`) in `getUsageSecondsInPeriod()` to close `activeStart`.
 - **Effort**: Small
 
-### 5. Editing a v3 rule does not reset stale native counter/warning state
+### 5. [FIXED] Editing a v3 rule does not reset stale native counter/warning state
 - **File**: `android/app/src/main/kotlin/com/calmdaily/calm_companion/MainActivity.kt` (`setAppRule`, lines 129–140)
 - **Issue**: `setAppRule` overwrites `rule_v3_$pkg` in `mizan_native_wellbeing` without clearing or reconciling `state_v3_$pkg` (or `state_v3_group_$groupId`), and does not store `name_$pkg`.
 - **Why it matters**: If a user increases `allowedMinutes` after `warn60Sent = true` was already triggered, the 1-minute warning won't fire again in that period. Changing a rule's `groupId` or `method` can also inherit stale period counters. Without `name_$pkg`, `WellbeingMonitorService.resolveAppName()` falls back to `PackageManager.getApplicationInfo` on every 500 ms tick.
@@ -48,7 +48,7 @@
 
 ## Medium Priority
 
-### 6. `MizanPillLogger.ENABLE_TEMP_DEBUG_LOGS` is still `true`
+### 6. [FIXED] `MizanPillLogger.ENABLE_TEMP_DEBUG_LOGS` is still `true`
 - **File**: `android/app/src/main/kotlin/com/calmdaily/calm_companion/FloatingPillController.kt` (line 42)
 - **Issue**: `const val ENABLE_TEMP_DEBUG_LOGS = true` forces `MizanPill` debug/warning logs to emit in release builds regardless of `ApplicationInfo.FLAG_DEBUGGABLE`.
 - **Why it matters**: Emits continuous foreground/state-transition logs to `logcat` on production devices.

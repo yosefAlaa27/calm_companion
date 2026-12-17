@@ -1,9 +1,8 @@
-import 'dart:async';
 import 'dart:convert';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:vibration/vibration.dart';
+import '../l10n/app_localizations.dart';
 import '../models/habit.dart';
 import '../services/notification_action_handler.dart';
 import '../services/notification_service.dart';
@@ -11,8 +10,7 @@ import '../services/storage_service.dart';
 import '../theme/colors.dart';
 
 /// Full-screen habit reminder alert shown when a full-screen habit alarm fires.
-/// Displays the habit icon, name, and 3 large action buttons:
-/// "تمّت ✓", "ذكّرني بعد 15 دقيقة", and "تخطّي اليوم".
+/// Sound-only (no vibration) with two localized actions: Mark as done & Remind later.
 class HabitFullScreenAlert extends StatefulWidget {
   final Habit habit;
   final DateTime occurrenceDate;
@@ -32,15 +30,14 @@ class HabitFullScreenAlert extends StatefulWidget {
 class _HabitFullScreenAlertState extends State<HabitFullScreenAlert> {
   bool _processing = false;
   AudioPlayer? _alarmPlayer;
-  Timer? _vibrateTimer;
 
   @override
   void initState() {
     super.initState();
-    _startAlarmAudioAndVibration();
+    _startAlarmAudio();
   }
 
-  Future<void> _startAlarmAudioAndVibration() async {
+  Future<void> _startAlarmAudio() async {
     if (kIsWeb) return;
     try {
       final player = AudioPlayer();
@@ -59,41 +56,26 @@ class _HabitFullScreenAlertState extends State<HabitFullScreenAlert> {
       await player.setReleaseMode(ReleaseMode.loop);
       await player.play(AssetSource('sounds/chime.wav'));
     } catch (_) {}
-
-    try {
-      final hasVib = await Vibration.hasVibrator();
-      if (hasVib == true) {
-        Vibration.vibrate(duration: 600);
-        _vibrateTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-          Vibration.vibrate(duration: 600);
-        });
-      }
-    } catch (_) {}
   }
 
-  Future<void> _stopAlarmAudioAndVibration() async {
-    _vibrateTimer?.cancel();
-    _vibrateTimer = null;
+  Future<void> _stopAlarmAudio() async {
     try {
       await _alarmPlayer?.stop();
       await _alarmPlayer?.dispose();
       _alarmPlayer = null;
     } catch (_) {}
-    try {
-      await Vibration.cancel();
-    } catch (_) {}
   }
 
   @override
   void dispose() {
-    _stopAlarmAudioAndVibration();
+    _stopAlarmAudio();
     super.dispose();
   }
 
   Future<void> _markDone() async {
     if (_processing) return;
     setState(() => _processing = true);
-    await _stopAlarmAudioAndVibration();
+    await _stopAlarmAudio();
     if (!widget.habit.isCompletedOn(widget.occurrenceDate)) {
       final updated = widget.habit.toggleForDate(widget.occurrenceDate);
       await widget.storageService.saveHabit(updated);
@@ -104,15 +86,18 @@ class _HabitFullScreenAlertState extends State<HabitFullScreenAlert> {
     if (mounted) Navigator.of(context).pop();
   }
 
-  Future<void> _snooze15() async {
+  Future<void> _snooze() async {
     if (_processing) return;
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+    final localeCode = isAr ? 'ar' : 'en';
+    final snoozeMinutes = widget.storageService.loadSnoozeMinutes();
     setState(() => _processing = true);
-    await _stopAlarmAudioAndVibration();
-    final snoozeAt = DateTime.now().add(const Duration(minutes: 15));
+    await _stopAlarmAudio();
+    final snoozeAt = computeSnoozeTime(DateTime.now(), snoozeMinutes);
     await NotificationService.instance.scheduleOneShotReminder(
       id: deterministicNotificationId(widget.habit.id, suffix: 'snooze'),
-      title: habitNotificationTitle(widget.habit),
-      body: habitNotificationBody(),
+      title: habitNotificationTitle(widget.habit, localeCode: localeCode),
+      body: habitNotificationBody(localeCode: localeCode),
       scheduledTime: snoozeAt,
       payload: jsonEncode({
         'habitId': widget.habit.id,
@@ -124,19 +109,11 @@ class _HabitFullScreenAlertState extends State<HabitFullScreenAlert> {
     if (mounted) Navigator.of(context).pop();
   }
 
-  Future<void> _skipToday() async {
-    if (_processing) return;
-    setState(() => _processing = true);
-    await _stopAlarmAudioAndVibration();
-    await NotificationService.instance.cancelById(
-      deterministicNotificationId(widget.habit.id),
-    );
-    if (mounted) Navigator.of(context).pop();
-  }
-
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final l10n = AppLocalizations.of(context);
+    final localeCode = l10n.locale.languageCode;
     final accent = Color(widget.habit.colorValue);
 
     return Scaffold(
@@ -170,7 +147,7 @@ class _HabitFullScreenAlertState extends State<HabitFullScreenAlert> {
               ),
               const SizedBox(height: 24),
               Text(
-                habitNotificationTitle(widget.habit),
+                habitNotificationTitle(widget.habit, localeCode: localeCode),
                 style: const TextStyle(
                   fontSize: 24,
                   fontWeight: FontWeight.w800,
@@ -179,7 +156,10 @@ class _HabitFullScreenAlertState extends State<HabitFullScreenAlert> {
               ),
               const SizedBox(height: 12),
               Text(
-                habitNotificationBody(seed: widget.habit.id.hashCode),
+                habitNotificationBody(
+                  seed: widget.habit.id.hashCode,
+                  localeCode: localeCode,
+                ),
                 style: TextStyle(
                   fontSize: 15,
                   height: 1.5,
@@ -202,9 +182,9 @@ class _HabitFullScreenAlertState extends State<HabitFullScreenAlert> {
                   ),
                   onPressed: _processing ? null : _markDone,
                   icon: const Icon(Icons.check_circle_outline_rounded),
-                  label: const Text(
-                    'تمّت ✓',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                  label: Text(
+                    localeCode == 'en' ? 'Mark as done' : 'تمّت ✓',
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
                   ),
                 ),
               ),
@@ -218,29 +198,15 @@ class _HabitFullScreenAlertState extends State<HabitFullScreenAlert> {
                       borderRadius: BorderRadius.circular(16),
                     ),
                   ),
-                  onPressed: _processing ? null : _snooze15,
+                  onPressed: _processing ? null : _snooze,
                   icon: const Icon(Icons.snooze_rounded),
-                  label: const Text(
-                    'ذكّرني بعد 15 دقيقة',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: TextButton(
-                  onPressed: _processing ? null : _skipToday,
-                  child: Text(
-                    'تخطّي اليوم',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: isDark
-                          ? MizanColors.textMutedDark
-                          : MizanColors.textMutedLight,
+                  label: Text(
+                    formatSnoozeActionLabel(
+                      widget.storageService.loadSnoozeMinutes(),
+                      localeCode: localeCode,
+                      longForm: true,
                     ),
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                   ),
                 ),
               ),

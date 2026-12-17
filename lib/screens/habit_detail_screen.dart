@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/app_localizations.dart';
 import '../models/habit.dart';
 import '../models/habit_icon_catalog.dart';
 import '../services/permission_service.dart';
 import '../theme/colors.dart';
 import '../widgets/habit_color_picker_dialog.dart';
+import '../widgets/habit_frequency_widgets.dart';
 import '../widgets/habit_icon_picker_dialog.dart';
 
 class HabitDetailScreen extends StatefulWidget {
@@ -46,6 +48,7 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
   late TimeOfDay _alertTime;
   late bool _isMeasurable;
   late List<SubStep> _subSteps;
+  int _startOfWeek = 6;
 
   @override
   void initState() {
@@ -55,6 +58,16 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
     _tabController = TabController(length: 2, vsync: this);
 
     _initForm();
+    _loadStartOfWeek();
+  }
+
+  Future<void> _loadStartOfWeek() async {
+    final prefs = await SharedPreferences.getInstance();
+    final prefix = prefs.getString('active_prefix') ?? 'guest_';
+    final sow = prefs.getInt('${prefix}mizan_start_of_week') ?? 6;
+    if (mounted && sow != _startOfWeek) {
+      setState(() => _startOfWeek = sow);
+    }
   }
 
   void _initForm() {
@@ -626,9 +639,10 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
                                 style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                               ),
                               Text(
-                                l10n.locale.languageCode == 'ar'
-                                    ? '${HabitIconCatalog.all.length} أيقونة'
-                                    : '${HabitIconCatalog.all.length} icons',
+                                l10n.translate(
+                                  'icon_picker_count',
+                                  params: {'count': '${HabitIconCatalog.all.length}'},
+                                ),
                                 style: TextStyle(
                                   fontSize: 10.5,
                                   color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
@@ -645,7 +659,7 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
               ),
             ],
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
 
           // Periods
           Text(
@@ -660,15 +674,15 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
           Row(
             children: [
               _buildPeriodChip(HabitPeriod.morning, l10n.translate('period_morning'), Icons.wb_sunny_outlined, activeColor),
-              const SizedBox(width: 6),
+              const SizedBox(width: 8),
               _buildPeriodChip(HabitPeriod.afternoon, l10n.translate('period_afternoon'), Icons.wb_twilight_outlined, activeColor),
-              const SizedBox(width: 6),
+              const SizedBox(width: 8),
               _buildPeriodChip(HabitPeriod.evening, l10n.translate('period_evening'), Icons.nights_stay_outlined, activeColor),
             ],
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
 
-          // Repeat Habit Rules (كرر العادة)
+          // Repeat Habit Rules
           Text(
             l10n.translate('frequency_title'),
             style: TextStyle(
@@ -678,79 +692,43 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
             ),
           ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              for (final entry in [
-                (FrequencyType.daily, l10n.translate('freq_daily'), _frequencyType == FrequencyType.daily),
-                (FrequencyType.weeklyDays, l10n.translate('freq_weekly'), _frequencyType == FrequencyType.weeklyDays || _frequencyType == FrequencyType.weeklyTimes),
-                (FrequencyType.everyXDays, l10n.translate('freq_every_x_days'), _frequencyType == FrequencyType.everyXDays),
-                (FrequencyType.once, l10n.translate('freq_once'), _frequencyType == FrequencyType.once),
-              ].asMap().entries) ...[
-                if (entry.key > 0) const SizedBox(width: 6),
-                Expanded(
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => setState(() => _frequencyType = entry.value.$1),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: entry.value.$3
-                            ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.22)
-                            : (isDark ? MizanColors.cardDark : MizanColors.cardLight),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: entry.value.$3
-                              ? Theme.of(context).colorScheme.primary
-                              : (isDark ? MizanColors.borderDark : MizanColors.borderLight),
-                          width: entry.value.$3 ? 1.5 : 1,
-                        ),
-                      ),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          entry.value.$2,
-                          maxLines: 1,
-                          softWrap: false,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: entry.value.$3 ? FontWeight.w700 : FontWeight.w600,
-                            color: entry.value.$3
-                                ? Theme.of(context).colorScheme.primary
-                                : null,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
+          HabitFrequencySegmentedRow(
+            selectedType: _frequencyType,
+            onSelected: (type) => setState(() => _frequencyType = type),
           ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            key: const Key('habit_detail_start_date_button'),
-            icon: const Icon(Icons.calendar_today_rounded, size: 16),
-            label: Text(
-              '${l10n.translate('start_date_label')}: ${Habit.formatDateKey(_startDate)}',
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              key: const Key('habit_detail_start_date_button'),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              icon: const Icon(Icons.calendar_today_rounded, size: 16),
+              label: Text(
+                '${l10n.translate('start_date_label')}: ${formatLocalizedHabitDate(_startDate, l10n.locale)}',
+              ),
+              onPressed: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: _startDate,
+                  firstDate: DateTime(2020),
+                  lastDate: DateTime(2035),
+                );
+                if (picked != null) {
+                  setState(() => _startDate = picked);
+                }
+              },
             ),
-            onPressed: () async {
-              final picked = await showDatePicker(
-                context: context,
-                initialDate: _startDate,
-                firstDate: DateTime(2020),
-                lastDate: DateTime(2035),
-              );
-              if (picked != null) {
-                setState(() => _startDate = picked);
-              }
-            },
           ),
 
           if (_frequencyType == FrequencyType.everyXDays) ...[
             const SizedBox(height: 12),
             Container(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
                 borderRadius: BorderRadius.circular(16),
@@ -823,7 +801,7 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
           if (_frequencyType == FrequencyType.weeklyDays || _frequencyType == FrequencyType.weeklyTimes) ...[
             const SizedBox(height: 12),
             Container(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
                 borderRadius: BorderRadius.circular(16),
@@ -834,22 +812,15 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      ChoiceChip(
-                        label: Text(l10n.translate('freq_specific_days')),
-                        selected: _frequencyType == FrequencyType.weeklyDays,
-                        onSelected: (s) => setState(() => _frequencyType = FrequencyType.weeklyDays),
-                      ),
-                      const SizedBox(width: 8),
-                      ChoiceChip(
-                        label: Text(l10n.translate('freq_times_week')),
-                        selected: _frequencyType == FrequencyType.weeklyTimes,
-                        onSelected: (s) => setState(() => _frequencyType = FrequencyType.weeklyTimes),
-                      ),
-                    ],
+                  HabitWeeklyToggleRow(
+                    isSpecificDays: _frequencyType == FrequencyType.weeklyDays,
+                    onChanged: (specific) => setState(() {
+                      _frequencyType = specific
+                          ? FrequencyType.weeklyDays
+                          : FrequencyType.weeklyTimes;
+                    }),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
 
                   if (_frequencyType == FrequencyType.weeklyDays) ...[
                     Text(
@@ -859,35 +830,12 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
                         color: isDark ? MizanColors.textMutedDark : MizanColors.textMutedLight,
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 4,
-                      children: List.generate(7, (i) {
-                        final weekday = i + 1;
-                        final dayNames = [
-                          l10n.translate('day_mon_short'),
-                          l10n.translate('day_tue_short'),
-                          l10n.translate('day_wed_short'),
-                          l10n.translate('day_thu_short'),
-                          l10n.translate('day_fri_short'),
-                          l10n.translate('day_sat_short'),
-                          l10n.translate('day_sun_short'),
-                        ];
-                        final isSelected = _specificWeekdays.contains(weekday);
-                        return FilterChip(
-                          label: Text(dayNames[i]),
-                          selected: isSelected,
-                          onSelected: (val) {
-                            setState(() {
-                              if (val) {
-                                _specificWeekdays.add(weekday);
-                              } else if (_specificWeekdays.length > 1) {
-                                _specificWeekdays.remove(weekday);
-                              }
-                            });
-                          },
-                        );
-                      }),
+                    const SizedBox(height: 10),
+                    HabitWeekdayCircleRow(
+                      selectedWeekdays: _specificWeekdays,
+                      startOfWeek: _startOfWeek,
+                      onChanged: (next) =>
+                          setState(() => _specificWeekdays = next),
                     ),
                   ] else ...[
                     // X Times per week (1 | 2 | 3 | 4 | 5 | 6)

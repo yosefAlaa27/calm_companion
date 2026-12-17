@@ -205,8 +205,10 @@ class _LimitRuleFlowScreenState extends State<LimitRuleFlowScreen> {
       motivationalText: motivational.isEmpty
           ? l10n.translate('limit_motivational_default')
           : motivational,
-      groupId: useShared ? groupId : null,
+      groupId: groupId,
+      groupNumber: widget.existingRule?.groupNumber ?? 0,
       sharedGroupCounter: useShared,
+      pausedUntilMs: widget.existingRule?.pausedUntilMs ?? 0,
     );
 
     Navigator.of(context).pop(rule);
@@ -405,7 +407,9 @@ class _LimitRuleFlowScreenState extends State<LimitRuleFlowScreen> {
                       ),
                     ),
                     Icon(
-                      Icons.chevron_right_rounded,
+                      Directionality.of(context) == TextDirection.rtl
+                          ? Icons.chevron_left_rounded
+                          : Icons.chevron_right_rounded,
                       color: scheme.onSurfaceVariant,
                     ),
                   ],

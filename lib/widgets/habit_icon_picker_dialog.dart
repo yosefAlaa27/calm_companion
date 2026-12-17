@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../l10n/app_localizations.dart';
 import '../models/habit_icon_catalog.dart';
 import '../theme/colors.dart';
 
@@ -39,6 +40,11 @@ class HabitOutlineIconPickerDialog extends StatefulWidget {
 class _HabitOutlineIconPickerDialogState
     extends State<HabitOutlineIconPickerDialog> {
   final TextEditingController _searchCtrl = TextEditingController();
+  final GlobalKey _allChipKey = GlobalKey();
+  final Map<HabitOutlineCategory, GlobalKey> _categoryChipKeys = {
+    for (final cat in HabitOutlineCategory.values) cat: GlobalKey(),
+  };
+
   HabitOutlineCategory? _selectedCategory;
   String _query = '';
 
@@ -46,6 +52,22 @@ class _HabitOutlineIconPickerDialogState
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _selectCategory(HabitOutlineCategory? cat) {
+    setState(() => _selectedCategory = cat);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final key = cat == null ? _allChipKey : _categoryChipKeys[cat];
+      final ctx = key?.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.5,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   List<HabitOutlineIconItem> get _filtered {
@@ -63,6 +85,10 @@ class _HabitOutlineIconPickerDialogState
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final l10n = AppLocalizations.of(context);
+    final locale = l10n.locale;
+    final resolvedSelectedKey =
+        HabitIconCatalog.resolveKey(widget.selectedIconKey);
     final tintColor = widget.accentColor != null
         ? Color(widget.accentColor!)
         : Theme.of(context).colorScheme.primary;
@@ -103,9 +129,9 @@ class _HabitOutlineIconPickerDialogState
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'اختر أيقونة العادة',
-                          style: TextStyle(
+                        Text(
+                          l10n.translate('icon_picker_title'),
+                          style: const TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w700,
                           ),
@@ -125,7 +151,7 @@ class _HabitOutlineIconPickerDialogState
                   controller: _searchCtrl,
                   onChanged: (val) => setState(() => _query = val),
                   decoration: InputDecoration(
-                    hintText: 'ابحث بالعربية (مثل: ماء، قراءة، رياضة)...',
+                    hintText: l10n.translate('icon_picker_search_hint'),
                     prefixIcon: const Icon(Icons.search_rounded, size: 20),
                     suffixIcon: _query.isNotEmpty
                         ? IconButton(
@@ -144,7 +170,7 @@ class _HabitOutlineIconPickerDialogState
                 ),
               ),
               SizedBox(
-                height: 44,
+                height: 52,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(
@@ -152,23 +178,38 @@ class _HabitOutlineIconPickerDialogState
                     vertical: 6,
                   ),
                   children: [
-                    ChoiceChip(
-                      label: const Text('الكل'),
-                      selected: _selectedCategory == null,
-                      onSelected: (_) =>
-                          setState(() => _selectedCategory = null),
+                    Padding(
+                      key: _allChipKey,
+                      padding: const EdgeInsetsDirectional.only(end: 8),
+                      child: ChoiceChip(
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
+                        labelPadding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        label: Text(l10n.translate('icon_picker_all')),
+                        selected: _selectedCategory == null,
+                        onSelected: (_) => _selectCategory(null),
+                      ),
                     ),
-                    const SizedBox(width: 6),
                     ...HabitOutlineCategory.values.map((cat) {
                       final selected = _selectedCategory == cat;
                       return Padding(
-                        padding: const EdgeInsetsDirectional.only(end: 6),
+                        key: _categoryChipKeys[cat],
+                        padding: const EdgeInsetsDirectional.only(end: 8),
                         child: ChoiceChip(
-                          label: Text(cat.labelAr),
-                          selected: selected,
-                          onSelected: (_) => setState(
-                            () => _selectedCategory = selected ? null : cat,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          visualDensity: VisualDensity.compact,
+                          labelPadding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
                           ),
+                          label: Text(cat.labelForLocale(locale)),
+                          selected: selected,
+                          onSelected: (_) =>
+                              _selectCategory(selected ? null : cat),
                         ),
                       );
                     }),
@@ -180,7 +221,7 @@ class _HabitOutlineIconPickerDialogState
                 child: items.isEmpty
                     ? Center(
                         child: Text(
-                          'لا توجد نتائج مطابقة',
+                          l10n.translate('icon_picker_no_results'),
                           style: TextStyle(
                             color: isDark
                                 ? MizanColors.textMutedDark
@@ -198,7 +239,7 @@ class _HabitOutlineIconPickerDialogState
                               Padding(
                                 padding: const EdgeInsets.symmetric(vertical: 8),
                                 child: Text(
-                                  entry.key.labelAr,
+                                  entry.key.labelForLocale(locale),
                                   style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w700,
@@ -213,9 +254,9 @@ class _HabitOutlineIconPickerDialogState
                                 runSpacing: 10,
                                 children: entry.value.map((item) {
                                   final selected =
-                                      item.iconKey == widget.selectedIconKey;
+                                      item.iconKey == resolvedSelectedKey;
                                   return Tooltip(
-                                    message: item.labelAr,
+                                    message: item.labelForLocale(locale),
                                     child: InkWell(
                                       borderRadius: BorderRadius.circular(14),
                                       onTap: () =>
@@ -244,6 +285,9 @@ class _HabitOutlineIconPickerDialogState
                                         child: Icon(
                                           item.icon,
                                           size: 26,
+                                          weight: 400,
+                                          fill: 0,
+                                          opticalSize: 24,
                                           color: tintColor,
                                         ),
                                       ),

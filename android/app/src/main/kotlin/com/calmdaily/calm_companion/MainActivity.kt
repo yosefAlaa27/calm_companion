@@ -53,6 +53,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        HabitAlarmService.migrateAlarmChannels(this)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -324,6 +325,15 @@ class MainActivity : FlutterActivity() {
                         if (habitId.isNotEmpty()) {
                             HabitAlarmManager.cancelHabitAlarms(this, habitId)
                         }
+                        result.success(true)
+                    }
+                    "cancelAllHabitAlarms" -> {
+                        HabitAlarmManager.cancelAllHabitAlarms(this)
+                        result.success(true)
+                    }
+                    "setSnoozeMinutes" -> {
+                        val minutes = (call.argument<Number>("minutes")?.toInt()) ?: 15
+                        HabitAlarmManager.setSnoozeMinutes(this, minutes)
                         result.success(true)
                     }
                     "scheduleTestAlarm" -> {
