@@ -18,6 +18,54 @@ object HabitAlarmManager {
     private const val PREFS_ALARMS = "mizan_native_alarms"
     private const val KEY_ALARMS = "scheduled_alarms_v1"
     private const val KEY_PENDING_ACTIONS = "pending_habit_actions_v1"
+    private const val KEY_SNOOZE_MINUTES = "snooze_minutes_v1"
+
+    fun setSnoozeMinutes(context: Context, minutes: Int) {
+        val clamped = minutes.coerceIn(1, 240)
+        context.getSharedPreferences(PREFS_ALARMS, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_SNOOZE_MINUTES, clamped)
+            .apply()
+    }
+
+    fun getSnoozeMinutes(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS_ALARMS, Context.MODE_PRIVATE)
+        if (prefs.contains(KEY_SNOOZE_MINUTES)) {
+            return prefs.getInt(KEY_SNOOZE_MINUTES, 15).coerceIn(1, 240)
+        }
+        return try {
+            val fp = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            val prefix = fp.getString("flutter.active_prefix", "guest_") ?: "guest_"
+            val raw = fp.all["flutter.${prefix}mizan_snooze_minutes"]
+            val value = when (raw) {
+                is Int -> raw
+                is Long -> raw.toInt()
+                is Number -> raw.toInt()
+                else -> 15
+            }
+            value.coerceIn(1, 240)
+        } catch (_: Exception) {
+            15
+        }
+    }
+
+    fun formatSnoozeLabel(context: Context, isAr: Boolean, longForm: Boolean = false): String {
+        val m = getSnoozeMinutes(context)
+        return if (isAr) {
+            when {
+                m == 1 -> "ذكّرني بعد دقيقة"
+                m == 2 -> "ذكّرني بعد دقيقتين"
+                m in 3..10 -> "ذكّرني بعد $m دقائق"
+                else -> "ذكّرني بعد $m دقيقة"
+            }
+        } else {
+            if (longForm) {
+                if (m == 1) "Remind me again in 1 minute" else "Remind me again in $m minutes"
+            } else {
+                "Remind in $m min"
+            }
+        }
+    }
 
     fun scheduleHabitAlarm(context: Context, args: Map<*, *>) {
         val obj = JSONObject()
@@ -123,6 +171,20 @@ object HabitAlarmManager {
         prefs.edit().putString(KEY_ALARMS, root.toString()).apply()
     }
 
+    fun cancelAllHabitAlarms(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_ALARMS, Context.MODE_PRIVATE)
+        val root = readAlarmsJson(prefs)
+        val iter = root.keys()
+        while (iter.hasNext()) {
+            val key = iter.next()
+            cancelPendingAlarm(context, stableAlarmId(key), key)
+        }
+        prefs.edit()
+            .remove(KEY_ALARMS)
+            .remove(KEY_PENDING_ACTIONS)
+            .apply()
+    }
+
     fun cancelSingleAlarmKey(context: Context, alarmKey: String) {
         val prefs = context.getSharedPreferences(PREFS_ALARMS, Context.MODE_PRIVATE)
         val root = readAlarmsJson(prefs)
@@ -150,12 +212,19 @@ object HabitAlarmManager {
     fun rescheduleAll(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_ALARMS, Context.MODE_PRIVATE)
         val root = readAlarmsJson(prefs)
+        val activeAlarmHabitIds = loadActiveAlarmHabitIds(context)
         val now = System.currentTimeMillis()
         val updated = JSONObject()
         val keys = root.keys()
         while (keys.hasNext()) {
             val key = keys.next()
             val obj = root.optJSONObject(key) ?: continue
+            val habitId = obj.optString("habitId", "")
+            val isTest = obj.optBoolean("isTest", false)
+            if (!isTest && (habitId.isEmpty() || !activeAlarmHabitIds.contains(habitId))) {
+                cancelPendingAlarm(context, stableAlarmId(key), key)
+                continue
+            }
             val triggerMs = if (obj.optBoolean("oneShot", false)) {
                 val saved = obj.optLong("triggerMs", 0L)
                 if (saved > now) saved else 0L
@@ -168,7 +237,38 @@ object HabitAlarmManager {
                 setSystemAlarm(context, obj)
             }
         }
-        prefs.edit().putString(KEY_ALARMS, updated.toString()).apply()
+        if (updated.length() == 0) {
+            prefs.edit().remove(KEY_ALARMS).apply()
+        } else {
+            prefs.edit().putString(KEY_ALARMS, updated.toString()).apply()
+        }
+    }
+
+    private fun loadActiveAlarmHabitIds(context: Context): Set<String> {
+        return try {
+            val flutterPrefs = context.getSharedPreferences(
+                "FlutterSharedPreferences",
+                Context.MODE_PRIVATE
+            )
+            val prefix = flutterPrefs.getString("flutter.active_prefix", "guest_") ?: "guest_"
+            val rawHabits = flutterPrefs.getString("flutter.${prefix}mizan_habits_v4", null)
+                ?: return emptySet()
+            if (rawHabits.isBlank()) return emptySet()
+            val arr = JSONArray(rawHabits)
+            val ids = mutableSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val h = arr.optJSONObject(i) ?: continue
+                val id = h.optString("id", "")
+                val hasAlert = h.optBoolean("hasAlert", false)
+                val isFullScreenAlarm = h.optBoolean("isFullScreenAlarm", false)
+                if (id.isNotEmpty() && hasAlert && isFullScreenAlarm) {
+                    ids.add(id)
+                }
+            }
+            ids
+        } catch (_: Exception) {
+            emptySet()
+        }
     }
 
     fun recordHabitDoneFromAlarm(context: Context, habitId: String, dateKey: String) {

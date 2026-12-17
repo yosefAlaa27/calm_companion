@@ -17,6 +17,8 @@ class WellbeingService {
   static const String _keyPauseSeconds = 'mizan_app_pause_seconds_v1';
   static const String _keyExcludedPackages = 'mizan_excluded_packages_v1';
   static const String _keyLimitRulesV3 = 'mizan_limit_rules_v3';
+  static const String _keyLimitsFilter = 'mizan_limits_filter_v1';
+  static const String _keyNextGroupNumber = 'mizan_next_group_number_v1';
 
   final SharedPreferences _prefs;
 
@@ -53,6 +55,7 @@ class WellbeingService {
     );
     await saveLimit(packageName, 0);
     await toggleFocusLock(packageName, false);
+    await deleteLimitRule(packageName);
     onDataChanged?.call();
   }
 
@@ -74,6 +77,7 @@ class WellbeingService {
       _keyProtectionModes,
       _keyPauseSeconds,
       _keyExcludedPackages,
+      _keyLimitRulesV3,
     ]) {
       final guestKey = 'guest_$base';
       final userKey = '$targetPrefix$base';
@@ -93,6 +97,7 @@ class WellbeingService {
         'protectionModes': _loadProtectionModes(),
         'pauseSeconds': _loadPauseSeconds(),
         'excludedPackages': loadExcludedPackages().toList(),
+        'limitRulesV3': loadLimitRules().map((k, v) => MapEntry(k, v.toJson())),
       };
 
   Future<void> importUserSettings(Map<String, dynamic> data) async {
@@ -129,6 +134,30 @@ class WellbeingService {
             .map((e) => e.toString())
             .toList(),
       );
+    }
+    if (data['limitRulesV3'] is Map) {
+      final rawMap = Map<String, dynamic>.from(data['limitRulesV3'] as Map);
+      final parsed = <String, Map<String, dynamic>>{};
+      for (final entry in rawMap.entries) {
+        if (entry.value is Map) {
+          final rule = AppLimitRule.fromJson(
+            Map<String, dynamic>.from(entry.value as Map),
+          );
+          if (rule.packageName.isNotEmpty) {
+            parsed[entry.key] = rule.toJson();
+          }
+        }
+      }
+      await _prefs.setString(_wk(_keyLimitRulesV3), jsonEncode(parsed));
+      if (isAndroidNative) {
+        for (final ruleJson in parsed.values) {
+          try {
+            await _channel.invokeMethod('setAppRule', ruleJson);
+          } catch (e) {
+            debugPrint('setAppRule on import error: $e');
+          }
+        }
+      }
     }
   }
 
@@ -296,11 +325,83 @@ class WellbeingService {
     }
   }
 
+  /// Persists the Wellbeing Limits tab filter chip ('usage' or 'blocked').
+  String loadLimitsFilter() {
+    final v = _prefs.getString(_wk(_keyLimitsFilter));
+    return v == 'blocked' ? 'blocked' : 'usage';
+  }
+
+  Future<void> saveLimitsFilter(String filter) async {
+    final normalized = filter == 'blocked' ? 'blocked' : 'usage';
+    await _prefs.setString(_wk(_keyLimitsFilter), normalized);
+  }
+
+  /// Allocates a stable sequential group number (1, 2, 3...) for newly created groups.
+  Future<int> allocateGroupNumber() async {
+    final existingMax = loadLimitRules()
+        .values
+        .fold<int>(0, (m, r) => r.groupNumber > m ? r.groupNumber : m);
+    final storedNext = _prefs.getInt(_wk(_keyNextGroupNumber)) ?? 1;
+    final assigned = storedNext > existingMax ? storedNext : existingMax + 1;
+    await _prefs.setInt(_wk(_keyNextGroupNumber), assigned + 1);
+    return assigned;
+  }
+
+  Future<void> pauseLimitRule(
+    String packageName, {
+    int? pausedUntilMs,
+    bool indefinitely = false,
+  }) async {
+    final rules = loadLimitRules();
+    final existing = rules[packageName];
+    if (existing == null) return;
+    final updated = indefinitely
+        ? existing.copyWith(enabled: false, pausedUntilMs: 0)
+        : existing.copyWith(enabled: true, pausedUntilMs: pausedUntilMs ?? 0);
+    await saveLimitRule(updated);
+  }
+
+  Future<void> resumeLimitRule(String packageName) async {
+    final rules = loadLimitRules();
+    final existing = rules[packageName];
+    if (existing == null) return;
+    await saveLimitRule(existing.copyWith(enabled: true, pausedUntilMs: 0));
+  }
+
+  Future<void> pauseGroupRules(
+    String groupId, {
+    int? pausedUntilMs,
+    bool indefinitely = false,
+  }) async {
+    final rules = loadLimitRules();
+    for (final rule in rules.values.where((r) => r.groupId == groupId)) {
+      await pauseLimitRule(
+        rule.packageName,
+        pausedUntilMs: pausedUntilMs,
+        indefinitely: indefinitely,
+      );
+    }
+  }
+
+  Future<void> resumeGroupRules(String groupId) async {
+    final rules = loadLimitRules();
+    for (final rule in rules.values.where((r) => r.groupId == groupId)) {
+      await resumeLimitRule(rule.packageName);
+    }
+  }
+
+  Future<void> deleteGroupRules(String groupId) async {
+    final rules = loadLimitRules();
+    for (final rule in rules.values.where((r) => r.groupId == groupId)) {
+      await deleteLimitRule(rule.packageName);
+    }
+  }
+
   Future<void> toggleLimitRuleEnabled(String packageName, bool enabled) async {
     final rules = loadLimitRules();
     final existing = rules[packageName];
     if (existing == null) return;
-    await saveLimitRule(existing.copyWith(enabled: enabled));
+    await saveLimitRule(existing.copyWith(enabled: enabled, pausedUntilMs: 0));
   }
 
   Future<void> requestIgnoreBatteryOptimizations() async {

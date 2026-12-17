@@ -6,12 +6,20 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/habit.dart';
 
-const List<String> _habitBodyVariants = [
+const List<String> _habitBodyVariantsAr = [
   'خطوة صغيرة اليوم تصنع فرقًا. هل أنجزتها؟',
   'استمرارك أهم من الكمال. هل أتممتها اليوم؟',
   'دقيقتان فقط تكفي للبدء. جاهز؟',
   'عادة هادئة الآن تمنحك راحة بقية اليوم. هل نبدأ؟',
   'تذكير لطيف بموعدك مع هذه العادة. هل أنجزتها؟',
+];
+
+const List<String> _habitBodyVariantsEn = [
+  'A small step today makes a real difference. Done yet?',
+  'Consistency beats perfection. Did you complete it today?',
+  'Just two minutes is enough to start. Ready?',
+  'A calm habit now brings peace to your day. Shall we begin?',
+  'Gentle reminder for your habit. Have you completed it?',
 ];
 
 String habitEmojiForIcon(int iconCodePoint) {
@@ -47,16 +55,60 @@ String habitEmojiForIcon(int iconCodePoint) {
   return '✨';
 }
 
-String habitNotificationTitle(Habit habit) {
+const List<int> kSnoozeMinuteOptions = [5, 10, 15, 20, 25, 30];
+
+/// Formats a standalone duration in minutes using proper Arabic plural forms
+/// (`دقيقة` / `دقيقتان` / `دقائق`) or English (`1 min` / `N min`).
+String formatSnoozeOptionLabel(int minutes, {required String localeCode}) {
+  final m = minutes.clamp(1, 240);
+  if (localeCode == 'en') {
+    return m == 1 ? '1 min' : '$m min';
+  }
+  if (m == 1) return 'دقيقة';
+  if (m == 2) return 'دقيقتان';
+  if (m >= 3 && m <= 10) return '$m دقائق';
+  return '$m دقيقة';
+}
+
+/// Formats the "Remind me in N min" notification/alarm action label in AR/EN.
+String formatSnoozeActionLabel(
+  int minutes, {
+  required String localeCode,
+  bool longForm = false,
+}) {
+  final m = minutes.clamp(1, 240);
+  if (localeCode == 'en') {
+    if (longForm) {
+      return m == 1
+          ? 'Remind me again in 1 minute'
+          : 'Remind me again in $m minutes';
+    }
+    return 'Remind in $m min';
+  }
+  if (m == 1) return 'ذكّرني بعد دقيقة';
+  if (m == 2) return 'ذكّرني بعد دقيقتين';
+  if (m >= 3 && m <= 10) return 'ذكّرني بعد $m دقائق';
+  return 'ذكّرني بعد $m دقيقة';
+}
+
+/// Computes the exact snooze trigger timestamp from [now] and [minutes].
+DateTime computeSnoozeTime(DateTime now, int minutes) =>
+    now.add(Duration(minutes: minutes.clamp(1, 240)));
+
+String habitNotificationTitle(Habit habit, {String localeCode = 'ar'}) {
   final emoji = habit.emoji.trim().isNotEmpty
       ? habit.emoji.trim()
       : habitEmojiForIcon(habit.iconCodePoint);
+  if (localeCode == 'en') {
+    return '$emoji Time for "${habit.title}"';
+  }
   return '$emoji حان وقت «${habit.title}»';
 }
 
-String habitNotificationBody({int? seed}) {
-  final idx = Random(seed).nextInt(_habitBodyVariants.length);
-  return _habitBodyVariants[idx];
+String habitNotificationBody({int? seed, String localeCode = 'ar'}) {
+  final list = localeCode == 'en' ? _habitBodyVariantsEn : _habitBodyVariantsAr;
+  final idx = Random(seed).nextInt(list.length);
+  return list[idx];
 }
 
 /// Deterministic 31-bit FNV-1a notification ID derived from habitId + optional dateKey/suffix.
@@ -114,7 +166,19 @@ Future<NotificationActionResult> applyNotificationAction({
   SnoozeSchedulerCallback? scheduleSnooze,
   CancelNotificationCallback? cancelNotification,
 }) async {
-  if (actionId == null || actionId.isEmpty || payload == null || payload.isEmpty) {
+  if (actionId == null || actionId.isEmpty) {
+    return const NotificationActionResult(handled: false);
+  }
+
+  // Safely dismiss legacy removed 'habit_skip' action from pre-update notifications.
+  if (actionId == 'habit_skip') {
+    if (cancelNotification != null && notificationId != null) {
+      await cancelNotification(notificationId);
+    }
+    return const NotificationActionResult(handled: false);
+  }
+
+  if (payload == null || payload.isEmpty) {
     return const NotificationActionResult(handled: false);
   }
 
@@ -202,17 +266,6 @@ Future<NotificationActionResult> applyNotificationAction({
     );
   }
 
-  if (actionId == 'habit_skip') {
-    if (cancelNotification != null && notificationId != null) {
-      await cancelNotification(notificationId);
-    }
-    return NotificationActionResult(
-      handled: true,
-      didComplete: false,
-      habitTitle: habit.title,
-    );
-  }
-
   if (actionId == 'habit_later') {
     if (cancelNotification != null && notificationId != null) {
       await cancelNotification(notificationId);
@@ -220,14 +273,17 @@ Future<NotificationActionResult> applyNotificationAction({
 
     final snoozeMinutes =
         (prefs.getInt('${prefix}mizan_snooze_minutes') ?? 15).clamp(1, 240);
-    final snoozeAt = currentNow.add(Duration(minutes: snoozeMinutes));
+    final localeCode = prefs.getString('${prefix}mizan_locale') ??
+        prefs.getString('mizan_locale') ??
+        'ar';
+    final snoozeAt = computeSnoozeTime(currentNow, snoozeMinutes);
     final snoozeId = deterministicNotificationId(habit.id, suffix: 'snooze');
 
     if (scheduleSnooze != null) {
       await scheduleSnooze(
         id: snoozeId,
-        title: habitNotificationTitle(habit),
-        body: habitNotificationBody(),
+        title: habitNotificationTitle(habit, localeCode: localeCode),
+        body: habitNotificationBody(localeCode: localeCode),
         scheduledTime: snoozeAt,
         payload: jsonEncode({
           'habitId': habit.id,

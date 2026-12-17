@@ -21,23 +21,26 @@ class TodayCalendarNavIcon extends StatelessWidget {
     final todayNum = currentDay ?? now.day;
     final tomorrowNum = now.add(const Duration(days: 1)).day;
 
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+
     return AnimatedBuilder(
       animation: animation,
       builder: (context, _) {
-        final t = animation.value;
-        final isAnimating = t > 0.0 && t < 1.0;
-        final curved = Curves.easeOutCubic.transform(t);
-        final flipAngle = isAnimating ? -curved * math.pi * 0.88 : 0.0;
+        final t = disableAnimations ? 0.0 : animation.value;
+        final isAnimating = !disableAnimations && t > 0.0 && t < 1.0;
+        final curved = Curves.easeInOutCubic.transform(t);
+        final flipAngle = isAnimating ? -curved * math.pi * 0.94 : 0.0;
         final topLeafOpacity =
-            isAnimating ? (1.0 - ((t - 0.35) / 0.45).clamp(0.0, 1.0)) : 1.0;
+            isAnimating ? (1.0 - ((t - 0.45) / 0.45).clamp(0.0, 1.0)) : 1.0;
 
         return SizedBox(
-          width: 22,
-          height: 22,
+          width: 24,
+          height: 24,
           child: Stack(
-            alignment: Alignment.center,
+            alignment: Alignment.bottomCenter,
+            clipBehavior: Clip.none,
             children: [
-              // Base / next-day page revealed underneath during flip
+              // Base / next sheet revealed underneath during top-hinged page flip
               _CalendarPageFace(
                 dayNumber: isAnimating ? tomorrowNum : todayNum,
                 color: color,
@@ -48,7 +51,7 @@ class TodayCalendarNavIcon extends StatelessWidget {
                   child: Transform(
                     alignment: Alignment.topCenter,
                     transform: Matrix4.identity()
-                      ..setEntry(3, 2, 0.004)
+                      ..setEntry(3, 2, 0.0045)
                       ..rotateX(flipAngle),
                     child: _CalendarPageFace(
                       dayNumber: todayNum,
@@ -78,36 +81,71 @@ class _CalendarPageFace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 20,
-      height: 20,
-      decoration: BoxDecoration(
-        color: fillBackground,
-        borderRadius: BorderRadius.circular(4.5),
-        border: Border.all(color: color, width: 1.7),
-      ),
-      child: Column(
+    return SizedBox(
+      width: 22,
+      height: 23,
+      child: Stack(
+        alignment: Alignment.bottomCenter,
+        clipBehavior: Clip.none,
         children: [
           Container(
-            height: 5,
-            width: double.infinity,
+            width: 21,
+            height: 20,
             decoration: BoxDecoration(
-              color: color,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(2.5),
+              color: fillBackground,
+              borderRadius: BorderRadius.circular(4.5),
+              border: Border.all(color: color, width: 1.6),
+            ),
+            child: Column(
+              children: [
+                Container(
+                  height: 5.5,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(2.5),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      '$dayNumber',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        height: 1.0,
+                        fontWeight: FontWeight.w800,
+                        color: color,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Tear-off binding rings on top
+          Positioned(
+            top: 0,
+            left: 5.5,
+            child: Container(
+              width: 2.2,
+              height: 5.0,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(1.2),
               ),
             ),
           ),
-          Expanded(
-            child: Center(
-              child: Text(
-                '$dayNumber',
-                style: TextStyle(
-                  fontSize: 8.5,
-                  height: 1.0,
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                ),
+          Positioned(
+            top: 0,
+            right: 5.5,
+            child: Container(
+              width: 2.2,
+              height: 5.0,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(1.2),
               ),
             ),
           ),
@@ -135,11 +173,12 @@ class FocusClockNavIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     return AnimatedBuilder(
       animation: animation,
       builder: (context, _) {
-        final t = animation.value;
-        final isAnimating = t > 0.0 && t < 1.0;
+        final t = disableAnimations ? 0.0 : animation.value;
+        final isAnimating = !disableAnimations && t > 0.0 && t < 1.0;
         final handAngle = isAnimating
             ? Curves.easeInOutCubic.transform(t) * math.pi * 2
             : 0.0;
@@ -246,11 +285,12 @@ class MeProfileNavIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     return AnimatedBuilder(
       animation: animation,
       builder: (context, _) {
-        final t = animation.value;
-        final isAnimating = t > 0.0 && t < 1.0;
+        final t = disableAnimations ? 0.0 : animation.value;
+        final isAnimating = !disableAnimations && t > 0.0 && t < 1.0;
         final curved = isAnimating ? Curves.easeOutCubic.transform(t) : 1.0;
         final offsetY = isAnimating ? (1.0 - curved) * 10.0 : 0.0;
         final opacity = isAnimating ? curved.clamp(0.0, 1.0) : 1.0;

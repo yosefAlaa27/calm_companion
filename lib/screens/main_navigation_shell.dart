@@ -105,7 +105,13 @@ class _MainNavigationShellState extends State<MainNavigationShell>
       });
     }
     NotificationService.instance
-        .topUpHabitReminders(widget.storageService.loadHabits());
+        .setSnoozeMinutes(widget.storageService.loadSnoozeMinutes());
+    SharedPreferences.getInstance().then((prefs) {
+      NotificationService.instance.rescheduleOnceAfterUpdate(
+        prefs,
+        widget.storageService.loadHabits(),
+      );
+    });
     widget.storageService.applyPendingAlarmActions().then((_) {
       return widget.storageService.applyPendingWidgetToggles();
     }).then((_) {

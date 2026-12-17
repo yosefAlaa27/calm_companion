@@ -6,6 +6,7 @@ import '../l10n/app_localizations.dart';
 import '../models/focus_session.dart';
 import '../models/focus_settings.dart';
 import '../services/focus_controller.dart';
+import '../services/sound/focus_ambient_player.dart';
 import '../services/storage_service.dart';
 import '../theme/colors.dart';
 import 'focus_analytics_settings_screen.dart';
@@ -20,15 +21,18 @@ class FocusTimerScreen extends StatelessWidget {
     required this.focusController,
   });
 
-  String _phaseLabel(FocusController fc) {
+  String _phaseLabel(AppLocalizations l10n, FocusController fc) {
     final total = fc.settings.sessionsBeforeLongBreak;
     switch (fc.phaseType) {
       case FocusPhaseType.focus:
-        return 'جلسة تركيز ${fc.cycleIndex + 1}/$total';
+        return l10n.translate(
+          'focus_phase_session',
+          params: {'current': '${fc.cycleIndex + 1}', 'total': '$total'},
+        );
       case FocusPhaseType.shortBreak:
-        return 'استراحة قصيرة';
+        return l10n.translate('focus_phase_short_break');
       case FocusPhaseType.longBreak:
-        return 'استراحة طويلة';
+        return l10n.translate('focus_phase_long_break');
     }
   }
 
@@ -85,14 +89,14 @@ class FocusTimerScreen extends StatelessWidget {
     }
   }
 
-  String _strictModeShortLabel(FocusStrictMode mode) {
+  String _strictModeShortLabel(AppLocalizations l10n, FocusStrictMode mode) {
     switch (mode) {
       case FocusStrictMode.flexible:
-        return 'الوضع: مرن';
+        return l10n.translate('focus_mode_short_flexible');
       case FocusStrictMode.stayInApp:
-        return 'الوضع: صارم (التطبيق)';
+        return l10n.translate('focus_mode_short_stay_in_app');
       case FocusStrictMode.faceDown:
-        return 'الوضع: صارم (قلب الهاتف)';
+        return l10n.translate('focus_mode_short_face_down');
     }
   }
 
@@ -144,17 +148,15 @@ class FocusTimerScreen extends StatelessWidget {
     AppLocalizations l10n,
     bool isDark,
   ) {
-    final isAr = l10n.locale.languageCode == 'ar';
     final reasonText = switch (fc.failedReason) {
-      'left_app' => isAr
-          ? 'غادرت التطبيق لأكثر من 5 ثوانٍ${fc.failedAwaySec != null ? ' (${fc.failedAwaySec} ثانية)' : ''} أثناء وضع البقاء في التطبيق.'
-          : 'You left the app for more than 5 seconds during Stay-in-App strict mode.',
-      'lifted' => isAr
-          ? 'تم رفع الهاتف لأكثر من 5 ثوانٍ أثناء وضع قلب الهاتف.'
-          : 'Phone was lifted for more than 5 seconds during Face-Down strict mode.',
-      'killed' => isAr
-          ? 'تم إغلاق التطبيق أثناء جلسة التركيز الصارمة.'
-          : 'The app was closed during a strict-mode focus session.',
+      'left_app' => fc.failedAwaySec != null
+          ? l10n.translate(
+              'focus_failed_left_app_sec',
+              params: {'sec': '${fc.failedAwaySec}'},
+            )
+          : l10n.translate('focus_failed_left_app'),
+      'lifted' => l10n.translate('focus_failed_lifted'),
+      'killed' => l10n.translate('focus_failed_killed'),
       _ => fc.lastResetMessage ?? '',
     };
 
@@ -182,7 +184,7 @@ class FocusTimerScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 18),
                 Text(
-                  isAr ? 'فشلت جلسة التركيز' : 'Focus Session Failed',
+                  l10n.translate('focus_failed_title'),
                   style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
@@ -208,7 +210,7 @@ class FocusTimerScreen extends StatelessWidget {
                     onPressed: fc.dismissFailure,
                     icon: const Icon(Icons.refresh_rounded),
                     label: Text(
-                      isAr ? 'بدء جلسة جديدة' : 'Start New Session',
+                      l10n.translate('focus_start_new_session'),
                     ),
                   ),
                 ),
@@ -233,11 +235,11 @@ class FocusTimerScreen extends StatelessWidget {
 
         return Scaffold(
           appBar: AppBar(
-            title: const Text('مؤقت التركيز'),
+            title: Text(l10n.translate('focus_timer_title')),
             actions: [
               TextButton.icon(
                 icon: const Icon(Symbols.analytics, size: 20),
-                label: const Text('التحليلات والإعدادات'),
+                label: Text(l10n.translate('focus_analytics_settings')),
                 onPressed: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
@@ -252,29 +254,54 @@ class FocusTimerScreen extends StatelessWidget {
             ],
           ),
           body: SafeArea(
+            bottom: false,
             child: fc.isFailed
                 ? _buildFailureScreen(context, fc, l10n, isDark)
                 : ListView(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 108),
               children: [
-                // Single Compact Strict Mode Pill
-                Center(
-                  child: ActionChip(
-                    avatar: Icon(
-                      Icons.shield_outlined,
-                      size: 16,
-                      color: Theme.of(context).colorScheme.primary,
+                // Single Compact Strict Mode Pill + Focus Sound Button in corner below title
+                Row(
+                  children: [
+                    IconButton(
+                      key: const Key('focus_sound_picker_btn'),
+                      visualDensity: VisualDensity.compact,
+                      tooltip: l10n.translate('focus_sounds_title'),
+                      icon: Icon(
+                        fc.settings.ambientSoundId != FocusAmbientCatalog.noneId
+                            ? Icons.music_note_rounded
+                            : Icons.music_note_outlined,
+                        size: 21,
+                        color: fc.settings.ambientSoundId !=
+                                FocusAmbientCatalog.noneId
+                            ? Theme.of(context).colorScheme.primary
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      onPressed: () => _showFocusSoundSheet(context, fc, l10n),
                     ),
-                    label: Text(
-                      '${_strictModeShortLabel(fc.settings.strictMode)} ▾',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: Theme.of(context).colorScheme.primary,
+                    Expanded(
+                      child: Center(
+                        child: ActionChip(
+                          avatar: Icon(
+                            Icons.shield_outlined,
+                            size: 16,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          label: Text(
+                            '${_strictModeShortLabel(l10n, fc.settings.strictMode)} ▾',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                          onPressed: () =>
+                              _openStrictModeSheet(context, fc, l10n),
+                        ),
                       ),
                     ),
-                    onPressed: () => _openStrictModeSheet(context, fc, l10n),
-                  ),
+                    const SizedBox(width: 40),
+                  ],
                 ),
                 if (fc.settings.strictMode == FocusStrictMode.flexible)
                   SwitchListTile(
@@ -354,9 +381,9 @@ class FocusTimerScreen extends StatelessWidget {
                     margin: const EdgeInsets.only(bottom: 10),
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: (isDark
-                              ? MizanColors.primaryLavenderDark
-                              : MizanColors.primaryLavender)
+                      color: Theme.of(context)
+                          .colorScheme
+                          .primary
                           .withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -404,9 +431,7 @@ class FocusTimerScreen extends StatelessWidget {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(5),
                         color: isCurrent
-                            ? (isDark
-                                ? MizanColors.primaryLavenderDark
-                                : MizanColors.primaryLavender)
+                            ? Theme.of(context).colorScheme.primary
                             : (isPast
                                 ? MizanColors.oliveSagePrimary
                                 : (isDark ? MizanColors.borderDark : MizanColors.borderLight)),
@@ -417,15 +442,13 @@ class FocusTimerScreen extends StatelessWidget {
                 const SizedBox(height: 8),
                 Center(
                   child: Text(
-                    _phaseLabel(fc),
+                    _phaseLabel(l10n, fc),
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
                       color: isBreak
                           ? MizanColors.clayTerracotta
-                          : (isDark
-                              ? MizanColors.primaryLavenderDark
-                              : MizanColors.primaryLavender),
+                          : Theme.of(context).colorScheme.primary,
                     ),
                   ),
                 ),
@@ -446,6 +469,7 @@ class FocusTimerScreen extends StatelessWidget {
                             isBreak: isBreak,
                             isOvertime: fc.isInOvertime,
                             isDark: isDark,
+                            primaryColor: Theme.of(context).colorScheme.primary,
                           ),
                         ),
                         Column(
@@ -469,7 +493,7 @@ class FocusTimerScreen extends StatelessWidget {
                               onTap: () => _showCategoryPickerSheet(
                                 context,
                                 fc,
-                                l10n.locale.languageCode == 'ar',
+                                l10n,
                               ),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
@@ -477,9 +501,9 @@ class FocusTimerScreen extends StatelessWidget {
                                   vertical: 4,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: (isDark
-                                          ? MizanColors.primaryLavenderDark
-                                          : MizanColors.primaryLavender)
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .primary
                                       .withValues(alpha: 0.14),
                                   borderRadius: BorderRadius.circular(12),
                                 ),
@@ -490,25 +514,22 @@ class FocusTimerScreen extends StatelessWidget {
                                       fc.selectedCategoryId.isEmpty ||
                                               fc.selectedCategoryId ==
                                                   'uncategorized'
-                                          ? (l10n.locale.languageCode == 'ar'
-                                              ? 'التصنيف'
-                                              : 'Category')
-                                          : fc.selectedCategoryName,
+                                          ? l10n.translate('focus_category')
+                                          : storageService.resolveCategoryName(
+                                              fc.selectedCategoryId,
+                                              l10n: l10n,
+                                            ),
                                       style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w700,
-                                        color: isDark
-                                            ? MizanColors.primaryLavenderDark
-                                            : MizanColors.primaryLavender,
+                                        color: Theme.of(context).colorScheme.primary,
                                       ),
                                     ),
                                     const SizedBox(width: 4),
                                     Icon(
                                       Icons.keyboard_arrow_down_rounded,
                                       size: 16,
-                                      color: isDark
-                                          ? MizanColors.primaryLavenderDark
-                                          : MizanColors.primaryLavender,
+                                      color: Theme.of(context).colorScheme.primary,
                                     ),
                                   ],
                                 ),
@@ -530,7 +551,7 @@ class FocusTimerScreen extends StatelessWidget {
                       iconSize: 22,
                       padding: const EdgeInsets.all(14),
                       icon: const Icon(Symbols.refresh),
-                      tooltip: 'إعادة ضبط',
+                      tooltip: l10n.translate('focus_reset'),
                       onPressed: fc.reset,
                     ),
                     const SizedBox(width: 14),
@@ -540,10 +561,10 @@ class FocusTimerScreen extends StatelessWidget {
                             ? MizanColors.oliveSagePrimary
                             : (fc.isRunning
                                 ? MizanColors.clayTerracotta
-                                : (isDark
-                                    ? MizanColors.primaryLavenderDark
-                                    : MizanColors.primaryLavender)),
-                        foregroundColor: Colors.white,
+                                : Theme.of(context).colorScheme.primary),
+                        foregroundColor: fc.isInOvertime || fc.isRunning
+                            ? Colors.white
+                            : Theme.of(context).colorScheme.onPrimary,
                         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(18),
@@ -557,8 +578,10 @@ class FocusTimerScreen extends StatelessWidget {
                       ),
                       label: Text(
                         fc.isInOvertime
-                            ? 'انتقال للفترة التالية'
-                            : (fc.isRunning ? 'إيقاف' : 'ابدأ التركيز'),
+                            ? l10n.translate('focus_next_phase')
+                            : (fc.isRunning
+                                ? l10n.translate('focus_pause')
+                                : l10n.translate('focus_start')),
                         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                       ),
                       onPressed: () {
@@ -576,7 +599,7 @@ class FocusTimerScreen extends StatelessWidget {
                       iconSize: 22,
                       padding: const EdgeInsets.all(14),
                       icon: const Icon(Symbols.skip_next),
-                      tooltip: 'تخطي',
+                      tooltip: l10n.translate('focus_skip'),
                       onPressed: () => fc.advanceToNextPhase(autoStart: false),
                     ),
                   ],
@@ -595,12 +618,14 @@ class _FocusRingPainter extends CustomPainter {
   final bool isBreak;
   final bool isOvertime;
   final bool isDark;
+  final Color primaryColor;
 
   _FocusRingPainter({
     required this.progress,
     required this.isBreak,
     required this.isOvertime,
     required this.isDark,
+    required this.primaryColor,
   });
 
   @override
@@ -617,9 +642,7 @@ class _FocusRingPainter extends CustomPainter {
 
     final activeColor = isOvertime
         ? MizanColors.clayTerracotta
-        : (isBreak
-            ? MizanColors.oliveSagePrimary
-            : (isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender));
+        : (isBreak ? MizanColors.oliveSagePrimary : primaryColor);
 
     final progressPaint = Paint()
       ..color = activeColor
@@ -641,14 +664,15 @@ class _FocusRingPainter extends CustomPainter {
     return oldDelegate.progress != progress ||
         oldDelegate.isBreak != isBreak ||
         oldDelegate.isOvertime != isOvertime ||
-        oldDelegate.isDark != isDark;
+        oldDelegate.isDark != isDark ||
+        oldDelegate.primaryColor != primaryColor;
   }
 }
 
 Future<void> _showCategoryPickerSheet(
   BuildContext context,
   FocusController fc,
-  bool isAr,
+  AppLocalizations l10n,
 ) async {
   final searchController = TextEditingController();
   await showModalBottomSheet<void>(
@@ -664,10 +688,14 @@ Future<void> _showCategoryPickerSheet(
           final filtered = queryLower.isEmpty
               ? categories
               : categories
-                  .where((c) => c.name.toLowerCase().contains(queryLower))
+                  .where((c) =>
+                      c.localizedName(l10n).toLowerCase().contains(queryLower) ||
+                      c.name.toLowerCase().contains(queryLower))
                   .toList();
           final exactExists = categories.any(
-            (c) => c.name.trim().toLowerCase() == queryLower,
+            (c) =>
+                c.localizedName(l10n).trim().toLowerCase() == queryLower ||
+                c.name.trim().toLowerCase() == queryLower,
           );
 
           return Padding(
@@ -682,7 +710,7 @@ Future<void> _showCategoryPickerSheet(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  isAr ? 'اختر التصنيف' : 'Select Category',
+                  l10n.translate('focus_select_category'),
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
@@ -692,9 +720,7 @@ Future<void> _showCategoryPickerSheet(
                 TextField(
                   controller: searchController,
                   decoration: InputDecoration(
-                    hintText: isAr
-                        ? 'ابحث أو اكتب اسماً لإنشاء تصنيف جديد...'
-                        : 'Search or type a new category...',
+                    hintText: l10n.translate('focus_search_category_hint'),
                     prefixIcon: const Icon(Icons.search_rounded, size: 20),
                     isDense: true,
                     border: OutlineInputBorder(
@@ -709,9 +735,10 @@ Future<void> _showCategoryPickerSheet(
                     key: const Key('focus_create_category_action'),
                     leading: const Icon(Icons.add_circle_outline_rounded),
                     title: Text(
-                      isAr
-                          ? 'إنشاء تصنيف جديد: «$query»'
-                          : 'Create new category: "$query"',
+                      l10n.translate(
+                        'focus_create_category',
+                        params: {'name': query},
+                      ),
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     onTap: () async {
@@ -729,7 +756,7 @@ Future<void> _showCategoryPickerSheet(
                     children: [
                       ListTile(
                         leading: const Icon(Icons.label_off_outlined),
-                        title: Text(isAr ? 'غير مصنّف' : 'Uncategorized'),
+                        title: Text(l10n.translate('focus_uncategorized')),
                         trailing: fc.selectedCategoryId.isEmpty ||
                                 fc.selectedCategoryId == 'uncategorized'
                             ? const Icon(Icons.check_rounded)
@@ -747,7 +774,7 @@ Future<void> _showCategoryPickerSheet(
                             size: 12,
                             color: Color(cat.colorValue),
                           ),
-                          title: Text(cat.name),
+                          title: Text(cat.localizedName(l10n)),
                           trailing: selected ? const Icon(Icons.check_rounded) : null,
                           onTap: () {
                             fc.selectCategory(cat.id);
@@ -766,4 +793,120 @@ Future<void> _showCategoryPickerSheet(
     },
   );
   searchController.dispose();
+}
+
+Future<void> _showFocusSoundSheet(
+  BuildContext context,
+  FocusController fc,
+  AppLocalizations l10n,
+) async {
+  final player = FocusAmbientPlayer.instance;
+  final scheme = Theme.of(context).colorScheme;
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setSheetState) {
+        final selectedId = fc.settings.ambientSoundId;
+        final previewingId = player.previewingId;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                l10n.translate('focus_sounds_title'),
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                l10n.translate('focus_sounds_subtitle'),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 10),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 380),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: FocusAmbientCatalog.all.length,
+                  itemBuilder: (ctx, index) {
+                    final opt = FocusAmbientCatalog.all[index];
+                    final isSelected = opt.id == selectedId;
+                    final isPreviewing = previewingId == opt.id;
+                    return ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      selected: isSelected,
+                      selectedTileColor:
+                          scheme.primary.withValues(alpha: 0.12),
+                      leading: Icon(
+                        opt.icon,
+                        color: isSelected
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                      title: Text(
+                        l10n.translate(opt.l10nKey),
+                        style: TextStyle(
+                          fontWeight:
+                              isSelected ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (opt.assetPath != null)
+                            IconButton(
+                              key: Key('focus_sound_preview_${opt.id}'),
+                              icon: Icon(
+                                isPreviewing
+                                    ? Icons.stop_circle_rounded
+                                    : Icons.play_circle_outline_rounded,
+                                color: isPreviewing
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              onPressed: () async {
+                                await player.togglePreview(opt.id);
+                                if (ctx.mounted) setSheetState(() {});
+                              },
+                            ),
+                          if (isSelected)
+                            Icon(
+                              Icons.check_circle_rounded,
+                              size: 20,
+                              color: scheme.primary,
+                            ),
+                        ],
+                      ),
+                      onTap: () async {
+                        await fc.updateSettings(
+                          fc.settings.copyWith(ambientSoundId: opt.id),
+                        );
+                        if (ctx.mounted) setSheetState(() {});
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+  await player.stopPreview();
 }

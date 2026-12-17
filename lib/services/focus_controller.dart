@@ -7,6 +7,7 @@ import '../models/focus_session.dart';
 import '../models/focus_settings.dart';
 import 'focus_strictness_drivers.dart';
 import 'notification_service.dart';
+import 'sound/focus_ambient_player.dart';
 import 'sound/sound_service.dart';
 import 'storage_service.dart';
 
@@ -199,6 +200,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
     _faceUpDebounceTimer?.cancel();
     _warningTimer?.cancel();
     _accelSub?.cancel();
+    FocusAmbientPlayer.instance.stopLoop();
     storageService.removeListener(_onStorageUpdated);
     super.dispose();
   }
@@ -320,9 +322,12 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
         _leftAt = _now();
         _persistRunningState();
         _nativeScheduleLeaveCheck(leaveGraceDuration);
+        final isEn = storageService.loadLocale().languageCode == 'en';
         _showStayInAppWarning(
-          title: 'تنبيه التركيز',
-          body: 'ارجع للتطبيق خلال 5 ثوانٍ وإلا ستفشل الجلسة',
+          title: isEn ? 'Focus warning' : 'تنبيه التركيز',
+          body: isEn
+              ? 'Return to the app within 5 seconds or the session will fail'
+              : 'ارجع للتطبيق خلال 5 ثوانٍ وإلا ستفشل الجلسة',
         );
       }
       return;
@@ -689,16 +694,31 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
             _settings.strictMode == FocusStrictMode.faceDown &&
             _faceDownState != FaceDownState.idle);
     _wakelock.setEnabled(shouldKeepOn);
+    _syncAmbientSound();
+  }
+
+  void _syncAmbientSound() {
+    final shouldPlay = _isRunning &&
+        !isFailed &&
+        _settings.ambientSoundId != FocusAmbientCatalog.noneId;
+    if (shouldPlay) {
+      FocusAmbientPlayer.instance.playLoop(_settings.ambientSoundId);
+    } else {
+      FocusAmbientPlayer.instance.stopLoop();
+    }
   }
 
   void _scheduleFlexibleEndIfNeeded() {
     if (_settings.strictMode != FocusStrictMode.flexible) return;
     if (isInOvertime || remainingSec <= 0) return;
+    final isEn = storageService.loadLocale().languageCode == 'en';
     _scheduleFocusEnd(
       title: _phaseType == FocusPhaseType.focus
-          ? 'انتهت جلسة التركيز'
-          : 'انتهت الاستراحة',
-      body: 'Mizan 360 • حان وقت الانتقال للفترة التالية',
+          ? (isEn ? 'Focus session complete' : 'انتهت جلسة التركيز')
+          : (isEn ? 'Break complete' : 'انتهت الاستراحة'),
+      body: isEn
+          ? 'Mizan 360 • Ready for the next phase'
+          : 'ميزان 360 • حان وقت الانتقال للفترة التالية',
       scheduledAt: _now().add(Duration(seconds: remainingSec)),
     );
   }
@@ -725,7 +745,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
     final trimmed = newName.trim();
     if (trimmed.isEmpty) return;
     final list = _categories
-        .map((c) => c.id == id ? c.copyWith(name: trimmed) : c)
+        .map((c) => c.id == id ? c.copyWith(name: trimmed, clearDefaultKey: true) : c)
         .toList();
     _categories = list;
     await storageService.saveFocusCategories(list);
@@ -797,11 +817,14 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
     if (_settings.soundsEnabled) {
       _playChime();
     }
+    final isEn = storageService.loadLocale().languageCode == 'en';
     _notifyComplete(
       title: _phaseType == FocusPhaseType.focus
-          ? 'انتهت جلسة التركيز'
-          : 'انتهت الاستراحة',
-      body: 'Mizan 360 • حان وقت الانتقال للفترة التالية',
+          ? (isEn ? 'Focus session complete' : 'انتهت جلسة التركيز')
+          : (isEn ? 'Break complete' : 'انتهت الاستراحة'),
+      body: isEn
+          ? 'Mizan 360 • Ready for the next phase'
+          : 'ميزان 360 • حان وقت الانتقال للفترة التالية',
     );
   }
 

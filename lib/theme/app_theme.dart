@@ -30,8 +30,12 @@ class AppTheme {
         brightness: brightness,
         primary: c.primary,
         onPrimary: onPrimary,
+        primaryContainer: c.primary.withValues(alpha: isDark ? 0.24 : 0.14),
+        onPrimaryContainer: c.primary,
         secondary: c.accent,
         onSecondary: onPrimary,
+        secondaryContainer: c.surface,
+        onSecondaryContainer: c.primary,
         error: MizanTokens.danger,
         onError: Colors.white,
         surface: c.bg,
@@ -145,6 +149,7 @@ class AppTheme {
       chipTheme: ChipThemeData(
         backgroundColor: c.surface,
         selectedColor: c.primary.withValues(alpha: 0.2),
+        checkmarkColor: c.primary,
         disabledColor: c.border,
         labelStyle: GoogleFonts.cairo(
           color: c.textPrimary,
@@ -223,6 +228,30 @@ class AppTheme {
           }
           return c.surface;
         }),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return Colors.transparent;
+          return c.border;
+        }),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return c.primary;
+          return Colors.transparent;
+        }),
+        checkColor: WidgetStateProperty.all(onPrimary),
+        side: BorderSide(color: c.border, width: 1.5),
+      ),
+      radioTheme: RadioThemeData(
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return c.primary;
+          return c.textMuted;
+        }),
+      ),
+      sliderTheme: SliderThemeData(
+        activeTrackColor: c.primary,
+        inactiveTrackColor: c.border,
+        thumbColor: c.primary,
+        overlayColor: c.primary.withValues(alpha: 0.16),
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: c.card,

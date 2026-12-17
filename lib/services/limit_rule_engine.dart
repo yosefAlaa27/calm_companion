@@ -84,8 +84,8 @@ class LimitRuleEngine {
     final now = event.now;
     final nowMs = now.millisecondsSinceEpoch;
 
-    // Paused rule => completely unrestricted
-    if (!rule.enabled) {
+    // Paused rule (indefinitely or until pausedUntilMs) => completely unrestricted
+    if (rule.isPausedAt(nowMs)) {
       return RuleDecision(type: RuleDecisionType.allow, nextState: state);
     }
 

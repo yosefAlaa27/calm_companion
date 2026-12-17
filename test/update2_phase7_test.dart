@@ -43,6 +43,7 @@ class FakeNotificationScheduler implements NotificationScheduler {
     required bool isAlarm,
     DateTimeComponents? matchDateTimeComponents,
     bool withHabitActions = false,
+    bool isFocus = false,
   }) async {
     scheduled[id] = ScheduledNotificationItem(
       id: id,
@@ -60,6 +61,7 @@ class FakeNotificationScheduler implements NotificationScheduler {
     String? payload,
     bool highPriority = true,
     bool isAlarm = false,
+    bool isFocus = false,
   }) async {
     scheduled[id] = ScheduledNotificationItem(
       id: id,

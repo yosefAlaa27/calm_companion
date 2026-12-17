@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../l10n/app_localizations.dart';
 
 /// Converts Arabic-Indic (٠-٩) and Extended Arabic-Indic (۰-۹) digits to Latin (0-9).
 String normalizeNumericDigits(String input) {
@@ -67,6 +68,7 @@ Future<int?> showNumericProgressDialog(
       baseOffset: 0,
       extentOffset: '$currentValue'.length,
     );
+  final l10n = AppLocalizations.of(context);
   String? errorText;
 
   return showDialog<int>(
@@ -74,7 +76,7 @@ Future<int?> showNumericProgressDialog(
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setDialogState) {
         return AlertDialog(
-          title: const Text('إدخال القيمة'),
+          title: Text(l10n.translate('numeric_progress_title')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -97,7 +99,7 @@ Future<int?> showNumericProgressDialog(
                   );
                   if (val == null) {
                     setDialogState(() {
-                      errorText = 'أدخل رقماً صحيحاً غير سالب';
+                      errorText = l10n.translate('numeric_progress_invalid');
                     });
                     return;
                   }
@@ -106,7 +108,13 @@ Future<int?> showNumericProgressDialog(
               ),
               const SizedBox(height: 6),
               Text(
-                'الهدف اليومي: $targetValue${unit?.isNotEmpty == true ? ' $unit' : ''}',
+                l10n.translate(
+                  'numeric_progress_goal',
+                  params: {
+                    'target': '$targetValue',
+                    'unit': unit ?? '',
+                  },
+                ).trim(),
                 style: TextStyle(
                   fontSize: 12,
                   color: Theme.of(ctx).colorScheme.onSurfaceVariant,
@@ -117,7 +125,7 @@ Future<int?> showNumericProgressDialog(
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('إلغاء'),
+              child: Text(l10n.translate('cancel')),
             ),
             FilledButton(
               onPressed: () {
@@ -127,13 +135,13 @@ Future<int?> showNumericProgressDialog(
                 );
                 if (val == null) {
                   setDialogState(() {
-                    errorText = 'أدخل رقماً صحيحاً غير سالب';
+                    errorText = l10n.translate('numeric_progress_invalid');
                   });
                   return;
                 }
                 Navigator.of(ctx).pop(val);
               },
-              child: const Text('تأكيد'),
+              child: Text(l10n.translate('confirm')),
             ),
           ],
         );

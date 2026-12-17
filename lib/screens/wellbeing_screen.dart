@@ -6,8 +6,10 @@ import '../l10n/app_localizations.dart';
 import '../models/app_limit_rule.dart';
 import '../models/app_usage_info.dart';
 import '../services/permission_service.dart';
+import '../services/wellbeing_list_helper.dart';
 import '../services/wellbeing_service.dart';
 import '../theme/colors.dart';
+import '../widgets/limit_rule_widgets.dart';
 import 'limit_rule_flow.dart';
 
 class WellbeingScreen extends StatefulWidget {
@@ -41,7 +43,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
 
   int? _selectedBucketIndex;
   String _limitsSearchQuery = '';
-  bool _limitsOnlyConfigured = false;
+  String _limitsFilter = 'usage'; // 'usage' or 'blocked'
   bool _limitsMultiSelectMode = false;
   final Set<String> _selectedGroupPackages = {};
 
@@ -49,6 +51,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _limitsFilter = widget.wellbeingService.loadLimitsFilter();
     WidgetsBinding.instance.addObserver(this);
     _loadAll();
   }
@@ -403,7 +406,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                         backgroundColor: isDark ? MizanColors.darkSurface : MizanColors.lightSurface,
                         child: Icon(
                           app.icon,
-                          color: isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender,
+                          color: Theme.of(context).colorScheme.primary,
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -713,7 +716,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      color: isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender,
+                      color: Theme.of(context).colorScheme.primary,
                       letterSpacing: 1.1,
                     ),
                   ),
@@ -925,7 +928,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
         title: Text(l10n.translate('wellbeing_title')),
         bottom: TabBar(
           controller: _tabController,
-          indicatorColor: isDark ? MizanColors.primaryLavenderDark : MizanColors.primaryLavender,
+          indicatorColor: Theme.of(context).colorScheme.primary,
           labelColor: isDark ? MizanColors.textPrimaryDark : MizanColors.textPrimaryLight,
           labelStyle: const TextStyle(fontWeight: FontWeight.w700),
           tabs: [
@@ -1662,9 +1665,143 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     );
   }
 
-  Future<void> _showManageRuleSheet(AppUsageInfo app, AppLimitRule rule) async {
-    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+  Future<void> _showPausePickerSheet({
+    required String title,
+    required Future<void> Function(int pausedUntilMs) onTimedPause,
+    required Future<void> Function() onIndefinitePause,
+  }) async {
+    final l10n = AppLocalizations.of(context);
+    final isAr = l10n.locale.languageCode == 'ar';
     final scheme = Theme.of(context).colorScheme;
+    int hours = 0;
+    int minutes = 30;
+    String? errorMsg;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final totalMinutes = hours * 60 + minutes;
+          final durLabel = formatCompactDurationMinutes(
+            totalMinutes > 0 ? totalMinutes : 1,
+            isAr: isAr,
+          );
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                RuleWheelPickerRow(
+                  columns: [
+                    WheelSpec(
+                      min: 0,
+                      max: 23,
+                      value: hours,
+                      unit: l10n.translate('limit_unit_hr'),
+                      onChanged: (v) => setSheetState(() {
+                        hours = v;
+                        errorMsg = null;
+                      }),
+                    ),
+                    WheelSpec(
+                      min: 0,
+                      max: 59,
+                      value: minutes,
+                      unit: l10n.translate('limit_unit_min'),
+                      onChanged: (v) => setSheetState(() {
+                        minutes = v;
+                        errorMsg = null;
+                      }),
+                    ),
+                  ],
+                ),
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorMsg!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: scheme.error,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  key: const Key('pause_for_duration_btn'),
+                  style: FilledButton.styleFrom(
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
+                  icon: const Icon(Icons.timer_outlined, size: 18),
+                  label: Text(
+                    l10n.translate(
+                      'wellbeing_pause_duration_btn',
+                      params: {'duration': durLabel},
+                    ),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: () async {
+                    if (totalMinutes <= 0) {
+                      setSheetState(() {
+                        errorMsg = l10n.translate('wellbeing_pause_duration_required');
+                      });
+                      return;
+                    }
+                    final untilMs = DateTime.now().millisecondsSinceEpoch +
+                        totalMinutes * 60 * 1000;
+                    Navigator.of(ctx).pop();
+                    await onTimedPause(untilMs);
+                    await _loadAll();
+                  },
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const Key('pause_indefinite_btn'),
+                  style: OutlinedButton.styleFrom(
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
+                  icon: const Icon(Icons.pause_circle_outline_rounded, size: 18),
+                  label: Text(
+                    l10n.translate('wellbeing_pause_indefinite_btn'),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: () async {
+                    Navigator.of(ctx).pop();
+                    await onIndefinitePause();
+                    await _loadAll();
+                  },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showManageRuleSheet(AppUsageInfo app, AppLimitRule rule) async {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final isPaused = rule.isPausedAt(nowMs);
+
     await showModalBottomSheet<void>(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -1677,34 +1814,43 @@ class _WellbeingScreenState extends State<WellbeingScreen>
           children: [
             ListTile(
               leading: Icon(Icons.edit_rounded, color: scheme.primary),
-              title: Text(isAr ? 'تعديل القاعدة' : 'Edit rule'),
+              title: Text(l10n.translate('wellbeing_edit_rule')),
               onTap: () {
                 Navigator.of(ctx).pop();
                 _openCreateOrEditRule(app, existing: rule);
               },
             ),
+            if (isPaused)
+              ListTile(
+                leading: Icon(
+                  Icons.play_circle_outline_rounded,
+                  color: scheme.primary,
+                ),
+                title: Text(l10n.translate('wellbeing_enable_now')),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  await widget.wellbeingService.resumeLimitRule(app.packageName);
+                  await _loadAll();
+                },
+              ),
             ListTile(
-              leading: Icon(
-                rule.enabled ? Icons.pause_circle_outline_rounded : Icons.play_circle_outline_rounded,
-              ),
-              title: Text(
-                rule.enabled
-                    ? (isAr ? 'إيقاف القاعدة مؤقتاً' : 'Pause rule')
-                    : (isAr ? 'تفعيل القاعدة' : 'Enable rule'),
-              ),
-              onTap: () async {
+              leading: const Icon(Icons.pause_circle_outline_rounded),
+              title: Text(l10n.translate('wellbeing_pause_rule')),
+              onTap: () {
                 Navigator.of(ctx).pop();
-                await widget.wellbeingService.toggleLimitRuleEnabled(
-                  app.packageName,
-                  !rule.enabled,
+                _showPausePickerSheet(
+                  title: l10n.translate('wellbeing_pause_title'),
+                  onTimedPause: (untilMs) => widget.wellbeingService
+                      .pauseLimitRule(app.packageName, pausedUntilMs: untilMs),
+                  onIndefinitePause: () => widget.wellbeingService
+                      .pauseLimitRule(app.packageName, indefinitely: true),
                 );
-                await _loadAll();
               },
             ),
             ListTile(
               leading: Icon(Icons.delete_outline_rounded, color: scheme.error),
               title: Text(
-                isAr ? 'حذف القاعدة' : 'Delete rule',
+                l10n.translate('wellbeing_delete_rule'),
                 style: TextStyle(color: scheme.error),
               ),
               onTap: () async {
@@ -1719,11 +1865,252 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     );
   }
 
+  Future<void> _showGroupAppsSheet(
+    WellbeingRuleGroup group,
+    Map<String, AppUsageInfo> usageByPkg,
+    bool isDark,
+  ) async {
+    final l10n = AppLocalizations.of(context);
+    final isAr = l10n.locale.languageCode == 'ar';
+    final scheme = Theme.of(context).colorScheme;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final rule = group.representativeRule;
+    final isPaused = rule.isPausedAt(nowMs);
+    final pauseLabel = formatRulePauseStatus(rule, l10n, nowMs);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.62,
+        minChildSize: 0.4,
+        maxChildSize: 0.9,
+        builder: (ctx, scrollCtrl) => Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: scheme.primary.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(
+                          Icons.layers_rounded,
+                          color: scheme.primary,
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              l10n.translate(
+                                'wellbeing_group_apps_sheet_title',
+                                params: {'number': '${group.groupNumber}'},
+                              ),
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              pauseLabel ?? rule.summaryText(isAr: isAr),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isPaused
+                                    ? scheme.tertiary
+                                    : scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 20),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      if (isPaused)
+                        FilledButton.tonalIcon(
+                          icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                          label: Text(l10n.translate('wellbeing_enable_now')),
+                          onPressed: () async {
+                            Navigator.of(ctx).pop();
+                            await widget.wellbeingService
+                                .resumeGroupRules(group.groupId);
+                            await _loadAll();
+                          },
+                        ),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.pause_rounded, size: 17),
+                        label: Text(l10n.translate('wellbeing_pause_rule')),
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          _showPausePickerSheet(
+                            title: l10n.translate('wellbeing_pause_title'),
+                            onTimedPause: (untilMs) => widget.wellbeingService
+                                .pauseGroupRules(
+                              group.groupId,
+                              pausedUntilMs: untilMs,
+                            ),
+                            onIndefinitePause: () => widget.wellbeingService
+                                .pauseGroupRules(
+                              group.groupId,
+                              indefinitely: true,
+                            ),
+                          );
+                        },
+                      ),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.edit_rounded, size: 17),
+                        label: Text(l10n.translate('wellbeing_edit_rule')),
+                        onPressed: () async {
+                          Navigator.of(ctx).pop();
+                          final updated = await Navigator.of(context)
+                              .push<AppLimitRule>(
+                            MaterialPageRoute(
+                              builder: (_) => LimitRuleFlowScreen(
+                                app: group.apps.first,
+                                existingRule: rule,
+                                groupApps: group.apps,
+                              ),
+                            ),
+                          );
+                          if (updated == null) return;
+                          for (final app in group.apps) {
+                            await widget.wellbeingService.saveLimitRule(
+                              updated.copyWith(
+                                packageName: app.packageName,
+                                groupId: group.groupId,
+                                groupNumber: group.groupNumber,
+                              ),
+                              appName: app.appName,
+                            );
+                          }
+                          await _loadAll();
+                        },
+                      ),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: scheme.error,
+                        ),
+                        icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                        label: Text(l10n.translate('wellbeing_delete_rule')),
+                        onPressed: () async {
+                          Navigator.of(ctx).pop();
+                          await widget.wellbeingService
+                              .deleteGroupRules(group.groupId);
+                          await _loadAll();
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: ListView.builder(
+                controller: scrollCtrl,
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+                itemCount: group.apps.length,
+                itemBuilder: (ctx, i) {
+                  final app = group.apps[i];
+                  final usage = usageByPkg[app.packageName];
+                  final spentMinutes =
+                      usage?.usedMinutesToday ?? app.usedMinutesToday;
+                  final launches = usage?.launchCount ?? app.launchCount;
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 7),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      child: Row(
+                        children: [
+                          _buildAppAvatar(app, isDark),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  app.appName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  l10n.translate(
+                                    'wellbeing_spent_launches',
+                                    params: {
+                                      'time': _formatMinutes(spentMinutes),
+                                      'launches': '$launches',
+                                    },
+                                  ),
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _openGroupRuleFlow() async {
     final selectedApps = _installedApps
         .where((a) => _selectedGroupPackages.contains(a.packageName))
         .toList();
-    if (selectedApps.length < 2) return;
+    if (selectedApps.isEmpty) return;
+    if (selectedApps.length == 1) {
+      final app = selectedApps.first;
+      setState(() {
+        _limitsMultiSelectMode = false;
+        _selectedGroupPackages.clear();
+      });
+      await _openCreateOrEditRule(app, existing: _rules[app.packageName]);
+      return;
+    }
     final template = await Navigator.of(context).push<AppLimitRule>(
       MaterialPageRoute(
         builder: (_) => LimitRuleFlowScreen(
@@ -1734,9 +2121,17 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     );
     if (template == null) return;
     final hadRulesBefore = _rules.isNotEmpty;
+    final groupNum = await widget.wellbeingService.allocateGroupNumber();
+    final groupId = template.groupId ??
+        'grp_${DateTime.now().millisecondsSinceEpoch}';
     for (final app in selectedApps) {
       await widget.wellbeingService.saveLimitRule(
-        template.copyWith(packageName: app.packageName),
+        template.copyWith(
+          packageName: app.packageName,
+          groupId: groupId,
+          groupNumber: groupNum,
+        ),
+        appName: app.appName,
       );
     }
     if (!mounted) return;
@@ -1768,430 +2163,697 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     }
   }
 
-  Widget _buildLimitsTab(AppLocalizations l10n, bool isDark) {
-    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+  Widget _buildGroupCard(
+    WellbeingRuleGroup group,
+    Map<String, AppUsageInfo> usageByPkg,
+    AppLocalizations l10n,
+    bool isDark,
+  ) {
+    final isAr = l10n.locale.languageCode == 'ar';
     final scheme = Theme.of(context).colorScheme;
-    final usageByPkg = {for (final u in _usageApps) u.packageName: u};
-    final hasAnyActiveRules = _rules.values.any((r) => r.enabled);
-    final protectionBroken = widget.wellbeingService.isAndroidNative &&
-        hasAnyActiveRules &&
-        (!_hasUsagePerm || !_hasAccessibilityPerm);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final rule = group.representativeRule;
+    final isPaused = rule.isPausedAt(nowMs);
+    final pauseLabel = formatRulePauseStatus(rule, l10n, nowMs);
 
-    final query = _limitsSearchQuery.trim().toLowerCase();
-    final filtered = _installedApps.where((app) {
-      final rule = _rules[app.packageName];
-      if (_limitsOnlyConfigured && rule == null) {
-        return false;
-      }
-      if (query.isEmpty) return true;
-      return app.appName.toLowerCase().contains(query) ||
-          app.packageName.toLowerCase().contains(query);
-    }).toList();
+    final String? timeLimitText = rule.method == LimitMethod.useLimit
+        ? l10n.translate(
+            'wellbeing_time_limit_badge',
+            params: {
+              'time': formatCompactDurationMinutes(
+                rule.allowedMinutes,
+                isAr: isAr,
+              ),
+            },
+          )
+        : null;
+    final String? launchLimitText = rule.method == LimitMethod.launchCount
+        ? l10n.translate(
+            'wellbeing_launch_limit_badge',
+            params: {'count': '${rule.allowedLaunches}'},
+          )
+        : null;
 
-    return CustomScrollView(
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-          sliver: SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (widget.wellbeingService.isAndroidNative)
-                  _buildPermissionsCard(l10n, isDark),
-                if (protectionBroken)
+    return Card(
+      key: Key('wellbeing_group_card_${group.groupNumber}'),
+      margin: const EdgeInsets.only(bottom: 7),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => _showGroupAppsSheet(group, usageByPkg, isDark),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
                   Container(
-                    key: const Key('protection_off_banner'),
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    width: 40,
+                    height: 40,
                     decoration: BoxDecoration(
-                      color: scheme.errorContainer.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(24),
+                      color: isPaused
+                          ? scheme.outline.withValues(alpha: 0.25)
+                          : scheme.primary.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(13),
                     ),
-                    child: Row(
-                      children: [
-                        Icon(Icons.warning_amber_rounded, color: scheme.error),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            !_hasUsagePerm
-                                ? (isAr
-                                    ? 'الحماية متوقفة: صلاحية الوصول للاستخدام مطلوبة.'
-                                    : 'Protection is off: Usage Access is required.')
-                                : (isAr
-                                    ? 'خدمة الوصول معطلة — قد يتأخر الحظر ثانية واحدة.'
-                                    : 'Accessibility is off — blocking uses ~500ms polling.'),
-                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        FilledButton.tonal(
-                          style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                          onPressed: () {
-                            if (!_hasUsagePerm) {
-                              widget.wellbeingService.requestUsagePermission();
-                            } else {
-                              _showAccessibilityExplanationSheet();
-                            }
-                          },
-                          child: Text(isAr ? 'إصلاح' : 'Fix'),
-                        ),
-                      ],
+                    child: Icon(
+                      Icons.layers_rounded,
+                      color: isPaused ? scheme.onSurfaceVariant : scheme.primary,
+                      size: 22,
                     ),
                   ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        decoration: InputDecoration(
-                          hintText: isAr ? 'بحث...' : 'Search',
-                          prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                          isDense: true,
-                          filled: true,
-                          fillColor:
-                              scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(26),
-                            borderSide: BorderSide.none,
-                          ),
-                        ),
-                        onChanged: (v) => setState(() => _limitsSearchQuery = v),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    InkWell(
-                      key: const Key('limits_multi_select_toggle'),
-                      borderRadius: BorderRadius.circular(26),
-                      onTap: () {
-                        setState(() {
-                          _limitsMultiSelectMode = !_limitsMultiSelectMode;
-                          if (!_limitsMultiSelectMode) {
-                            _selectedGroupPackages.clear();
-                          }
-                        });
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 11,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _limitsMultiSelectMode
-                              ? scheme.primary.withValues(alpha: 0.16)
-                              : scheme.surfaceContainerHighest
-                                  .withValues(alpha: 0.45),
-                          borderRadius: BorderRadius.circular(26),
-                          border: _limitsMultiSelectMode
-                              ? Border.all(color: scheme.primary)
-                              : null,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              _limitsMultiSelectMode
-                                  ? Icons.close_rounded
-                                  : Icons.checklist_rounded,
-                              size: 16,
-                              color: _limitsMultiSelectMode
-                                  ? scheme.primary
-                                  : null,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              _limitsMultiSelectMode
-                                  ? l10n.translate('limit_multi_cancel')
-                                  : l10n.translate('limit_multi_select'),
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color: _limitsMultiSelectMode
-                                    ? scheme.primary
-                                    : null,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    PopupMenuButton<bool>(
-                      initialValue: _limitsOnlyConfigured,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      onSelected: (v) =>
-                          setState(() => _limitsOnlyConfigured = v),
-                      itemBuilder: (_) => [
-                        PopupMenuItem(
-                          value: false,
-                          child: Text(isAr ? 'الكل' : 'All'),
-                        ),
-                        PopupMenuItem(
-                          value: true,
-                          child: Text(isAr ? 'المقيدة' : 'Blocked'),
-                        ),
-                      ],
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 11,
-                        ),
-                        decoration: BoxDecoration(
-                          color: scheme.surfaceContainerHighest
-                              .withValues(alpha: 0.45),
-                          borderRadius: BorderRadius.circular(26),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _limitsOnlyConfigured
-                                  ? (isAr ? 'المقيدة' : 'Blocked')
-                                  : (isAr ? 'الكل' : 'All'),
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            const Icon(Icons.unfold_more_rounded, size: 16),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (_limitsMultiSelectMode &&
-                    _selectedGroupPackages.length >= 2) ...[
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      key: const Key('limits_multi_apply_btn'),
-                      style: FilledButton.styleFrom(
-                        shape: const StadiumBorder(),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      icon: const Icon(Icons.layers_rounded, size: 18),
-                      label: Text(
-                        l10n.translate(
-                          'limit_multi_apply',
-                          params: {'count': '${_selectedGroupPackages.length}'},
-                        ),
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      onPressed: _openGroupRuleFlow,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          sliver: SliverList.builder(
-            itemCount: filtered.length,
-            itemBuilder: (context, index) {
-              final app = filtered[index];
-              final usage = usageByPkg[app.packageName];
-              final spentMinutes = usage?.usedMinutesToday ?? app.usedMinutesToday;
-              final launches = usage?.launchCount ?? app.launchCount;
-              final rule = _rules[app.packageName];
-
-              final Color lockBg;
-              final Color lockFg;
-              final IconData lockIcon;
-              if (rule == null) {
-                lockBg = scheme.surfaceContainerHighest.withValues(alpha: 0.7);
-                lockFg = scheme.onSurface;
-                lockIcon = Icons.lock_open_rounded;
-              } else if (rule.enabled) {
-                lockBg = scheme.error;
-                lockFg = scheme.onError;
-                lockIcon = Icons.lock_rounded;
-              } else {
-                lockBg = scheme.outline.withValues(alpha: 0.35);
-                lockFg = scheme.onSurfaceVariant;
-                lockIcon = Icons.lock_rounded;
-              }
-
-              final isSelectedForGroup =
-                  _selectedGroupPackages.contains(app.packageName);
-              void toggleGroupSelection() {
-                setState(() {
-                  if (isSelectedForGroup) {
-                    _selectedGroupPackages.remove(app.packageName);
-                  } else {
-                    _selectedGroupPackages.add(app.packageName);
-                  }
-                });
-              }
-
-              return Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(26),
-                  side: _limitsMultiSelectMode && isSelectedForGroup
-                      ? BorderSide(color: scheme.primary, width: 1.8)
-                      : BorderSide.none,
-                ),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(26),
-                  onTap: () {
-                    if (_limitsMultiSelectMode) {
-                      toggleGroupSelection();
-                    } else if (rule == null) {
-                      _openCreateOrEditRule(app);
-                    } else {
-                      _showManageRuleSheet(app, rule);
-                    }
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
+                  const SizedBox(width: 10),
+                  Expanded(
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            _buildAppAvatar(app, isDark),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    app.appName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    isAr
-                                        ? 'المستخدم: ${_formatMinutes(spentMinutes)} | $launches فتح'
-                                        : 'Spent: ${_formatMinutes(spentMinutes)} | $launches launches',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
+                            Text(
+                              l10n.translate(
+                                'wellbeing_group_title',
+                                params: {'number': '${group.groupNumber}'},
+                              ),
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: () {
-                                if (_limitsMultiSelectMode) {
-                                  toggleGroupSelection();
-                                } else if (rule == null) {
-                                  _openCreateOrEditRule(app);
-                                } else {
-                                  _showManageRuleSheet(app, rule);
-                                }
-                              },
-                              child: Container(
-                                width: 38,
-                                height: 38,
-                                decoration: BoxDecoration(
-                                  color: _limitsMultiSelectMode
-                                      ? (isSelectedForGroup
-                                          ? scheme.primary
-                                          : scheme.surfaceContainerHighest
-                                              .withValues(alpha: 0.7))
-                                      : lockBg,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(
-                                  _limitsMultiSelectMode
-                                      ? (isSelectedForGroup
-                                          ? Icons.check_rounded
-                                          : Icons.add_rounded)
-                                      : lockIcon,
-                                  color: _limitsMultiSelectMode
-                                      ? (isSelectedForGroup
-                                          ? scheme.onPrimary
-                                          : scheme.onSurfaceVariant)
-                                      : lockFg,
-                                  size: 19,
-                                ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '· ${l10n.translate('wellbeing_group_apps_count', params: {'count': '${group.apps.length}'})}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                           ],
                         ),
-                        if (rule != null) ...[
-                          const Divider(height: 18),
-                          Row(
-                            children: [
-                              Icon(
-                                _ruleMethodIcon(rule.method),
-                                size: 17,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  rule.summaryText(isAr: isAr),
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              PopupMenuButton<String>(
-                                icon: Icon(
-                                  Icons.more_vert_rounded,
-                                  size: 18,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                                onSelected: (val) async {
-                                  if (val == 'toggle') {
-                                    await widget.wellbeingService
-                                        .toggleLimitRuleEnabled(
-                                      app.packageName,
-                                      !rule.enabled,
-                                    );
-                                    await _loadAll();
-                                  } else if (val == 'edit') {
-                                    await _openCreateOrEditRule(
-                                      app,
-                                      existing: rule,
-                                    );
-                                  }
-                                },
-                                itemBuilder: (_) => [
-                                  PopupMenuItem(
-                                    value: 'toggle',
-                                    child: Text(
-                                      rule.enabled
-                                          ? (isAr ? 'تعطيل مؤقت' : 'Disable')
-                                          : (isAr ? 'تفعيل' : 'Enable'),
-                                    ),
-                                  ),
-                                  PopupMenuItem(
-                                    value: 'edit',
-                                    child: Text(isAr ? 'تعديل' : 'Edit'),
-                                  ),
-                                ],
-                              ),
-                            ],
+                        if (timeLimitText != null || launchLimitText != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            [timeLimitText, launchLimitText]
+                                .whereType<String>()
+                                .join(' · '),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: scheme.primary,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ],
                       ],
                     ),
                   ),
-                ),
-              );
-            },
+                  if (isPaused)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      onPressed: () async {
+                        await widget.wellbeingService
+                            .resumeGroupRules(group.groupId);
+                        await _loadAll();
+                      },
+                      child: Text(
+                        l10n.translate('wellbeing_enable_now'),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    )
+                  else
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(
+                        Icons.pause_circle_outline_rounded,
+                        size: 20,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      tooltip: l10n.translate('wellbeing_pause_rule'),
+                      onPressed: () => _showPausePickerSheet(
+                        title: l10n.translate('wellbeing_pause_title'),
+                        onTimedPause: (untilMs) => widget.wellbeingService
+                            .pauseGroupRules(
+                          group.groupId,
+                          pausedUntilMs: untilMs,
+                        ),
+                        onIndefinitePause: () => widget.wellbeingService
+                            .pauseGroupRules(
+                          group.groupId,
+                          indefinitely: true,
+                        ),
+                      ),
+                    ),
+                  Icon(
+                    Directionality.of(context) == TextDirection.rtl
+                        ? Icons.chevron_left_rounded
+                        : Icons.chevron_right_rounded,
+                    size: 20,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ],
+              ),
+              const Divider(height: 12),
+              Row(
+                children: [
+                  Icon(
+                    isPaused
+                        ? Icons.pause_circle_filled_rounded
+                        : _ruleMethodIcon(rule.method),
+                    size: 15,
+                    color: isPaused ? scheme.tertiary : scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      pauseLabel ?? rule.summaryText(isAr: isAr),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: isPaused
+                            ? scheme.tertiary
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
-        const SliverPadding(padding: EdgeInsets.only(bottom: 108)),
-      ],
+      ),
+    );
+  }
+
+  Widget _buildAppLimitRow(
+    AppUsageInfo app,
+    Map<String, AppUsageInfo> usageByPkg,
+    AppLocalizations l10n,
+    bool isDark,
+  ) {
+    final isAr = l10n.locale.languageCode == 'ar';
+    final scheme = Theme.of(context).colorScheme;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final usage = usageByPkg[app.packageName];
+    final spentMinutes = usage?.usedMinutesToday ?? app.usedMinutesToday;
+    final launches = usage?.launchCount ?? app.launchCount;
+    final rule = _rules[app.packageName];
+    final isPaused = rule != null && rule.isPausedAt(nowMs);
+    final pauseLabel =
+        rule != null ? formatRulePauseStatus(rule, l10n, nowMs) : null;
+
+    final Color lockBg;
+    final Color lockFg;
+    final IconData lockIcon;
+    if (rule == null) {
+      lockBg = scheme.surfaceContainerHighest.withValues(alpha: 0.7);
+      lockFg = scheme.onSurface;
+      lockIcon = Icons.lock_open_rounded;
+    } else if (!isPaused) {
+      lockBg = scheme.error;
+      lockFg = scheme.onError;
+      lockIcon = Icons.lock_rounded;
+    } else {
+      lockBg = scheme.outline.withValues(alpha: 0.35);
+      lockFg = scheme.onSurfaceVariant;
+      lockIcon = Icons.pause_rounded;
+    }
+
+    final isSelectedForGroup = _selectedGroupPackages.contains(app.packageName);
+    void toggleGroupSelection() {
+      setState(() {
+        if (isSelectedForGroup) {
+          _selectedGroupPackages.remove(app.packageName);
+          if (_selectedGroupPackages.isEmpty) {
+            _limitsMultiSelectMode = false;
+          }
+        } else {
+          _selectedGroupPackages.add(app.packageName);
+        }
+      });
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 7),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: _limitsMultiSelectMode && isSelectedForGroup
+            ? BorderSide(color: scheme.primary, width: 1.8)
+            : BorderSide.none,
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onLongPress: () {
+          setState(() {
+            _limitsMultiSelectMode = true;
+            _selectedGroupPackages.add(app.packageName);
+          });
+        },
+        onTap: () {
+          if (_limitsMultiSelectMode) {
+            toggleGroupSelection();
+          } else if (rule == null) {
+            _openCreateOrEditRule(app);
+          } else {
+            _showManageRuleSheet(app, rule);
+          }
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  _buildAppAvatar(app, isDark),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          app.appName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          l10n.translate(
+                            'wellbeing_spent_launches',
+                            params: {
+                              'time': _formatMinutes(spentMinutes),
+                              'launches': '$launches',
+                            },
+                          ),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  if (!_limitsMultiSelectMode && isPaused)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      onPressed: () async {
+                        await widget.wellbeingService
+                            .resumeLimitRule(app.packageName);
+                        await _loadAll();
+                      },
+                      child: Text(
+                        l10n.translate('wellbeing_enable_now'),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () {
+                      if (_limitsMultiSelectMode) {
+                        toggleGroupSelection();
+                      } else if (rule == null) {
+                        _openCreateOrEditRule(app);
+                      } else {
+                        _showManageRuleSheet(app, rule);
+                      }
+                    },
+                    child: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: _limitsMultiSelectMode
+                            ? (isSelectedForGroup
+                                ? scheme.primary
+                                : scheme.surfaceContainerHighest
+                                    .withValues(alpha: 0.7))
+                            : lockBg,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        _limitsMultiSelectMode
+                            ? (isSelectedForGroup
+                                ? Icons.check_rounded
+                                : Icons.add_rounded)
+                            : lockIcon,
+                        color: _limitsMultiSelectMode
+                            ? (isSelectedForGroup
+                                ? scheme.onPrimary
+                                : scheme.onSurfaceVariant)
+                            : lockFg,
+                        size: 17,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (rule != null) ...[
+                const Divider(height: 12),
+                Row(
+                  children: [
+                    Icon(
+                      isPaused
+                          ? Icons.pause_circle_filled_rounded
+                          : _ruleMethodIcon(rule.method),
+                      size: 15,
+                      color:
+                          isPaused ? scheme.tertiary : scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        pauseLabel ?? rule.summaryText(isAr: isAr),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: isPaused ? scheme.tertiary : null,
+                        ),
+                      ),
+                    ),
+                    PopupMenuButton<String>(
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        Icons.more_vert_rounded,
+                        size: 18,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      onSelected: (val) async {
+                        if (val == 'enable') {
+                          await widget.wellbeingService
+                              .resumeLimitRule(app.packageName);
+                          await _loadAll();
+                        } else if (val == 'pause') {
+                          await _showPausePickerSheet(
+                            title: l10n.translate('wellbeing_pause_title'),
+                            onTimedPause: (untilMs) => widget.wellbeingService
+                                .pauseLimitRule(
+                              app.packageName,
+                              pausedUntilMs: untilMs,
+                            ),
+                            onIndefinitePause: () => widget.wellbeingService
+                                .pauseLimitRule(
+                              app.packageName,
+                              indefinitely: true,
+                            ),
+                          );
+                        } else if (val == 'edit') {
+                          await _openCreateOrEditRule(app, existing: rule);
+                        } else if (val == 'delete') {
+                          await widget.wellbeingService
+                              .deleteLimitRule(app.packageName);
+                          await _loadAll();
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        if (isPaused)
+                          PopupMenuItem(
+                            value: 'enable',
+                            child: Text(l10n.translate('wellbeing_enable_now')),
+                          ),
+                        PopupMenuItem(
+                          value: 'pause',
+                          child: Text(l10n.translate('wellbeing_pause_rule')),
+                        ),
+                        PopupMenuItem(
+                          value: 'edit',
+                          child: Text(l10n.translate('wellbeing_edit_rule')),
+                        ),
+                        PopupMenuItem(
+                          value: 'delete',
+                          child: Text(
+                            l10n.translate('wellbeing_delete_rule'),
+                            style: TextStyle(color: scheme.error),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLimitsTab(AppLocalizations l10n, bool isDark) {
+    final isAr = l10n.locale.languageCode == 'ar';
+    final scheme = Theme.of(context).colorScheme;
+    final usageByPkg = {for (final u in _usageApps) u.packageName: u};
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final hasAnyActiveRules = _rules.values.any((r) => !r.isPausedAt(nowMs));
+    final protectionBroken = widget.wellbeingService.isAndroidNative &&
+        hasAnyActiveRules &&
+        (!_hasUsagePerm || !_hasAccessibilityPerm);
+
+    final query = _limitsSearchQuery.trim().toLowerCase();
+    final isBlockedFilter = _limitsFilter == 'blocked';
+
+    final List<AppUsageInfo> usageSortedApps = sortAppsByUsage(
+      _installedApps,
+      usageByPkg,
+    ).where((app) {
+      if (query.isEmpty) return true;
+      return app.appName.toLowerCase().contains(query) ||
+          app.packageName.toLowerCase().contains(query);
+    }).toList();
+
+    final blockedPartition = partitionBlockedItems(
+      installedApps: _installedApps,
+      rules: _rules,
+      usageByPkg: usageByPkg,
+      searchQuery: _limitsSearchQuery,
+    );
+
+    return PopScope(
+      canPop: !_limitsMultiSelectMode,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _limitsMultiSelectMode) {
+          setState(() {
+            _limitsMultiSelectMode = false;
+            _selectedGroupPackages.clear();
+          });
+        }
+      },
+      child: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (widget.wellbeingService.isAndroidNative)
+                    _buildPermissionsCard(l10n, isDark),
+                  if (protectionBroken)
+                    Container(
+                      key: const Key('protection_off_banner'),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.errorContainer.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.warning_amber_rounded, color: scheme.error),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              !_hasUsagePerm
+                                  ? (isAr
+                                      ? 'الحماية متوقفة: صلاحية الوصول للاستخدام مطلوبة.'
+                                      : 'Protection is off: Usage Access is required.')
+                                  : (isAr
+                                      ? 'خدمة الوصول معطلة — قد يتأخر الحظر ثانية واحدة.'
+                                      : 'Accessibility is off — blocking uses ~500ms polling.'),
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          FilledButton.tonal(
+                            style: FilledButton.styleFrom(
+                              shape: const StadiumBorder(),
+                            ),
+                            onPressed: () {
+                              if (!_hasUsagePerm) {
+                                widget.wellbeingService.requestUsagePermission();
+                              } else {
+                                _showAccessibilityExplanationSheet();
+                              }
+                            },
+                            child: Text(isAr ? 'إصلاح' : 'Fix'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  TextField(
+                    decoration: InputDecoration(
+                      hintText: l10n.translate('wellbeing_search_hint'),
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      isDense: true,
+                      filled: true,
+                      fillColor: scheme.surfaceContainerHighest
+                          .withValues(alpha: 0.45),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(26),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                    onChanged: (v) => setState(() => _limitsSearchQuery = v),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      ChoiceChip(
+                        key: const Key('wellbeing_filter_usage_chip'),
+                        label: Text(l10n.translate('wellbeing_filter_usage')),
+                        selected: !isBlockedFilter,
+                        onSelected: (_) {
+                          setState(() => _limitsFilter = 'usage');
+                          widget.wellbeingService.saveLimitsFilter('usage');
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        key: const Key('wellbeing_filter_blocked_chip'),
+                        label: Text(l10n.translate('wellbeing_filter_blocked')),
+                        selected: isBlockedFilter,
+                        onSelected: (_) {
+                          setState(() => _limitsFilter = 'blocked');
+                          widget.wellbeingService.saveLimitsFilter('blocked');
+                        },
+                      ),
+                      const Spacer(),
+                      if (_limitsMultiSelectMode)
+                        TextButton.icon(
+                          key: const Key('limits_multi_cancel_btn'),
+                          icon: const Icon(Icons.close_rounded, size: 16),
+                          label: Text(l10n.translate('limit_multi_cancel')),
+                          onPressed: () {
+                            setState(() {
+                              _limitsMultiSelectMode = false;
+                              _selectedGroupPackages.clear();
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                  if (_limitsMultiSelectMode) ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        key: const Key('limits_multi_apply_btn'),
+                        style: FilledButton.styleFrom(
+                          shape: const StadiumBorder(),
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                        ),
+                        icon: const Icon(Icons.layers_rounded, size: 18),
+                        label: Text(
+                          l10n.translate(
+                            'limit_multi_apply',
+                            params: {'count': '${_selectedGroupPackages.length}'},
+                          ),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        onPressed: _selectedGroupPackages.isEmpty
+                            ? null
+                            : _openGroupRuleFlow,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          if (isBlockedFilter) ...[
+            if (blockedPartition.groups.isEmpty &&
+                blockedPartition.individualApps.isEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 28, 16, 28),
+                sliver: SliverToBoxAdapter(
+                  child: Center(
+                    child: Text(
+                      l10n.translate('wellbeing_no_blocked_apps'),
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else ...[
+              if (blockedPartition.groups.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: SliverList.builder(
+                    itemCount: blockedPartition.groups.length,
+                    itemBuilder: (context, index) => _buildGroupCard(
+                      blockedPartition.groups[index],
+                      usageByPkg,
+                      l10n,
+                      isDark,
+                    ),
+                  ),
+                ),
+              if (blockedPartition.individualApps.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: SliverList.builder(
+                    itemCount: blockedPartition.individualApps.length,
+                    itemBuilder: (context, index) => _buildAppLimitRow(
+                      blockedPartition.individualApps[index],
+                      usageByPkg,
+                      l10n,
+                      isDark,
+                    ),
+                  ),
+                ),
+            ],
+          ] else
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverList.builder(
+                itemCount: usageSortedApps.length,
+                itemBuilder: (context, index) => _buildAppLimitRow(
+                  usageSortedApps[index],
+                  usageByPkg,
+                  l10n,
+                  isDark,
+                ),
+              ),
+            ),
+          const SliverPadding(padding: EdgeInsets.only(bottom: 108)),
+        ],
+      ),
     );
   }
 }

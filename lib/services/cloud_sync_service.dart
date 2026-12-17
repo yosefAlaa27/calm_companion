@@ -208,9 +208,13 @@ class CloudSyncService {
         // First time this account has no cloud snapshot yet — upload local state
         await backend.saveUserSnapshot(uid, buildLocalSnapshot());
       }
+      await NotificationService.instance
+          .rescheduleAllHabitReminders(storage.loadHabits());
     } catch (e) {
       debugPrint('Cloud pull on sign-in failed: $e');
       onSyncError?.call('تعذر جلب البيانات السحابية، يتم استخدام النسخة المحلية');
+      await NotificationService.instance
+          .rescheduleAllHabitReminders(storage.loadHabits());
     }
 
     await storage.syncHomeWidget();
@@ -219,8 +223,12 @@ class CloudSyncService {
   /// Clears active user uid so in-memory/UI state immediately switches back
   /// to the `guest_` namespace (empty by default) and refreshes the widget.
   Future<void> handleSignOut() async {
+    final previousHabits = storage.loadHabits();
     await storage.setCurrentUserUid(null);
-    await NotificationService.instance.topUpHabitReminders(storage.loadHabits());
+    await NotificationService.instance.rescheduleAllHabitReminders(
+      storage.loadHabits(),
+      previousHabits: previousHabits,
+    );
     await storage.syncHomeWidget();
   }
 
@@ -273,7 +281,6 @@ class CloudSyncService {
             .map(Habit.fromJson)
             .toList();
         await storage.saveAllHabits(habits);
-        await NotificationService.instance.topUpHabitReminders(habits);
       }
 
       // Focus sessions

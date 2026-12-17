@@ -8,6 +8,7 @@ import '../models/habit.dart';
 import '../models/quote.dart';
 import '../services/focus_controller.dart';
 import '../services/sound/sound_service.dart';
+import '../services/habit_ordering.dart';
 import '../services/storage_service.dart';
 import '../theme/colors.dart';
 import '../theme/tokens.dart';
@@ -165,16 +166,31 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  String _getGreeting(AppLocalizations l10n) {
+  String _getGreetingPrefix(AppLocalizations l10n) {
     final hour = DateTime.now().hour;
-    final userName = widget.storageService.loadUserName().trim();
-    final greeting = hour < 12
+    return hour < 12
         ? l10n.translate('greeting_morning')
         : (hour < 18
             ? l10n.translate('greeting_afternoon')
             : l10n.translate('greeting_evening'));
-    if (userName.isEmpty) return greeting;
-    return '$greeting، $userName';
+  }
+
+  IconData _greetingIcon() {
+    final hour = DateTime.now().hour;
+    if (hour < 12) return Symbols.wb_twilight_rounded;
+    if (hour < 18) return Symbols.wb_sunny_rounded;
+    return Symbols.nights_stay_rounded;
+  }
+
+  String _formatHeaderMonth(DateTime date, bool isArabic) {
+    final formatted = DateFormat('MMM yyyy', isArabic ? 'ar' : 'en').format(date);
+    const arDigits = '٠١٢٣٤٥٦٧٨٩';
+    final buf = StringBuffer();
+    for (int i = 0; i < formatted.length; i++) {
+      final idx = arDigits.indexOf(formatted[i]);
+      buf.write(idx >= 0 ? idx.toString() : formatted[i]);
+    }
+    return buf.toString();
   }
 
   Future<void> _openHabitDetail(Habit habit) async {
@@ -223,39 +239,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   List<Habit> get _scheduledItemsForSelectedDate {
-    final scheduled = _habits
-        .where((h) => h.isScheduledFor(_selectedDate, startOfWeek: _startOfWeekDay))
-        .toList();
-
-    final displayMode = widget.storageService.loadCompletedHabitsDisplayMode();
-    final sortMode = widget.storageService.loadHabitSortMode();
-    final customOrder = widget.storageService.loadCustomHabitOrder();
-
-    int compareByCustomOrPeriod(Habit a, Habit b) {
-      if (sortMode == 'custom' || displayMode == 'custom') {
-        final idxA = customOrder.indexOf(a.id);
-        final idxB = customOrder.indexOf(b.id);
-        if (idxA != -1 && idxB != -1) return idxA.compareTo(idxB);
-        if (idxA != -1) return -1;
-        if (idxB != -1) return 1;
-      }
-      final periodComp = a.earliestPeriod.priority.compareTo(b.earliestPeriod.priority);
-      if (periodComp != 0) return periodComp;
-      return a.title.compareTo(b.title);
-    }
-
-    if (displayMode == 'inline' || displayMode == 'custom') {
-      scheduled.sort(compareByCustomOrPeriod);
-    } else {
-      scheduled.sort((a, b) {
-        final aDone = a.isCompletedOn(_selectedDate);
-        final bDone = b.isCompletedOn(_selectedDate);
-        if (aDone != bDone) return aDone ? 1 : -1;
-        return compareByCustomOrPeriod(a, b);
-      });
-    }
-
-    return scheduled;
+    return orderHabitsForDate(
+      _habits,
+      date: _selectedDate,
+      startOfWeek: _startOfWeekDay,
+      sortMode: widget.storageService.loadHabitSortMode(),
+      completedDisplayMode: widget.storageService.loadCompletedHabitsDisplayMode(),
+      customOrder: widget.storageService.loadCustomHabitOrder(),
+    );
   }
 
   @override
@@ -272,88 +263,156 @@ class _HomeScreenState extends State<HomeScreen> {
     final activeQuote = pool[safeIdx];
     final displayQuote = activeQuote.formattedForDisplay(lang);
 
+    final scheme = Theme.of(context).colorScheme;
+    final doneCount = items.where((h) => h.isCompletedOn(_selectedDate)).length;
+    final totalCount = items.length;
+    final progressRatio = totalCount == 0 ? 0.0 : (doneCount / totalCount).clamp(0.0, 1.0);
+    final userName = widget.storageService.loadUserName().trim();
+    final greetingPrefix = _getGreetingPrefix(l10n);
+
     return GentleConfettiOverlay(
       controller: _confettiController,
       child: Scaffold(
-        appBar: AppBar(
-          toolbarHeight: 44,
-          title: Text(
-            l10n.translate('app_title'),
-            style: GoogleFonts.elMessiri(fontSize: 18, fontWeight: FontWeight.w700),
-          ),
-          actions: [
-            Container(
-              margin: const EdgeInsetsDirectional.only(end: 14, top: 6, bottom: 6),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-              decoration: BoxDecoration(
-                color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Symbols.bolt, size: 15, color: MizanColors.starGold),
-                  const SizedBox(width: 4),
-                  Text(
-                    '${items.where((h) => h.isCompletedOn(_selectedDate)).length}/${items.length}',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
         body: SafeArea(
+          bottom: false,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Compact Greeting + Month/Year Date Picker Header
+              // Option C: Single Compact Header Row (Greeting Icon + 2-Line Micro Greeting | Month Picker + Inline Progress Micro-Bar)
               Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 4),
+                key: const Key('home_compact_header'),
+                padding: const EdgeInsetsDirectional.fromSTEB(14, 8, 14, 6),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Expanded(
-                      child: Text(
-                        _getGreeting(l10n),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.elMessiri(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: isDark
-                              ? MizanColors.textPrimaryDark
-                              : MizanColors.textPrimaryLight,
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(
+                          color: scheme.primary.withValues(alpha: 0.28),
                         ),
+                      ),
+                      child: Icon(
+                        _greetingIcon(),
+                        size: 19,
+                        color: scheme.primary,
                       ),
                     ),
-                    InkWell(
-                      onTap: _pickDateFromHeader,
-                      borderRadius: BorderRadius.circular(10),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              DateFormat('MMMM yyyy', isArabic ? 'ar' : 'en')
-                                  .format(_getStartOfWeekForPage(_displayedWeekPage)
-                                      .add(const Duration(days: 3))),
-                              style: TextStyle(
-                                fontSize: 13.5,
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: userName.isNotEmpty
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  greetingPrefix,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    height: 1.15,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                                Text(
+                                  userName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.elMessiri(
+                                    fontSize: 16.5,
+                                    height: 1.2,
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.onSurface,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Text(
+                              greetingPrefix,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.elMessiri(
+                                fontSize: 16.5,
                                 fontWeight: FontWeight.w700,
-                                color: isDark
-                                    ? MizanColors.textPrimaryDark
-                                    : MizanColors.textPrimaryLight,
+                                color: scheme.onSurface,
                               ),
                             ),
-                            const SizedBox(width: 2),
-                            const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+                    ),
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        InkWell(
+                          key: const Key('home_month_picker_btn'),
+                          onTap: _pickDateFromHeader,
+                          borderRadius: BorderRadius.circular(8),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 1,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _formatHeaderMonth(
+                                    _getStartOfWeekForPage(_displayedWeekPage)
+                                        .add(const Duration(days: 3)),
+                                    isArabic,
+                                  ),
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.onSurface,
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  size: 16,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 46,
+                              height: 4,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(3),
+                                child: LinearProgressIndicator(
+                                  value: progressRatio,
+                                  backgroundColor:
+                                      scheme.outline.withValues(alpha: 0.45),
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    scheme.primary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '$doneCount/$totalCount ${l10n.translate('today_done_short')}',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
                           ],
                         ),
-                      ),
+                      ],
                     ),
                   ],
                 ),
@@ -484,16 +543,16 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(height: 6),
 
-              // Dashboard Row: Compact Focus Card (flex 2) + Classic Quote Block (flex 3)
+              // Dashboard Row: Slim Focus Card (flex 3) + Wider Quote Block (flex 7)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: SizedBox(
-                  height: 74,
+                  height: 62,
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Expanded(
-                        flex: 2,
+                        flex: quotesEnabled ? 3 : 1,
                         child: AnimatedBuilder(
                           animation: widget.focusController,
                           builder: (context, _) {
@@ -506,7 +565,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               borderRadius: BorderRadius.circular(14),
                               child: Container(
                                 key: const Key('home_focus_card'),
-                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                                 decoration: BoxDecoration(
                                   color: scheme.primary
                                       .withValues(alpha: fc.isRunning ? 0.22 : 0.12),
@@ -583,7 +642,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       if (quotesEnabled) ...[
                         const SizedBox(width: 8),
                         Expanded(
-                          flex: 3,
+                          flex: 7,
                           child: InkWell(
                             onTap: _nextQuote,
                             borderRadius: BorderRadius.circular(14),
@@ -703,7 +762,12 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       )
                     : ListView.builder(
-                        padding: const EdgeInsets.only(bottom: 96, top: 2),
+                        padding: EdgeInsets.only(
+                          bottom: MediaQuery.paddingOf(context).bottom > 0
+                              ? MediaQuery.paddingOf(context).bottom + 44
+                              : 120,
+                          top: 2,
+                        ),
                         itemCount: items.length,
                         itemBuilder: (context, index) {
                           final item = items[index];

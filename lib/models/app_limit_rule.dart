@@ -157,7 +157,9 @@ class AppLimitRule {
   final int quickBlockEndMs;
   final String? motivationalText;
   final String? groupId;
+  final int groupNumber;
   final bool sharedGroupCounter;
+  final int pausedUntilMs;
 
   const AppLimitRule({
     required this.packageName,
@@ -177,10 +179,21 @@ class AppLimitRule {
     this.quickBlockEndMs = 0,
     this.motivationalText,
     this.groupId,
+    this.groupNumber = 0,
     this.sharedGroupCounter = false,
+    this.pausedUntilMs = 0,
   });
 
   bool isActiveOnWeekday(int weekday) => activeDays.contains(weekday);
+
+  bool get isPausedIndefinitely => !enabled;
+
+  bool isTimedPausedAt(int nowMs) => enabled && pausedUntilMs > nowMs;
+
+  bool isPausedAt(int nowMs) => !enabled || (pausedUntilMs > 0 && nowMs < pausedUntilMs);
+
+  int remainingPauseMs(int nowMs) =>
+      isTimedPausedAt(nowMs) ? (pausedUntilMs - nowMs) : 0;
 
   bool get isQuickBlockExpired =>
       method == LimitMethod.quickBlock &&
@@ -265,7 +278,9 @@ class AppLimitRule {
     int? quickBlockEndMs,
     String? motivationalText,
     String? groupId,
+    int? groupNumber,
     bool? sharedGroupCounter,
+    int? pausedUntilMs,
   }) {
     return AppLimitRule(
       packageName: packageName ?? this.packageName,
@@ -285,7 +300,9 @@ class AppLimitRule {
       quickBlockEndMs: quickBlockEndMs ?? this.quickBlockEndMs,
       motivationalText: motivationalText ?? this.motivationalText,
       groupId: groupId ?? this.groupId,
+      groupNumber: groupNumber ?? this.groupNumber,
       sharedGroupCounter: sharedGroupCounter ?? this.sharedGroupCounter,
+      pausedUntilMs: pausedUntilMs ?? this.pausedUntilMs,
     );
   }
 
@@ -307,7 +324,9 @@ class AppLimitRule {
         'quickBlockEndMs': quickBlockEndMs,
         if (motivationalText != null) 'motivationalText': motivationalText,
         if (groupId != null) 'groupId': groupId,
+        if (groupNumber > 0) 'groupNumber': groupNumber,
         'sharedGroupCounter': sharedGroupCounter,
+        'pausedUntilMs': pausedUntilMs,
       };
 
   factory AppLimitRule.fromJson(Map<String, dynamic> json) {
@@ -341,7 +360,9 @@ class AppLimitRule {
       quickBlockEndMs: (json['quickBlockEndMs'] as num?)?.toInt() ?? 0,
       motivationalText: json['motivationalText'] as String?,
       groupId: json['groupId'] as String?,
+      groupNumber: (json['groupNumber'] as num?)?.toInt() ?? 0,
       sharedGroupCounter: json['sharedGroupCounter'] as bool? ?? false,
+      pausedUntilMs: (json['pausedUntilMs'] as num?)?.toInt() ?? 0,
     );
   }
 }

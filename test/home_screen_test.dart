@@ -39,8 +39,10 @@ void main() {
     // Verify Arabic RTL is default
     expect(storageService.loadLocale().languageCode, 'ar');
 
-    // Verify app name is Mizan 360 in Latin letters
-    expect(find.text('Mizan 360'), findsWidgets);
+    // Verify Option C compact header replaces the old Mizan 360 AppBar
+    expect(find.byKey(const Key('home_compact_header')), findsOneWidget);
+    expect(find.byKey(const Key('home_month_picker_btn')), findsOneWidget);
+    expect(find.text('Mizan 360'), findsNothing);
 
     // Verify Week strip, Focus card & Quote card exist, and Home has NO ReorderableListView
     expect(find.byType(PageView), findsOneWidget);
@@ -49,10 +51,10 @@ void main() {
     expect(find.byType(ReorderableListView), findsNothing);
     expect(find.byType(FloatingActionButton), findsOneWidget);
 
-    // Verify Quote card is larger than Focus card (3:2) and Focus is on the right (first in RTL)
+    // Verify Quote card is wider than Focus card (7:3) and Focus is on the right (first in RTL)
     final focusRect = tester.getRect(find.byKey(const Key('home_focus_card')));
     final quoteRect = tester.getRect(find.byKey(const Key('home_quote_card')));
-    expect(quoteRect.width, greaterThan(focusRect.width));
+    expect(quoteRect.width, greaterThan(focusRect.width * 1.8));
     expect(focusRect.right, greaterThan(quoteRect.right));
 
     // Verify 16 distinct saturated habit colors exist
