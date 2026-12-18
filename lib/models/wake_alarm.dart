@@ -130,6 +130,24 @@ class AlarmSoundCatalog {
       l10nKey: 'focus_sound_wind',
       icon: Icons.air_rounded,
     ),
+    AlarmSoundPreset(
+      id: 'thunder',
+      type: WakeSoundType.nature,
+      l10nKey: 'focus_sound_thunder',
+      icon: Icons.thunderstorm_rounded,
+    ),
+    AlarmSoundPreset(
+      id: 'night',
+      type: WakeSoundType.nature,
+      l10nKey: 'focus_sound_night',
+      icon: Icons.nights_stay_rounded,
+    ),
+    AlarmSoundPreset(
+      id: 'birds',
+      type: WakeSoundType.nature,
+      l10nKey: 'focus_sound_birds',
+      icon: Icons.flutter_dash_rounded,
+    ),
   ];
 
   static AlarmSoundPreset? findById(String id) {
@@ -181,6 +199,10 @@ class WakeAlarm {
   /// ISO date key (`YYYY-MM-DD`) to skip exactly once; auto-resumes after that date.
   final String? skipOnceDateKey;
 
+  /// Optional local file path (or web data URI) for custom alarm background image.
+  /// Stored locally on device — never uploaded to cloud storage.
+  final String? wallpaperPath;
+
   final int createdAtMs;
   final int updatedAtMs;
 
@@ -209,6 +231,7 @@ class WakeAlarm {
     this.wakeUpCheckDelayMinutes = 5,
     this.wakeUpCheckTimeoutSeconds = 60,
     this.skipOnceDateKey,
+    this.wallpaperPath,
     required this.createdAtMs,
     required this.updatedAtMs,
   });
@@ -247,6 +270,8 @@ class WakeAlarm {
     int? wakeUpCheckTimeoutSeconds,
     String? skipOnceDateKey,
     bool clearSkipOnceDateKey = false,
+    String? wallpaperPath,
+    bool clearWallpaperPath = false,
     int? createdAtMs,
     int? updatedAtMs,
   }) {
@@ -285,6 +310,8 @@ class WakeAlarm {
               .clamp(15, 180),
       skipOnceDateKey:
           clearSkipOnceDateKey ? null : (skipOnceDateKey ?? this.skipOnceDateKey),
+      wallpaperPath:
+          clearWallpaperPath ? null : (wallpaperPath ?? this.wallpaperPath),
       createdAtMs: createdAtMs ?? this.createdAtMs,
       updatedAtMs: updatedAtMs ?? this.updatedAtMs,
     );
@@ -315,6 +342,7 @@ class WakeAlarm {
         'wakeUpCheckDelayMinutes': wakeUpCheckDelayMinutes,
         'wakeUpCheckTimeoutSeconds': wakeUpCheckTimeoutSeconds,
         'skipOnceDateKey': skipOnceDateKey,
+        'wallpaperPath': wallpaperPath,
         'createdAtMs': createdAtMs,
         'updatedAtMs': updatedAtMs,
       };
@@ -340,8 +368,10 @@ class WakeAlarm {
     if (rawMissions is List) {
       for (final m in rawMissions) {
         if (m is Map && parsedMissions.length < AlarmMission.maxSlots) {
-          parsedMissions
-              .add(AlarmMission.fromJson(Map<String, dynamic>.from(m)));
+          final map = Map<String, dynamic>.from(m);
+          if (AlarmMissionType.tryFromString(map['type'] as String?) != null) {
+            parsedMissions.add(AlarmMission.fromJson(map));
+          }
         }
       }
     }
@@ -385,6 +415,7 @@ class WakeAlarm {
           ((json['wakeUpCheckTimeoutSeconds'] as num?)?.toInt() ?? 60)
               .clamp(15, 180),
       skipOnceDateKey: json['skipOnceDateKey'] as String?,
+      wallpaperPath: json['wallpaperPath'] as String?,
       createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? nowMs,
       updatedAtMs: (json['updatedAtMs'] as num?)?.toInt() ?? nowMs,
     );

@@ -8,38 +8,57 @@ import 'alarms_list_screen.dart';
 import 'focus_analytics_settings_screen.dart';
 import 'focus_timer_screen.dart';
 
-/// Host screen for the Focus bottom tab.
+/// Host screen for the Timer bottom tab.
 ///
-/// Displays a remembered two-segment switch (`Timer | Alarms`) at the top while
-/// keeping [FocusTimerScreen] mounted inside an [IndexedStack] so running focus
-/// timers are never disrupted when switching to Alarms.
+/// Displays a two-segment switch (`Focus | Alarms`) at the top while keeping
+/// [FocusTimerScreen] mounted inside an [IndexedStack] so running focus timers
+/// are never disrupted when switching to Alarms.
+///
+/// `Focus` (`'timer'`) is always the default segment and is never persisted
+/// across tab switches or app restarts.
 class FocusHubScreen extends StatefulWidget {
   final StorageService storageService;
   final FocusController focusController;
+  final bool isActiveTab;
 
   const FocusHubScreen({
     super.key,
     required this.storageService,
     required this.focusController,
+    this.isActiveTab = true,
   });
 
   @override
-  State<FocusHubScreen> createState() => _FocusHubScreenState();
+  State<FocusHubScreen> createState() => FocusHubScreenState();
 }
 
-class _FocusHubScreenState extends State<FocusHubScreen> {
-  late String _segment; // 'timer' | 'alarms'
+class FocusHubScreenState extends State<FocusHubScreen> {
+  String _segment = 'timer'; // 'timer' | 'alarms'
 
   @override
   void initState() {
     super.initState();
-    _segment = widget.storageService.loadFocusSubTab();
+    _segment = 'timer';
+  }
+
+  @override
+  void didUpdateWidget(covariant FocusHubScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ((oldWidget.isActiveTab && !widget.isActiveTab) ||
+        (!oldWidget.isActiveTab && widget.isActiveTab)) {
+      _segment = 'timer';
+    }
+  }
+
+  /// Resets the top segment toggle back to `Focus` (`'timer'`).
+  void resetToFocus() {
+    if (!mounted || _segment == 'timer') return;
+    setState(() => _segment = 'timer');
   }
 
   void _selectSegment(String next) {
     if (_segment == next) return;
     setState(() => _segment = next);
-    widget.storageService.saveFocusSubTab(next);
   }
 
   @override

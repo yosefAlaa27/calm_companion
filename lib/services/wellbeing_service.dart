@@ -163,7 +163,10 @@ class WellbeingService {
       if (isAndroidNative) {
         for (final ruleJson in parsed.values) {
           try {
-            await _channel.invokeMethod('setAppRule', ruleJson);
+            await _channel.invokeMethod('setAppRule', {
+              ...ruleJson,
+              'ruleJson': jsonEncode(ruleJson),
+            });
           } catch (e) {
             debugPrint('setAppRule on import error: $e');
           }
@@ -273,12 +276,37 @@ class WellbeingService {
   }
 
   Future<bool> hasAccessibilityPermission() async {
-    if (!isAndroidNative) return false;
+    if (!isAndroidNative) return true;
     try {
       return await _channel.invokeMethod<bool>('hasAccessibilityPermission') ??
           false;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Ensures all saved v3 app/website rules and active Strict Block session are
+  /// synced into Android native SharedPreferences so [MizanAccessibilityService]
+  /// always enforces the latest rules immediately.
+  Future<void> syncAllRulesToNative() async {
+    if (!isAndroidNative) return;
+    final rules = loadLimitRules();
+    for (final rule in rules.values) {
+      try {
+        final ruleMap = rule.toJson();
+        await _channel.invokeMethod('setAppRule', {
+          ...ruleMap,
+          'ruleJson': jsonEncode(ruleMap),
+          'resetState': false,
+        });
+      } catch (e) {
+        debugPrint('syncAllRulesToNative setAppRule error: $e');
+      }
+    }
+    final strict = loadStrictBlockSession();
+    if (strict != null &&
+        strict.isActiveAt(DateTime.now().millisecondsSinceEpoch)) {
+      await _syncStrictBlockToNative(strict);
     }
   }
 
@@ -321,8 +349,10 @@ class WellbeingService {
 
     if (isAndroidNative) {
       try {
+        final ruleMap = rule.toJson();
         await _channel.invokeMethod('setAppRule', {
-          ...rule.toJson(),
+          ...ruleMap,
+          'ruleJson': jsonEncode(ruleMap),
           'appName': ?appName,
         });
       } catch (e) {
@@ -621,6 +651,20 @@ class WellbeingService {
       allowExtension: allowExtension,
     );
     await toggleFocusLock(packageName, focusLocked);
+
+    // Also persist & sync a unified v3 rule so MizanAccessibilityService
+    // enforces this rule immediately with full WindowManager overlay support.
+    if (limitMinutes > 0 || mindfulPause) {
+      final v3Rule = AppLimitRule(
+        packageName: packageName,
+        method: (mode == ProtectionMode.mindfulPause && limitMinutes == 0)
+            ? LimitMethod.mindfulPause
+            : LimitMethod.useLimit,
+        allowedMinutes: limitMinutes > 0 ? limitMinutes : 30,
+        pauseSeconds: pauseSeconds.clamp(1, 120),
+      );
+      await saveLimitRule(v3Rule, appName: appName);
+    }
   }
 
   Future<void> savePauseSeconds(String packageName, int seconds) async {

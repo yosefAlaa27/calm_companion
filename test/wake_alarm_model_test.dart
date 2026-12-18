@@ -145,18 +145,50 @@ void main() {
   });
 
   group('Mission engines (Math, Typing, Find Color Tiles)', () {
-    test('MathMissionEngine generates strictly 2 two-digit add/sub problems', () {
+    test('MathMissionEngine generates strictly 2 addition-only problems across Easy/Normal/Hard', () {
       final rng = math.Random(42);
-      for (int trial = 0; trial < 30; trial++) {
-        final pair = MathMissionEngine.generatePair(rng);
-        expect(pair, hasLength(2));
-        for (final p in pair) {
-          expect(p.a, inInclusiveRange(10, 99));
-          expect(p.b, inInclusiveRange(10, 99));
-          expect(p.answer, greaterThanOrEqualTo(0));
-          expect(p.answer, p.isAddition ? p.a + p.b : p.a - p.b);
+      final ranges = {
+        MathDifficulty.easy: (1, 9),
+        MathDifficulty.normal: (10, 99),
+        MathDifficulty.hard: (100, 999),
+      };
+      for (final entry in ranges.entries) {
+        for (int trial = 0; trial < 20; trial++) {
+          final pair = MathMissionEngine.generatePair(
+            difficulty: entry.key,
+            rng: rng,
+          );
+          expect(pair, hasLength(2));
+          for (final p in pair) {
+            expect(p.a, inInclusiveRange(entry.value.$1, entry.value.$2));
+            expect(p.b, inInclusiveRange(entry.value.$1, entry.value.$2));
+            expect(p.answer, p.a + p.b);
+            expect(p.expression, '${p.a}+${p.b}=');
+            expect(p.expression.contains('-'), isFalse);
+          }
         }
       }
+    });
+
+    test('Removed mission types (step, squat, photo) are dropped during deserialization', () {
+      final restored = WakeAlarm.fromJson({
+        'id': 'legacy_m',
+        'hour': 7,
+        'minute': 0,
+        'wallpaperPath': '/data/local/bg.jpg',
+        'missions': [
+          {'type': 'step', 'targetCount': 20},
+          {'type': 'squat', 'targetCount': 10},
+          {'type': 'photo'},
+          {'type': 'math', 'mathDifficulty': 'hard'},
+        ],
+        'createdAtMs': 1,
+        'updatedAtMs': 1,
+      });
+      expect(restored.missions, hasLength(1));
+      expect(restored.missions.first.type, AlarmMissionType.math);
+      expect(restored.missions.first.mathDifficulty, MathDifficulty.hard);
+      expect(restored.wallpaperPath, '/data/local/bg.jpg');
     });
 
     test('TypingMissionNormalizer normalizes Arabic and English accurately', () {

@@ -12,8 +12,8 @@ import 'package:calm_companion/widgets/animated_nav_icons.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Part B - Focus cloud-hosted CC0 nature sounds, persistence & lifecycle', () {
-    test('Catalog has exact 5 CC0 nature sounds + none, zero bundled WAVs, AR/EN labels, and LICENSES.md', () {
+  group('Part B - Offline bundled Focus ambient sounds, persistence & lifecycle', () {
+    test('Catalog has 9 bundled local offline sounds (8 CC0 nature + clock_tick) + none, AR/EN labels, and LICENSES.md', () {
       final l10nEn = AppLocalizations(const Locale('en'));
       final l10nAr = AppLocalizations(const Locale('ar'));
 
@@ -24,41 +24,40 @@ void main() {
         'forest',
         'waves',
         'wind',
+        'thunder',
+        'night',
+        'birds',
+        'clock_tick',
       ]);
 
       for (final opt in FocusAmbientCatalog.all) {
         expect(l10nEn.translate(opt.l10nKey), isNot(opt.l10nKey));
         expect(l10nAr.translate(opt.l10nKey), isNot(opt.l10nKey));
         if (opt.id != FocusAmbientCatalog.noneId) {
-          expect(opt.remotePath, 'nature_sounds/${opt.id}.mp3');
-          expect(opt.freesoundCc0Url, startsWith('https://freesound.org/'));
-          final uri = FocusAmbientCatalog.firebaseDownloadUri(
-            opt.remotePath!,
-            bucketOverride: 'mizan-test.appspot.com',
+          final expectedExt = opt.id == 'clock_tick' ? 'wav' : 'mp3';
+          expect(opt.assetPath, 'assets/sounds/nature_${opt.id}.$expectedExt');
+          expect(opt.audioPlayersPath, 'sounds/nature_${opt.id}.$expectedExt');
+          if (opt.id != 'clock_tick') {
+            expect(opt.freesoundCc0Url, startsWith('https://freesound.org/'));
+          }
+          final assetFile = File(opt.assetPath!);
+          expect(
+            assetFile.existsSync(),
+            isTrue,
+            reason: 'Bundled offline sound ${opt.assetPath} must exist locally',
           );
-          expect(uri.toString(), contains('firebasestorage.googleapis.com'));
-          expect(uri.toString(), contains('nature_sounds%2F${opt.id}.mp3'));
+          expect(assetFile.lengthSync(), greaterThan(20_000));
+          final header = assetFile.readAsBytesSync().take(4).toList();
+          if (expectedExt == 'wav') {
+            expect(String.fromCharCodes(header), 'RIFF');
+          } else {
+            // Valid MP3 frame sync (0xFF 0xE0..0xFF) or ID3 tag
+            final isMp3Sync = header[0] == 0xFF && (header[1] & 0xE0) == 0xE0;
+            final isId3 = header[0] == 0x49 && header[1] == 0x44 && header[2] == 0x33;
+            expect(isMp3Sync || isId3, isTrue);
+          }
         }
       }
-
-      // No ambient/nature sounds are bundled inside the APK assets directory
-      // (short UI feedback chimes like complete.wav are separate).
-      final soundsDir = Directory('assets/sounds');
-      final bundledNature = soundsDir
-          .listSync()
-          .whereType<File>()
-          .where((f) {
-            final name = f.uri.pathSegments.last.toLowerCase();
-            return name.startsWith('focus_') ||
-                name.startsWith('rain.') ||
-                name.startsWith('fire.') ||
-                name.startsWith('forest.') ||
-                name.startsWith('waves.') ||
-                name.startsWith('wind.');
-          })
-          .toList();
-      expect(bundledNature, isEmpty,
-          reason: 'Nature sounds must be cloud-hosted, not bundled in APK');
       expect(File('assets/sounds/LICENSES.md').existsSync(), isTrue);
     });
 
@@ -69,8 +68,12 @@ void main() {
 
       expect(FocusSettings.migrateSoundId('fireplace'), 'fire');
       expect(FocusSettings.migrateSoundId('ocean'), 'waves');
-      expect(FocusSettings.migrateSoundId('tick_clock'), 'none');
+      expect(FocusSettings.migrateSoundId('tick_clock'), 'clock_tick');
+      expect(FocusSettings.migrateSoundId('clock_tick'), 'clock_tick');
       expect(FocusSettings.migrateSoundId('rain'), 'rain');
+      expect(FocusSettings.migrateSoundId('thunder'), 'thunder');
+      expect(FocusSettings.migrateSoundId('night'), 'night');
+      expect(FocusSettings.migrateSoundId('birds'), 'birds');
 
       final migrated = FocusSettings.fromJson({
         'focusMin': 20,
@@ -79,9 +82,9 @@ void main() {
       expect(migrated.ambientSoundId, 'fire');
       expect(migrated.ambientVolume, 0.7);
 
-      final custom = defaults.copyWith(ambientSoundId: 'rain', ambientVolume: 0.45);
+      final custom = defaults.copyWith(ambientSoundId: 'clock_tick', ambientVolume: 0.45);
       final roundTrip = FocusSettings.fromJson(custom.toJson());
-      expect(roundTrip.ambientSoundId, 'rain');
+      expect(roundTrip.ambientSoundId, 'clock_tick');
       expect(roundTrip.ambientVolume, closeTo(0.45, 0.001));
     });
 

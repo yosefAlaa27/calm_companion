@@ -806,12 +806,11 @@ Future<void> _showFocusSoundSheet(
   AppLocalizations l10n,
 ) async {
   final player = FocusAmbientPlayer.instance;
-  player.refreshCachedIds();
-  player.lastErrorKey.value = null;
   final scheme = Theme.of(context).colorScheme;
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     showDragHandle: true,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -820,292 +819,266 @@ Future<void> _showFocusSoundSheet(
       builder: (ctx, setSheetState) {
         final selectedId = fc.settings.ambientSoundId;
         final volume = fc.settings.ambientVolume;
-        return ValueListenableBuilder<Map<String, double>>(
-          valueListenable: player.downloadProgress,
-          builder: (ctx, progressMap, _) {
-            return ValueListenableBuilder<Set<String>>(
-              valueListenable: player.cachedIds,
-              builder: (ctx, cachedSet, _) {
-                return ValueListenableBuilder<String?>(
-                  valueListenable: player.lastErrorKey,
-                  builder: (ctx, errorKey, _) {
-                    final previewingId = player.previewingId;
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        final previewingId = player.previewingId;
+        final bottomSafe = MediaQuery.viewPaddingOf(ctx).bottom;
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 20 + bottomSafe),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        Icons.spa_rounded,
+                        color: scheme.primary,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
                       child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
+                          Text(
+                            l10n.translate('focus_sounds_title'),
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            l10n.translate('focus_sounds_subtitle'),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                // Volume Control Card
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainer,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: scheme.outline),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        volume <= 0.01
+                            ? Icons.volume_off_rounded
+                            : Icons.volume_up_rounded,
+                        size: 19,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        l10n.translate('focus_sound_volume'),
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          key: const Key('focus_sound_volume_slider'),
+                          value: volume,
+                          min: 0.0,
+                          max: 1.0,
+                          onChanged: (v) {
+                            player.setVolume(v);
+                            fc.updateSettings(
+                              fc.settings.copyWith(ambientVolume: v),
+                            );
+                            setSheetState(() {});
+                          },
+                        ),
+                      ),
+                      SizedBox(
+                        width: 34,
+                        child: Text(
+                          '${(volume * 100).round()}%',
+                          textAlign: TextAlign.end,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 380),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: FocusAmbientCatalog.all.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 6),
+                    itemBuilder: (ctx, index) {
+                      final opt = FocusAmbientCatalog.all[index];
+                      final isSelected = opt.id == selectedId;
+                      final isActiveLoop =
+                          fc.isRunning && player.activeLoopId == opt.id;
+                      final isPreviewing =
+                          previewingId == opt.id || isActiveLoop;
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () async {
+                          final effectiveVol = volume <= 0.01 ? 0.7 : volume;
+                          if (opt.isPlayable) {
+                            if (fc.isRunning) {
+                              await player.stopPreview();
+                              await fc.updateSettings(
+                                fc.settings.copyWith(
+                                  ambientSoundId: opt.id,
+                                  ambientVolume: effectiveVol,
+                                ),
+                              );
+                            } else {
+                              final previewFuture = player.startPreview(
+                                opt.id,
+                                volume: effectiveVol,
+                              );
+                              await fc.updateSettings(
+                                fc.settings.copyWith(
+                                  ambientSoundId: opt.id,
+                                  ambientVolume: effectiveVol,
+                                ),
+                              );
+                              await previewFuture;
+                            }
+                          } else {
+                            await player.stopPreview();
+                            await fc.updateSettings(
+                              fc.settings.copyWith(ambientSoundId: opt.id),
+                            );
+                          }
+                          if (ctx.mounted) setSheetState(() {});
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? scheme.primary.withValues(alpha: 0.13)
+                                : scheme.surfaceContainer,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isSelected ? scheme.primary : scheme.outline,
+                              width: isSelected ? 1.4 : 1,
+                            ),
+                          ),
+                          child: Row(
                             children: [
                               Container(
-                                width: 38,
-                                height: 38,
+                                width: 36,
+                                height: 36,
                                 decoration: BoxDecoration(
-                                  color: scheme.primary.withValues(alpha: 0.14),
-                                  borderRadius: BorderRadius.circular(12),
+                                  color: opt.tint.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(11),
                                 ),
                                 child: Icon(
-                                  Icons.spa_rounded,
-                                  color: scheme.primary,
+                                  opt.icon,
+                                  color: opt.tint,
                                   size: 20,
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      l10n.translate('focus_sounds_title'),
-                                      style: const TextStyle(
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                    Text(
-                                      l10n.translate('focus_sounds_subtitle'),
+                                      l10n.translate(opt.l10nKey),
                                       style: TextStyle(
-                                        fontSize: 12,
-                                        color: scheme.onSurfaceVariant,
+                                        fontSize: 13.5,
+                                        fontWeight: isSelected
+                                            ? FontWeight.w800
+                                            : FontWeight.w600,
                                       ),
                                     ),
+                                    if (opt.isPlayable)
+                                      Text(
+                                        l10n.translate('focus_sound_offline_ready'),
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                      ),
                                   ],
                                 ),
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          // Volume Control Card
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.surfaceContainer,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: scheme.outline),
-                            ),
-                            child: Row(
-                              children: [
+                              if (opt.isPlayable)
+                                IconButton(
+                                  key: Key('focus_sound_preview_${opt.id}'),
+                                  icon: Icon(
+                                    isPreviewing
+                                        ? Icons.stop_circle_rounded
+                                        : Icons.play_circle_outline_rounded,
+                                    color: isPreviewing
+                                        ? scheme.primary
+                                        : scheme.onSurfaceVariant,
+                                  ),
+                                  onPressed: () async {
+                                    final effectiveVol =
+                                        volume <= 0.01 ? 0.7 : volume;
+                                    if (fc.isRunning &&
+                                        player.activeLoopId == opt.id) {
+                                      await fc.updateSettings(
+                                        fc.settings.copyWith(
+                                          ambientSoundId:
+                                              FocusAmbientCatalog.noneId,
+                                        ),
+                                      );
+                                    } else {
+                                      await player.togglePreview(
+                                        opt.id,
+                                        volume: effectiveVol,
+                                      );
+                                    }
+                                    if (ctx.mounted) {
+                                      setSheetState(() {});
+                                    }
+                                  },
+                                ),
+                              if (isSelected)
                                 Icon(
-                                  volume <= 0.01
-                                      ? Icons.volume_off_rounded
-                                      : Icons.volume_up_rounded,
-                                  size: 19,
+                                  Icons.check_circle_rounded,
+                                  size: 20,
                                   color: scheme.primary,
                                 ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  l10n.translate('focus_sound_volume'),
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                Expanded(
-                                  child: Slider(
-                                    key: const Key('focus_sound_volume_slider'),
-                                    value: volume,
-                                    min: 0.0,
-                                    max: 1.0,
-                                    onChanged: (v) {
-                                      player.setVolume(v);
-                                      fc.updateSettings(
-                                        fc.settings.copyWith(ambientVolume: v),
-                                      );
-                                      setSheetState(() {});
-                                    },
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: 34,
-                                  child: Text(
-                                    '${(volume * 100).round()}%',
-                                    textAlign: TextAlign.end,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
+                            ],
                           ),
-                          if (errorKey != null) ...[
-                            const SizedBox(height: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: scheme.error.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                l10n.translate(errorKey),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: scheme.error,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 10),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxHeight: 360),
-                            child: ListView.separated(
-                              shrinkWrap: true,
-                              itemCount: FocusAmbientCatalog.all.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: 6),
-                              itemBuilder: (ctx, index) {
-                                final opt = FocusAmbientCatalog.all[index];
-                                final isSelected = opt.id == selectedId;
-                                final isPreviewing = previewingId == opt.id;
-                                final dlProgress = progressMap[opt.id];
-                                final isDownloading = dlProgress != null;
-                                final isCached = cachedSet.contains(opt.id);
-                                return InkWell(
-                                  borderRadius: BorderRadius.circular(14),
-                                  onTap: () async {
-                                    await fc.updateSettings(
-                                      fc.settings
-                                          .copyWith(ambientSoundId: opt.id),
-                                    );
-                                    if (opt.isPlayable && !isCached) {
-                                      await player.ensureDownloaded(opt.id);
-                                    }
-                                    if (ctx.mounted) setSheetState(() {});
-                                  },
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 9,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: isSelected
-                                          ? scheme.primary
-                                              .withValues(alpha: 0.13)
-                                          : scheme.surfaceContainer,
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(
-                                        color: isSelected
-                                            ? scheme.primary
-                                            : scheme.outline,
-                                        width: isSelected ? 1.4 : 1,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Container(
-                                          width: 36,
-                                          height: 36,
-                                          decoration: BoxDecoration(
-                                            color: opt.tint
-                                                .withValues(alpha: 0.16),
-                                            borderRadius:
-                                                BorderRadius.circular(11),
-                                          ),
-                                          child: Icon(
-                                            opt.icon,
-                                            color: opt.tint,
-                                            size: 20,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                l10n.translate(opt.l10nKey),
-                                                style: TextStyle(
-                                                  fontSize: 13.5,
-                                                  fontWeight: isSelected
-                                                      ? FontWeight.w800
-                                                      : FontWeight.w600,
-                                                ),
-                                              ),
-                                              if (opt.isPlayable)
-                                                Text(
-                                                  isDownloading
-                                                      ? '${l10n.translate('focus_sound_downloading')} ${(dlProgress * 100).round()}%'
-                                                      : (isCached
-                                                          ? l10n.translate(
-                                                              'focus_sound_cached')
-                                                          : l10n.translate(
-                                                              'focus_sound_cloud')),
-                                                  style: TextStyle(
-                                                    fontSize: 11,
-                                                    color:
-                                                        scheme.onSurfaceVariant,
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                        ),
-                                        if (isDownloading)
-                                          SizedBox(
-                                            width: 24,
-                                            height: 24,
-                                            child: CircularProgressIndicator(
-                                              value: dlProgress,
-                                              strokeWidth: 2.5,
-                                            ),
-                                          )
-                                        else if (opt.isPlayable)
-                                          IconButton(
-                                            key: Key(
-                                                'focus_sound_preview_${opt.id}'),
-                                            icon: Icon(
-                                              isPreviewing
-                                                  ? Icons.stop_circle_rounded
-                                                  : (isCached
-                                                      ? Icons
-                                                          .play_circle_outline_rounded
-                                                      : Icons
-                                                          .cloud_download_outlined),
-                                              color: isPreviewing
-                                                  ? scheme.primary
-                                                  : scheme.onSurfaceVariant,
-                                            ),
-                                            onPressed: () async {
-                                              await player.togglePreview(
-                                                opt.id,
-                                                volume: volume,
-                                              );
-                                              if (ctx.mounted) {
-                                                setSheetState(() {});
-                                              }
-                                            },
-                                          ),
-                                        if (isSelected)
-                                          Icon(
-                                            Icons.check_circle_rounded,
-                                            size: 20,
-                                            color: scheme.primary,
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                );
-              },
-            );
-          },
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
         );
       },
     ),

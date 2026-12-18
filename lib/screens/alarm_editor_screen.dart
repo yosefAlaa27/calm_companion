@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import '../l10n/app_localizations.dart';
 import '../models/alarm_mission.dart';
 import '../models/wake_alarm.dart';
-import '../services/sound/focus_ambient_player.dart';
+import '../services/alarm_wallpaper_storage.dart';
 import '../services/storage_service.dart';
 import '../services/wake_alarm_service.dart';
 import '../theme/colors.dart';
@@ -60,6 +61,7 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
   late bool _snoozeEnabled;
   late int _snoozeDurationMinutes;
   late int _snoozeMaxCount;
+  String? _wallpaperPath;
 
   late final FixedExtentScrollController _hourWheelCtrl;
   late final FixedExtentScrollController _minWheelCtrl;
@@ -96,6 +98,7 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
       _snoozeEnabled = a.snoozeEnabled;
       _snoozeDurationMinutes = a.snoozeDurationMinutes;
       _snoozeMaxCount = a.snoozeMaxCount;
+      _wallpaperPath = a.wallpaperPath;
     } else {
       final now = DateTime.now();
       final h12 = to12Hour((now.hour + 1) % 24);
@@ -118,6 +121,7 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
       _snoozeEnabled = true;
       _snoozeDurationMinutes = 5;
       _snoozeMaxCount = 3;
+      _wallpaperPath = null;
     }
 
     _hourWheelCtrl = FixedExtentScrollController(initialItem: _hour12 - 1);
@@ -173,6 +177,7 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
       wakeUpCheckDelayMinutes: _wakeUpCheckDelayMinutes,
       wakeUpCheckTimeoutSeconds: _wakeUpCheckTimeoutSeconds,
       skipOnceDateKey: existing?.skipOnceDateKey,
+      wallpaperPath: _wallpaperPath,
       createdAtMs: existing?.createdAtMs ?? nowMs,
       updatedAtMs: nowMs,
     );
@@ -251,13 +256,20 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
           final l10n = AppLocalizations.of(sheetCtx);
           final scheme = Theme.of(sheetCtx).colorScheme;
           return Container(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              14,
+              20,
+              24 + MediaQuery.viewPaddingOf(sheetCtx).bottom,
+            ),
             decoration: BoxDecoration(
               color: scheme.surfaceContainerLow,
               borderRadius:
                   const BorderRadius.vertical(top: Radius.circular(28)),
             ),
-            child: Column(
+            child: SafeArea(
+              top: false,
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -365,6 +377,7 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
                 ),
               ],
             ),
+            ),
           );
         },
       ),
@@ -382,13 +395,20 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
           final l10n = AppLocalizations.of(sheetCtx);
           final scheme = Theme.of(sheetCtx).colorScheme;
           return Container(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              14,
+              20,
+              24 + MediaQuery.viewPaddingOf(sheetCtx).bottom,
+            ),
             decoration: BoxDecoration(
               color: scheme.surfaceContainerLow,
               borderRadius:
                   const BorderRadius.vertical(top: Radius.circular(28)),
             ),
-            child: Column(
+            child: SafeArea(
+              top: false,
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -480,6 +500,7 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
                 ],
               ],
             ),
+            ),
           );
         },
       ),
@@ -497,13 +518,20 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
           final l10n = AppLocalizations.of(sheetCtx);
           final scheme = Theme.of(sheetCtx).colorScheme;
           return Container(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              14,
+              20,
+              24 + MediaQuery.viewPaddingOf(sheetCtx).bottom,
+            ),
             decoration: BoxDecoration(
               color: scheme.surfaceContainerLow,
               borderRadius:
                   const BorderRadius.vertical(top: Radius.circular(28)),
             ),
-            child: Column(
+            child: SafeArea(
+              top: false,
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -587,6 +615,125 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
                 ],
               ],
             ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openWallpaperSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          final l10n = AppLocalizations.of(sheetCtx);
+          final scheme = Theme.of(sheetCtx).colorScheme;
+          final bottomSafe = MediaQuery.viewPaddingOf(sheetCtx).bottom;
+          final imgProvider =
+              AlarmWallpaperStorage.imageProviderFor(_wallpaperPath);
+          return Container(
+            padding: EdgeInsets.fromLTRB(20, 14, 20, 22 + bottomSafe),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLow,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(28)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n.translate('alarms_wallpaper_section'),
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.of(sheetCtx).pop(),
+                      ),
+                    ],
+                  ),
+                  if (imgProvider != null) ...[
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(18),
+                      child: SizedBox(
+                        height: 160,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Image(image: imgProvider, fit: BoxFit.cover),
+                            Container(
+                              color: Colors.black.withValues(alpha: 0.35),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    key: const Key('alarm_wallpaper_pick_btn'),
+                    onPressed: () async {
+                      try {
+                        final picker = ImagePicker();
+                        final picked = await picker.pickImage(
+                          source: ImageSource.gallery,
+                          maxWidth: 1600,
+                          imageQuality: 85,
+                        );
+                        if (picked == null) return;
+                        final alarmId = widget.initialAlarm?.id ??
+                            'wake_${DateTime.now().millisecondsSinceEpoch}';
+                        final saved = await AlarmWallpaperStorage
+                            .savePickedImage(picked, alarmId);
+                        if (saved != null && mounted) {
+                          setState(() => _wallpaperPath = saved);
+                          if (sheetCtx.mounted) setSheetState(() {});
+                        }
+                      } catch (_) {}
+                    },
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: Text(
+                      l10n.translate(
+                        _wallpaperPath != null
+                            ? 'alarms_wallpaper_change'
+                            : 'alarms_wallpaper_pick',
+                      ),
+                    ),
+                  ),
+                  if (_wallpaperPath != null) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      key: const Key('alarm_wallpaper_remove_btn'),
+                      onPressed: () {
+                        final old = _wallpaperPath;
+                        setState(() => _wallpaperPath = null);
+                        if (sheetCtx.mounted) setSheetState(() {});
+                        AlarmWallpaperStorage.deleteWallpaper(old);
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: scheme.error,
+                      ),
+                      icon: const Icon(Icons.delete_outline_rounded),
+                      label: Text(l10n.translate('alarms_wallpaper_remove')),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           );
         },
       ),
@@ -644,8 +791,7 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
     return PhoneFrame(
       child: Scaffold(
       appBar: AppBar(
-        toolbarHeight: 50,
-        centerTitle: true,
+        toolbarHeight: 48,
         leading: IconButton(
           key: const Key('alarm_editor_close_btn'),
           icon: const Icon(Icons.close_rounded),
@@ -653,10 +799,6 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
             WakeAlarmService.instance.stopPreview();
             Navigator.of(context).pop();
           },
-        ),
-        title: Text(
-          l10n.translate('alarms_title'),
-          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
         ),
         actions: [
           if (_isEditing)
@@ -668,18 +810,19 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
         ],
       ),
       body: SafeArea(
+        top: false,
         child: Column(
           children: [
             Expanded(
               child: ListView(
                 key: const Key('alarm_editor_list'),
-                padding: const EdgeInsets.fromLTRB(14, 4, 14, 16),
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 40),
                 children: [
-                  // 1. Editable Alarm Name at the VERY TOP (sun icon left, pencil right)
+                  // 1. Clean minimal editable alarm name at top (no sun icon, no pencil icon, no default name)
                   Container(
                     key: const Key('alarm_section_label'),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
+                      horizontal: 14,
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
@@ -693,48 +836,22 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
                             : MizanColors.borderLight,
                       ),
                     ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.wb_sunny_outlined,
-                          color: isDark
-                              ? MizanColors.alarmAmberAccent
-                              : MizanColors.alarmAmberLight,
-                          size: 18,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            key: const Key('alarm_label_field'),
-                            controller: _labelCtrl,
-                            focusNode: _labelFocus,
-                            textInputAction: TextInputAction.done,
-                            style: const TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            decoration: InputDecoration(
-                              hintText: l10n.translate('alarms_label_hint'),
-                              border: InputBorder.none,
-                              isDense: true,
-                              contentPadding:
-                                  const EdgeInsets.symmetric(vertical: 10),
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                              minWidth: 32, minHeight: 32),
-                          icon: Icon(
-                            Icons.edit_outlined,
-                            size: 17,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          onPressed: () => _labelFocus.requestFocus(),
-                        ),
-                      ],
+                    child: TextField(
+                      key: const Key('alarm_label_field'),
+                      controller: _labelCtrl,
+                      focusNode: _labelFocus,
+                      textInputAction: TextInputAction.done,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: l10n.translate('alarms_label_hint'),
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding:
+                            const EdgeInsets.symmetric(vertical: 11),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -799,6 +916,16 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
                     title: l10n.translate('alarms_snooze_section'),
                     value: snoozeSummary,
                     onTap: _openSnoozeSheet,
+                  ),
+                  const SizedBox(height: 8),
+                  _SettingMenuRow(
+                    rowKey: const Key('alarm_row_wallpaper'),
+                    icon: Icons.wallpaper_rounded,
+                    title: l10n.translate('alarms_wallpaper_section'),
+                    value: _wallpaperPath != null
+                        ? l10n.translate('alarms_wallpaper_set')
+                        : l10n.translate('alarms_wallpaper_none'),
+                    onTap: _openWallpaperSheet,
                   ),
                 ],
               ),
@@ -1058,18 +1185,16 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
           ),
           const SizedBox(height: 8),
           Row(
-            children: daysOrder.asMap().entries.map((entry) {
-              final idx = entry.key;
-              final weekday = entry.value;
-              final selected = _weekdays.contains(weekday);
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsetsDirectional.only(end: idx < 6 ? 6 : 0),
+            children: [
+              for (int idx = 0; idx < daysOrder.length; idx++) ...[
+                if (idx > 0) const SizedBox(width: 6),
+                Expanded(
                   child: GestureDetector(
-                    key: Key('rule_weekday_$weekday'),
+                    key: Key('rule_weekday_${daysOrder[idx]}'),
                     onTap: () {
+                      final weekday = daysOrder[idx];
                       setState(() {
-                        if (selected) {
+                        if (_weekdays.contains(weekday)) {
                           _weekdays.remove(weekday);
                         } else {
                           _weekdays.add(weekday);
@@ -1082,13 +1207,13 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
                       height: 36,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: selected
+                        color: _weekdays.contains(daysOrder[idx])
                             ? scheme.primary
                             : (isDark
                                 ? MizanColors.darkSurface
                                 : MizanColors.lightSurface),
                         borderRadius: BorderRadius.circular(10),
-                        border: selected
+                        border: _weekdays.contains(daysOrder[idx])
                             ? null
                             : Border.all(
                                 color: isDark
@@ -1097,11 +1222,11 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
                               ),
                       ),
                       child: Text(
-                        l10n.translate('weekday_letter_$weekday'),
+                        l10n.translate('weekday_letter_${daysOrder[idx]}'),
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w800,
-                          color: selected
+                          color: _weekdays.contains(daysOrder[idx])
                               ? scheme.onPrimary
                               : scheme.onSurfaceVariant,
                         ),
@@ -1109,8 +1234,8 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
                     ),
                   ),
                 ),
-              );
-            }).toList(),
+              ],
+            ],
           ),
         ],
       ),
@@ -1155,16 +1280,10 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
           ),
           const SizedBox(height: 10),
           Row(
-            children: List.generate(AlarmMission.maxSlots, (idx) {
-              final hasMission = idx < _missions.length;
-              final mission = hasMission ? _missions[idx] : null;
-              final accent = mission?.type.tileColor ?? scheme.outlineVariant;
-
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsetsDirectional.only(
-                    end: idx < AlarmMission.maxSlots - 1 ? 8 : 0,
-                  ),
+            children: [
+              for (int idx = 0; idx < AlarmMission.maxSlots; idx++) ...[
+                if (idx > 0) const SizedBox(width: 8),
+                Expanded(
                   child: AspectRatio(
                     aspectRatio: 1,
                     child: GestureDetector(
@@ -1174,31 +1293,41 @@ class _AlarmEditorScreenState extends State<AlarmEditorScreen>
                         duration: const Duration(milliseconds: 200),
                         curve: Curves.easeOutCubic,
                         decoration: BoxDecoration(
-                          color: hasMission
-                              ? accent.withValues(alpha: isDark ? 0.20 : 0.14)
+                          color: idx < _missions.length
+                              ? _missions[idx]
+                                  .type
+                                  .tileColor
+                                  .withValues(alpha: isDark ? 0.20 : 0.14)
                               : (isDark
                                   ? MizanColors.darkSurface
                                   : MizanColors.lightSurface),
                           borderRadius: BorderRadius.circular(13),
                           border: Border.all(
-                            color: hasMission
-                                ? accent.withValues(alpha: 0.55)
+                            color: idx < _missions.length
+                                ? _missions[idx]
+                                    .type
+                                    .tileColor
+                                    .withValues(alpha: 0.55)
                                 : (isDark
                                     ? MizanColors.borderDark
                                     : MizanColors.borderLight),
                           ),
                         ),
                         child: Icon(
-                          hasMission ? mission!.type.icon : Icons.add_rounded,
-                          color: hasMission ? accent : scheme.onSurfaceVariant,
+                          idx < _missions.length
+                              ? _missions[idx].type.icon
+                              : Icons.add_rounded,
+                          color: idx < _missions.length
+                              ? _missions[idx].type.tileColor
+                              : scheme.onSurfaceVariant,
                           size: 21,
                         ),
                       ),
                     ),
                   ),
                 ),
-              );
-            }),
+              ],
+            ],
           ),
         ],
       ),
@@ -1315,7 +1444,6 @@ class _SoundSelectionSheetState extends State<_SoundSelectionSheet> {
   String? _selectedUri;
   late String _tab;
   String? _previewingKey;
-  bool _downloading = false;
 
   @override
   void initState() {
@@ -1346,12 +1474,6 @@ class _SoundSelectionSheetState extends State<_SoundSelectionSheet> {
       _previewingKey = '${preset.type.name}:${preset.id}';
     });
     widget.onSelected(preset.type, preset.id, '', null);
-
-    if (preset.type == WakeSoundType.nature) {
-      setState(() => _downloading = true);
-      await FocusAmbientPlayer.instance.ensureDownloaded(preset.id);
-      if (mounted) setState(() => _downloading = false);
-    }
 
     await WakeAlarmService.instance.startPreview(
       soundType: preset.type,
@@ -1520,7 +1642,12 @@ class _SoundSelectionSheetState extends State<_SoundSelectionSheet> {
                     )
                   : ListView.separated(
                       controller: scrollCtrl,
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        4,
+                        16,
+                        28 + MediaQuery.viewPaddingOf(context).bottom,
+                      ),
                       itemCount: list.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (ctx, i) {
@@ -1538,7 +1665,7 @@ class _SoundSelectionSheetState extends State<_SoundSelectionSheet> {
                           child: InkWell(
                             key: Key('sound_item_${p.id}'),
                             borderRadius: BorderRadius.circular(16),
-                            onTap: _downloading ? null : () => _tapPreset(p),
+                            onTap: () => _tapPreset(p),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 14,

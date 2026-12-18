@@ -136,6 +136,19 @@ class _Mizan360AppState extends State<Mizan360App> {
                     GlobalWidgetsLocalizations.delegate,
                     GlobalCupertinoLocalizations.delegate,
                   ],
+                  builder: (context, child) {
+                    if (child == null) return const SizedBox.shrink();
+                    return ColoredBox(
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                      child: SafeArea(
+                        top: false,
+                        left: false,
+                        right: false,
+                        bottom: true,
+                        child: child,
+                      ),
+                    );
+                  },
                   home: MainNavigationShell(
                     storageService: widget.storageService,
                     wellbeingService: widget.wellbeingService,

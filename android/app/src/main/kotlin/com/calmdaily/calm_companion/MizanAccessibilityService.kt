@@ -9,8 +9,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.annotation.Keep
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,11 +20,17 @@ import java.util.Calendar
 import java.util.Locale
 
 /**
- * Accessibility-only blocking engine (ZERO foreground service, ZERO persistent notifications):
- * - Enforces all v3 App Limit rules (fullBlock, quickBlock, timeIntervals, useLimit, mindfulPause, groups, pause).
- * - Enforces Website Blocking by reading the URL bar in Chrome, Brave, and configurable browsers.
- * - Enforces Strict Block (apps, websites, and Settings/Uninstall bypass prevention), surviving reboots.
- * - Prevents duplicate/double block overlays via post-dismiss cooldown & visibility guards.
+ * Accessibility-based blocking engine for Mizan 360:
+ * - Enforces ALL v3 App & Website Limit rules using the exact JSON schema produced by
+ *   Flutter's `AppLimitRule.toJson()`:
+ *     `useLimit`, `launchCount`, `waitTimer`, `mindfulPause`, `specificIntervals`
+ *     (including full-day block), and `quickBlock` (`quickBlockEndMs`), plus legacy keys.
+ * - Enforces Website Blocking across Chrome, Brave, Edge, Firefox, Samsung Internet,
+ *   Opera, DuckDuckGo, Vivaldi, Kiwi, Yandex, Mi Browser, UC Browser, etc.
+ * - Enforces Strict Block (apps, websites, and Settings/Uninstall bypass prevention),
+ *   surviving reboots.
+ * - Tracks local foreground usage seconds as a real-time fallback alongside
+ *   [UsageStatsManager] so `useLimit` never stalls when UsageStats lags.
  */
 @Keep
 class MizanAccessibilityService : AccessibilityService() {
@@ -31,16 +39,44 @@ class MizanAccessibilityService : AccessibilityService() {
         @Volatile
         private var instance: MizanAccessibilityService? = null
 
+        fun isRunning(): Boolean = instance != null
+
         private val BROWSER_URL_VIEW_IDS: Map<String, List<String>> = mapOf(
-            "com.android.chrome" to listOf("com.android.chrome:id/url_bar"),
+            "com.android.chrome" to listOf("com.android.chrome:id/url_bar", "com.android.chrome:id/search_box_text"),
+            "com.chrome.beta" to listOf("com.chrome.beta:id/url_bar"),
+            "com.chrome.dev" to listOf("com.chrome.dev:id/url_bar"),
+            "com.chrome.canary" to listOf("com.chrome.canary:id/url_bar"),
             "com.brave.browser" to listOf("com.brave.browser:id/url_bar"),
-            "com.microsoft.emmx" to listOf("com.microsoft.emmx:id/url_bar"),
-            "org.mozilla.firefox" to listOf("org.mozilla.firefox:id/mozac_browser_toolbar_url_view"),
-            "com.sec.android.app.sbrowser" to listOf("com.sec.android.app.sbrowser:id/location_bar_edit_text"),
+            "com.brave.browser_beta" to listOf("com.brave.browser_beta:id/url_bar"),
+            "com.brave.browser_nightly" to listOf("com.brave.browser_nightly:id/url_bar"),
+            "com.microsoft.emmx" to listOf("com.microsoft.emmx:id/url_bar", "com.microsoft.emmx:id/search_box_text"),
+            "com.microsoft.emmx.beta" to listOf("com.microsoft.emmx.beta:id/url_bar"),
+            "org.mozilla.firefox" to listOf("org.mozilla.firefox:id/mozac_browser_toolbar_url_view", "org.mozilla.firefox:id/url_bar_title"),
+            "org.mozilla.firefox_beta" to listOf("org.mozilla.firefox_beta:id/mozac_browser_toolbar_url_view", "org.mozilla.firefox_beta:id/url_bar_title"),
+            "org.mozilla.fenix" to listOf("org.mozilla.fenix:id/mozac_browser_toolbar_url_view", "org.mozilla.fenix:id/url_bar_title"),
+            "org.mozilla.focus" to listOf("org.mozilla.focus:id/display_url", "org.mozilla.focus:id/urlView"),
+            "com.sec.android.app.sbrowser" to listOf("com.sec.android.app.sbrowser:id/location_bar_edit_text", "com.sec.android.app.sbrowser:id/location_bar_url_text"),
+            "com.sec.android.app.sbrowser.beta" to listOf("com.sec.android.app.sbrowser.beta:id/location_bar_edit_text", "com.sec.android.app.sbrowser.beta:id/location_bar_url_text"),
             "com.opera.browser" to listOf("com.opera.browser:id/url_field"),
+            "com.opera.mini.native" to listOf("com.opera.mini.native:id/url_field"),
+            "com.opera.gx" to listOf("com.opera.gx:id/url_field"),
             "com.duckduckgo.mobile.android" to listOf("com.duckduckgo.mobile.android:id/omnibarTextInput"),
             "com.vivaldi.browser" to listOf("com.vivaldi.browser:id/url_bar"),
-            "com.kiwibrowser.browser" to listOf("com.kiwibrowser.browser:id/url_bar")
+            "com.kiwibrowser.browser" to listOf("com.kiwibrowser.browser:id/url_bar"),
+            "com.yandex.browser" to listOf("com.yandex.browser:id/bro_omnibar_address_title_text", "com.yandex.browser:id/bro_omnibar_address_edit_text"),
+            "com.mi.globalbrowser" to listOf("com.mi.globalbrowser:id/url", "com.mi.globalbrowser:id/url_bar"),
+            "com.android.browser" to listOf("com.android.browser:id/url"),
+            "com.UCMobile.intl" to listOf("com.UCMobile.intl:id/url")
+        )
+
+        private val URL_VIEW_ID_HINTS = listOf(
+            "url_bar",
+            "url_field",
+            "location_bar",
+            "omnibar",
+            "address_bar",
+            "mozac_browser_toolbar_url_view",
+            "display_url"
         )
 
         private val BYPASS_SETTINGS_PACKAGES = setOf(
@@ -76,6 +112,25 @@ class MizanAccessibilityService : AccessibilityService() {
             }
         }
 
+        fun showTestOverlayIfRunning(
+            targetKey: String,
+            displayName: String,
+            mode: String
+        ): Boolean {
+            val svc = instance ?: return false
+            svc.handler.post {
+                val isAr = svc.isArabicLocale()
+                svc.launchBlockOverlay(
+                    mode = if (mode == "pause") "pause" else "block",
+                    targetKey = targetKey.ifBlank { "com.test.preview" },
+                    displayName = displayName.ifBlank { if (isAr) "اختبار الحظر" else "Block Test" },
+                    unlockText = if (isAr) "شاشة الحظر تعمل بنجاح" else "Blocking overlay is working",
+                    pauseSeconds = 3
+                )
+            }
+            return true
+        }
+
         fun onOverlayStateChanged(
             context: Context,
             active: Boolean,
@@ -88,19 +143,43 @@ class MizanAccessibilityService : AccessibilityService() {
                 if (active) {
                     svc.pillController?.hideImmediately("overlay_visible:$targetPkg")
                 } else if (enteredSession && targetPkg.isNotEmpty()) {
-                    svc.currentForegroundPkg = targetPkg
-                    svc.evaluateAppRule(targetPkg)
+                    if (!targetPkg.startsWith("web:")) {
+                        svc.currentForegroundPkg = targetPkg
+                        val keep = svc.evaluateAppRule(targetPkg, isTick = false)
+                        if (keep) svc.scheduleTick()
+                    }
                 }
             }
         }
 
         fun normalizeDomain(raw: String?): String? {
             if (raw.isNullOrBlank()) return null
+            val trimmed = raw.trim()
+            val direct = normalizeSingleDomainToken(trimmed)
+            if (direct != null) return direct
+            // Some browsers expose text/contentDescription with surrounding words
+            // (e.g. "https://m.youtube.com/watch?v=1 - Chrome" or "Search, youtube.com").
+            val tokens = trimmed.split(Regex("[\\s,;|()\\[\\]<>\"']+"))
+            for (tok in tokens) {
+                if (tok.isEmpty()) continue
+                val candidate = normalizeSingleDomainToken(tok)
+                if (candidate != null) return candidate
+            }
+            return null
+        }
+
+        private fun normalizeSingleDomainToken(raw: String): String? {
             var s = raw.trim().lowercase(Locale.US)
-            if (s.contains(" ")) return null
+            if (s.isEmpty() || s.contains(" ") || s.contains("\n") || s.contains("\t")) return null
             val schemeIdx = s.indexOf("://")
             if (schemeIdx >= 0) {
+                val scheme = s.substring(0, schemeIdx)
+                if (scheme != "http" && scheme != "https") return null
                 s = s.substring(schemeIdx + 3)
+            }
+            val atIdx = s.indexOf('@')
+            if (atIdx >= 0 && atIdx < s.indexOf('/').let { if (it < 0) s.length else it }) {
+                s = s.substring(atIdx + 1)
             }
             val slashIdx = s.indexOfAny(charArrayOf('/', '?', '#'))
             if (slashIdx >= 0) {
@@ -119,6 +198,10 @@ class MizanAccessibilityService : AccessibilityService() {
             if (s.length < 4 || !s.contains('.')) return null
             val valid = s.all { it in 'a'..'z' || it in '0'..'9' || it == '.' || it == '-' }
             if (!valid || s.startsWith('.') || s.startsWith('-') || s.endsWith('-')) return null
+            if (s.contains("..")) return null
+            val lastDot = s.lastIndexOf('.')
+            val tld = s.substring(lastDot + 1)
+            if (lastDot < 1 || tld.length < 2 || tld.length > 15 || !tld.all { it in 'a'..'z' }) return null
             return s
         }
 
@@ -132,12 +215,81 @@ class MizanAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var pillController: FloatingPillController? = null
+    private var blockWindowController: WellbeingBlockWindowController? = null
     private var currentForegroundPkg: String? = null
+    private var currentBrowserDomain: String? = null
     private var overlayVisible: Boolean = false
+    private var overlayActivityLaunchMs: Long = 0L
     private var lastUrlScanMs: Long = 0L
     private var lastOverlayLaunchMs: Long = 0L
     private var lastOverlayTarget: String = ""
     private var tickScheduled: Boolean = false
+    private var upgradeProbePkg: String? = null
+    private var upgradeProbeDeadlineMs: Long = 0L
+
+    private fun isShowingBrowserAppOverlay(browserPkg: String? = null): Boolean {
+        val controller = blockWindowController
+        if (controller != null && controller.isShowing) {
+            val active = controller.currentTargetKey
+            if (active.isNotEmpty() && !active.startsWith("web:") && isSupportedBrowser(active)) {
+                return browserPkg == null || active == browserPkg
+            }
+            return false
+        }
+        if ((WellbeingOverlayActivity.isCurrentlyVisible || overlayVisible) &&
+            lastOverlayTarget.isNotEmpty() &&
+            !lastOverlayTarget.startsWith("web:") &&
+            isSupportedBrowser(lastOverlayTarget)
+        ) {
+            return browserPkg == null || lastOverlayTarget == browserPkg
+        }
+        return false
+    }
+
+    private val browserWebsiteUpgradeRunnable = object : Runnable {
+        override fun run() {
+            val targetBrowser = upgradeProbePkg ?: return
+            if (System.currentTimeMillis() >= upgradeProbeDeadlineMs) {
+                cancelBrowserWebsiteUpgradeProbe()
+                return
+            }
+            if (!isShowingBrowserAppOverlay(targetBrowser) || !hasAnyWebsiteRules()) {
+                cancelBrowserWebsiteUpgradeProbe()
+                return
+            }
+            val webRes = checkBrowserWebsiteRules(targetBrowser, isTick = false)
+            if (webRes.blocked) {
+                cancelBrowserWebsiteUpgradeProbe()
+                return
+            }
+            handler.postDelayed(this, 300L)
+        }
+    }
+
+    private fun startBrowserWebsiteUpgradeProbe(browserPkg: String) {
+        if (!isSupportedBrowser(browserPkg) || !hasAnyWebsiteRules()) return
+        cancelBrowserWebsiteUpgradeProbe()
+        upgradeProbePkg = browserPkg
+        upgradeProbeDeadlineMs = System.currentTimeMillis() + 3_000L
+        handler.postDelayed(browserWebsiteUpgradeRunnable, 300L)
+    }
+
+    private fun cancelBrowserWebsiteUpgradeProbe() {
+        handler.removeCallbacks(browserWebsiteUpgradeRunnable)
+        upgradeProbePkg = null
+        upgradeProbeDeadlineMs = 0L
+    }
+
+    private fun isAnyOverlayCurrentlyVisible(): Boolean {
+        if (blockWindowController?.isShowing == true) return true
+        if (WellbeingOverlayActivity.isCurrentlyVisible) return true
+        // Safety guard: if Android BAL silently dropped WellbeingOverlayActivity,
+        // never stay stuck forever thinking the overlay is visible.
+        if (overlayVisible && System.currentTimeMillis() - overlayActivityLaunchMs > 2_500L) {
+            overlayVisible = false
+        }
+        return overlayVisible
+    }
 
     private val tickRunnable = object : Runnable {
         override fun run() {
@@ -148,10 +300,24 @@ class MizanAccessibilityService : AccessibilityService() {
                 pillController?.hideImmediately("screen_off")
                 return
             }
-            if (overlayVisible || WellbeingOverlayActivity.isCurrentlyVisible) {
+            if (isAnyOverlayCurrentlyVisible()) {
+                if (isSupportedBrowser(pkg) &&
+                    isShowingBrowserAppOverlay(pkg) &&
+                    hasAnyWebsiteRules()
+                ) {
+                    checkBrowserWebsiteRules(pkg, isTick = false)
+                }
                 return
             }
-            val keepTicking = evaluateAppRule(pkg)
+            var keepTicking = false
+            if (isSupportedBrowser(pkg)) {
+                val webKeep = checkBrowserWebsiteRules(pkg, isTick = true)
+                if (webKeep.blocked) return
+                if (webKeep.needsTick) keepTicking = true
+            }
+            if (evaluateAppRule(pkg, isTick = true)) {
+                keepTicking = true
+            }
             if (keepTicking) {
                 scheduleTick()
             }
@@ -162,20 +328,65 @@ class MizanAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         WellbeingMonitorService.cleanupRemovedNotifications(this)
+        blockWindowController = WellbeingBlockWindowController(
+            context = this,
+            onGoHome = { targetKey, isWebsite ->
+                cancelBrowserWebsiteUpgradeProbe()
+                currentBrowserDomain = null
+                currentForegroundPkg = null
+                handler.removeCallbacks(tickRunnable)
+                tickScheduled = false
+                if (targetKey != "com.test.preview") {
+                    if (isWebsite) {
+                        try {
+                            performGlobalAction(GLOBAL_ACTION_BACK)
+                        } catch (_: Exception) {
+                        }
+                        handler.postDelayed({
+                            try {
+                                performGlobalAction(GLOBAL_ACTION_HOME)
+                            } catch (_: Exception) {
+                            }
+                        }, 120L)
+                    } else {
+                        try {
+                            performGlobalAction(GLOBAL_ACTION_HOME)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            },
+            onSessionEntered = { targetKey ->
+                if (!targetKey.startsWith("web:")) {
+                    currentForegroundPkg = targetKey
+                    val keep = evaluateAppRule(targetKey, isTick = false)
+                    if (keep) scheduleTick()
+                } else {
+                    scheduleTick()
+                }
+            },
+            onClosed = { _ ->
+                cancelBrowserWebsiteUpgradeProbe()
+                overlayVisible = false
+            }
+        )
         pillController = FloatingPillController(this) { pkg, method ->
             if (method == "mindfulPause") {
                 val prefs = getSharedPreferences(WellbeingMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
                 val st = loadState(prefs, "state_v3_$pkg")
                 st.put("activeSessionRemainingSec", 0)
                 prefs.edit().putString("state_v3_$pkg", st.toString()).apply()
-                evaluateAppRule(pkg)
+                evaluateAppRule(pkg, isTick = false)
             }
         }
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(tickRunnable)
+        cancelBrowserWebsiteUpgradeProbe()
         tickScheduled = false
+        blockWindowController?.dismiss()
+        blockWindowController = null
         pillController?.destroy("a11y_destroy")
         pillController = null
         if (instance === this) {
@@ -186,16 +397,30 @@ class MizanAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
+    private fun isSupportedBrowser(pkg: String): Boolean {
+        if (BROWSER_URL_VIEW_IDS.containsKey(pkg)) return true
+        val lower = pkg.lowercase(Locale.US)
+        return lower.contains("browser") || lower.contains("chrome") || lower.contains("firefox")
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val eventType = event.eventType
         if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+            eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
         ) {
             return
         }
 
-        val pkg = event.packageName?.toString() ?: return
+        val pkg = event.packageName?.toString()
+            ?: try {
+                rootInActiveWindow?.packageName?.toString()
+            } catch (_: Exception) {
+                null
+            }
+            ?: return
         if (pkg.isEmpty()) return
         val cls = event.className?.toString() ?: ""
 
@@ -212,6 +437,9 @@ class MizanAccessibilityService : AccessibilityService() {
             ) {
                 recordLeftForeground(currentForegroundPkg)
                 currentForegroundPkg = pkg
+                currentBrowserDomain = null
+                cancelBrowserWebsiteUpgradeProbe()
+                blockWindowController?.dismiss()
                 pillController?.hideImmediately("mizan_main")
             }
             return
@@ -222,7 +450,26 @@ class MizanAccessibilityService : AccessibilityService() {
                 (cls.contains("Recents", ignoreCase = true) ||
                     cls.contains("Overview", ignoreCase = true))
             ) {
+                cancelBrowserWebsiteUpgradeProbe()
+                blockWindowController?.dismiss()
                 pillController?.hideImmediately("recents")
+            }
+            return
+        }
+
+        // If our blocking overlay is already covering the screen, don't duplicate it —
+        // EXCEPT when a browser app block overlay is showing and a website rule may now
+        // match the newly rendered URL bar, in which case we upgrade immediately.
+        if (blockWindowController?.isShowing == true) {
+            if (isSupportedBrowser(pkg) &&
+                isShowingBrowserAppOverlay(pkg) &&
+                hasAnyWebsiteRules()
+            ) {
+                val now = System.currentTimeMillis()
+                if (now - lastUrlScanMs >= 200L) {
+                    lastUrlScanMs = now
+                    checkBrowserWebsiteRules(pkg, isTick = false)
+                }
             }
             return
         }
@@ -232,32 +479,63 @@ class MizanAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 2. Website blocking inside supported browsers (on both state and content changes, throttled)
-        if (BROWSER_URL_VIEW_IDS.containsKey(pkg)) {
+        var shouldTick = false
+
+        // 2. Website blocking inside browsers (state, content & text changes, throttled)
+        if (isSupportedBrowser(pkg)) {
             val now = System.currentTimeMillis()
-            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || now - lastUrlScanMs >= 350L) {
+            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+                now - lastUrlScanMs >= 250L
+            ) {
                 lastUrlScanMs = now
-                if (checkBrowserWebsiteRules(pkg)) {
+                val webRes = checkBrowserWebsiteRules(pkg, isTick = false)
+                if (webRes.blocked) {
                     return
                 }
+                if (webRes.needsTick) {
+                    shouldTick = true
+                }
+            } else if (hasAnyWebsiteRules()) {
+                shouldTick = true
             }
+        } else if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            currentBrowserDomain = null
         }
 
         // 3. App-level foreground transitions & rule enforcement
-        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            if (currentForegroundPkg != pkg) {
+        val pkgChanged = currentForegroundPkg != pkg
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || pkgChanged) {
+            if (pkgChanged) {
                 recordLeftForeground(currentForegroundPkg)
                 currentForegroundPkg = pkg
                 recordAppLaunch(pkg)
             }
-            val keepTicking = evaluateAppRule(pkg)
-            if (keepTicking) {
+            val appNeedsTick = evaluateAppRule(pkg, isTick = false)
+            if (appNeedsTick || shouldTick) {
                 scheduleTick()
             } else {
                 handler.removeCallbacks(tickRunnable)
                 tickScheduled = false
             }
+        } else if (shouldTick) {
+            scheduleTick()
         }
+    }
+
+    private fun hasAnyWebsiteRules(): Boolean {
+        val prefs = getSharedPreferences(WellbeingMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
+        if (getActiveStrictBlockEndMs() > 0L &&
+            getActiveStrictBlockTargets().any { it.startsWith("web:") }
+        ) {
+            return true
+        }
+        for ((key, value) in prefs.all) {
+            if (key.startsWith("rule_v3_web:") && value is String) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun scheduleTick() {
@@ -268,11 +546,16 @@ class MizanAccessibilityService : AccessibilityService() {
 
     private fun isInDismissCooldown(targetKey: String): Boolean {
         val now = System.currentTimeMillis()
-        if (WellbeingOverlayActivity.isCurrentlyVisible || overlayVisible) return true
-        if (targetKey == lastOverlayTarget && now - lastOverlayLaunchMs < 1_500L) return true
+        val isWebsiteUpgrade = targetKey.startsWith("web:") && isShowingBrowserAppOverlay()
+        if (!isWebsiteUpgrade) {
+            if (isAnyOverlayCurrentlyVisible()) return true
+            if (targetKey == lastOverlayTarget && now - lastOverlayLaunchMs < 1_000L) return true
+        }
         val prefs = getSharedPreferences(WellbeingMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
-        val anyUntil = prefs.getLong("dismiss_cooldown_any_until", 0L)
-        if (now < anyUntil) return true
+        if (!isWebsiteUpgrade) {
+            val anyUntil = prefs.getLong("dismiss_cooldown_any_until", 0L)
+            if (now < anyUntil) return true
+        }
         val pkgUntil = prefs.getLong("dismiss_cooldown_until_$targetKey", 0L)
         return now < pkgUntil
     }
@@ -371,20 +654,23 @@ class MizanAccessibilityService : AccessibilityService() {
         return false
     }
 
-    // ──────────────────── Website Blocking (Part D) ────────────────────
+    // ──────────────────── Website Blocking ────────────────────
 
-    private fun checkBrowserWebsiteRules(browserPkg: String): Boolean {
-        val visitedDomain = extractBrowserDomain(browserPkg) ?: return false
+    private data class WebCheckResult(val blocked: Boolean, val needsTick: Boolean)
+
+    private fun checkBrowserWebsiteRules(browserPkg: String, isTick: Boolean): WebCheckResult {
+        val visitedDomain = extractBrowserDomain(browserPkg) ?: return WebCheckResult(false, false)
+        val domainChanged = currentBrowserDomain != visitedDomain
+        currentBrowserDomain = visitedDomain
+
         val strictEndMs = getActiveStrictBlockEndMs()
         if (strictEndMs > 0L) {
             for (target in getActiveStrictBlockTargets()) {
                 if (!target.startsWith("web:")) continue
                 val ruleDomain = target.removePrefix("web:")
                 if (domainMatches(visitedDomain, ruleDomain)) {
-                    if (isInDismissCooldown(target)) return true
+                    if (isInDismissCooldown(target)) return WebCheckResult(true, false)
                     val isAr = isArabicLocale()
-                    performGlobalAction(GLOBAL_ACTION_BACK)
-                    performGlobalAction(GLOBAL_ACTION_HOME)
                     launchBlockOverlay(
                         mode = "block",
                         targetKey = target,
@@ -392,13 +678,15 @@ class MizanAccessibilityService : AccessibilityService() {
                         unlockText = if (isAr) "موقع مقفل بالحظر الصارم" else "Locked by Strict Block",
                         unlockAtMs = strictEndMs
                     )
-                    return true
+                    return WebCheckResult(true, false)
                 }
             }
         }
 
         val prefs = getSharedPreferences(WellbeingMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
+        var needsTick = hasAnyWebsiteRules()
+
         for ((key, value) in prefs.all) {
             if (!key.startsWith("rule_v3_web:") || value !is String) continue
             val ruleDomain = key.removePrefix("rule_v3_web:")
@@ -414,99 +702,266 @@ class MizanAccessibilityService : AccessibilityService() {
             if (pausedUntil > now) continue
 
             val method = rule.optString("method", "")
-            val shouldBlock = when (method) {
-                "fullBlock" -> true
-                "quickBlock" -> {
-                    val until = rule.optLong("quickBlockUntilMs", 0L)
-                    until > now
-                }
-                "timeIntervals" -> {
-                    findActiveIntervalEndMs(
-                        rule.optJSONArray("intervals"),
-                        rule.optJSONArray("activeDays")
-                    ) > 0L
-                }
-                "useLimit", "mindfulPause" -> {
-                    // Any active website useLimit/mindfulPause with 0 allowed minutes blocks immediately.
-                    val dailyMins = rule.optInt("dailyLimitMinutes", 0)
-                    dailyMins <= 0 || getWebsiteSecondsToday(prefs, ruleDomain) >= dailyMins * 60L
-                }
-                else -> false
-            }
+            val motivational = readMotivationalText(rule)
+            val targetKey = "web:$ruleDomain"
+            val isAr = isArabicLocale()
 
-            if (shouldBlock) {
-                val targetKey = "web:$ruleDomain"
-                if (isInDismissCooldown(targetKey)) return true
-                val unlockAt = when (method) {
-                    "quickBlock" -> rule.optLong("quickBlockUntilMs", 0L)
-                    "timeIntervals" -> findActiveIntervalEndMs(
-                        rule.optJSONArray("intervals"),
-                        rule.optJSONArray("activeDays")
-                    )
-                    else -> 0L
+            when (method) {
+                "specificIntervals", "fullBlock", "timeIntervals" -> {
+                    val activeDays = rule.optJSONArray("activeDays")
+                    if (!isDayInArray(activeDays, isoWeekday())) continue
+                    val fullDay = rule.optBoolean("fullDay", method == "fullBlock")
+                    val intervals = rule.optJSONArray("intervals")
+                    val unlockAt = if (fullDay || intervals == null || intervals.length() == 0) {
+                        0L
+                    } else {
+                        findActiveIntervalEndMs(intervals, activeDays)
+                    }
+                    val shouldBlock = fullDay || intervals == null || intervals.length() == 0 || unlockAt > 0L
+                    if (shouldBlock) {
+                        if (isInDismissCooldown(targetKey)) return WebCheckResult(true, false)
+                        launchBlockOverlay(
+                            mode = "block",
+                            targetKey = targetKey,
+                            displayName = visitedDomain,
+                            unlockText = if (isAr) "هذا الموقع محظور الآن" else "This website is currently blocked",
+                            unlockAtMs = unlockAt,
+                            motivationalText = motivational
+                        )
+                        return WebCheckResult(true, false)
+                    }
+                    needsTick = true
                 }
-                val isAr = isArabicLocale()
-                performGlobalAction(GLOBAL_ACTION_BACK)
-                performGlobalAction(GLOBAL_ACTION_HOME)
-                launchBlockOverlay(
-                    mode = "block",
-                    targetKey = targetKey,
-                    displayName = visitedDomain,
-                    unlockText = if (isAr) "هذا الموقع محظور الآن" else "This website is currently blocked",
-                    unlockAtMs = unlockAt,
-                    motivationalText = rule.optString("motivationalMessage", "")
-                )
-                return true
+
+                "quickBlock" -> {
+                    val until = readQuickBlockEndMs(rule)
+                    if (until > now) {
+                        if (isInDismissCooldown(targetKey)) return WebCheckResult(true, false)
+                        launchBlockOverlay(
+                            mode = "block",
+                            targetKey = targetKey,
+                            displayName = visitedDomain,
+                            unlockText = if (isAr) "حظر سريع نشط" else "Quick block active",
+                            unlockAtMs = until,
+                            motivationalText = motivational
+                        )
+                        return WebCheckResult(true, false)
+                    }
+                }
+
+                "useLimit" -> {
+                    if (!isRuleScheduleActiveNow(rule)) {
+                        needsTick = true
+                        continue
+                    }
+                    val allowedMins = readAllowedMinutes(rule)
+                    val period = rule.optString("period", "day")
+                    val periodKey = if (period == "hour") {
+                        WellbeingMonitorService.hourKey()
+                    } else {
+                        WellbeingMonitorService.todayKey()
+                    }
+                    val usageKey = "web_used_${periodKey}_$ruleDomain"
+                    var usedSec = prefs.getLong(usageKey, 0L)
+                    if (isTick) {
+                        usedSec += 1L
+                        prefs.edit().putLong(usageKey, usedSec).apply()
+                    }
+                    if (allowedMins <= 0 || usedSec >= allowedMins * 60L) {
+                        if (isInDismissCooldown(targetKey)) return WebCheckResult(true, false)
+                        launchBlockOverlay(
+                            mode = "block",
+                            targetKey = targetKey,
+                            displayName = visitedDomain,
+                            unlockText = if (period == "hour") {
+                                if (isAr) "انتهى حد الساعة لهذا الموقع" else "Hourly limit reached"
+                            } else {
+                                if (isAr) "يُفتح غدًا" else "Unlocks tomorrow"
+                            },
+                            motivationalText = motivational
+                        )
+                        return WebCheckResult(true, false)
+                    }
+                    needsTick = true
+                }
+
+                "launchCount" -> {
+                    if (!isRuleScheduleActiveNow(rule)) continue
+                    val maxLaunches = rule.optInt("allowedLaunches", 0)
+                    if (maxLaunches <= 0) continue
+                    val period = rule.optString("period", "day")
+                    val periodKey = if (period == "hour") {
+                        WellbeingMonitorService.hourKey()
+                    } else {
+                        WellbeingMonitorService.todayKey()
+                    }
+                    val stateKey = "state_v3_$targetKey"
+                    val state = loadState(prefs, stateKey)
+                    var count = if (state.optString("launchPeriodKey", "") == periodKey) {
+                        state.optInt("launchesInPeriod", 0)
+                    } else {
+                        0
+                    }
+                    if (domainChanged) {
+                        count += 1
+                        state.put("launchPeriodKey", periodKey)
+                        state.put("launchesInPeriod", count)
+                        prefs.edit().putString(stateKey, state.toString()).apply()
+                    }
+                    if (count > maxLaunches) {
+                        if (isInDismissCooldown(targetKey)) return WebCheckResult(true, false)
+                        launchBlockOverlay(
+                            mode = "block",
+                            targetKey = targetKey,
+                            displayName = visitedDomain,
+                            unlockText = if (isAr) "تجاوزت عدد مرات فتح الموقع" else "Website visit limit reached",
+                            motivationalText = motivational
+                        )
+                        return WebCheckResult(true, false)
+                    }
+                }
+
+                "mindfulPause" -> {
+                    if (!isRuleScheduleActiveNow(rule)) continue
+                    val passUntil = prefs.getLong("pass_until_$targetKey", 0L)
+                    if (now < passUntil) {
+                        needsTick = true
+                        continue
+                    }
+                    val state = loadState(prefs, "state_v3_$targetKey")
+                    val today = WellbeingMonitorService.todayKey()
+                    val sameDay = state.optString("sessionDateKey", "") == today
+                    val remSec = if (sameDay) state.optInt("activeSessionRemainingSec", 0) else 0
+                    if (remSec > 0) {
+                        if (isTick) {
+                            val nextRem = (remSec - 1).coerceAtLeast(0)
+                            state.put("activeSessionRemainingSec", nextRem)
+                            prefs.edit().putString("state_v3_$targetKey", state.toString()).apply()
+                            if (nextRem > 0) {
+                                needsTick = true
+                                continue
+                            }
+                        } else {
+                            needsTick = true
+                            continue
+                        }
+                    }
+                    if (isInDismissCooldown(targetKey)) return WebCheckResult(true, false)
+                    val sessionsPerDay = rule.optInt("sessionsPerDay", 10).coerceAtLeast(1)
+                    val sessionsUsed = if (sameDay) state.optDouble("sessionsUsedToday", 0.0) else 0.0
+                    if (sessionsUsed >= sessionsPerDay) {
+                        launchBlockOverlay(
+                            mode = "block",
+                            targetKey = targetKey,
+                            displayName = visitedDomain,
+                            unlockText = if (isAr) "انتهت جلسات اليوم" else "Today's sessions finished",
+                            motivationalText = motivational
+                        )
+                    } else {
+                        launchBlockOverlay(
+                            mode = "pause",
+                            targetKey = targetKey,
+                            displayName = visitedDomain,
+                            pauseSeconds = rule.optInt("pauseSeconds", 5).coerceAtLeast(1),
+                            sessionMinutes = readSessionMinutes(rule),
+                            sessionsPerDay = sessionsPerDay,
+                            sessionsUsed = sessionsUsed,
+                            motivationalText = motivational
+                        )
+                    }
+                    return WebCheckResult(true, false)
+                }
             }
         }
-        return false
+        return WebCheckResult(false, needsTick)
     }
 
     private fun extractBrowserDomain(browserPkg: String): String? {
-        val root = try {
-            rootInActiveWindow
-        } catch (_: Exception) {
-            null
-        } ?: return null
-
+        val roots = mutableListOf<AccessibilityNodeInfo>()
         try {
-            val viewIds = BROWSER_URL_VIEW_IDS[browserPkg] ?: emptyList()
-            for (viewId in viewIds) {
-                val nodes = root.findAccessibilityNodeInfosByViewId(viewId)
-                if (!nodes.isNullOrEmpty()) {
-                    for (node in nodes) {
-                        val txt = node.text?.toString()
-                        val domain = normalizeDomain(txt)
-                        @Suppress("DEPRECATION")
-                        node.recycle()
-                        if (domain != null) return domain
+            rootInActiveWindow?.let { r ->
+                if (r.packageName?.toString() == browserPkg) {
+                    roots.add(r)
+                } else {
+                    @Suppress("DEPRECATION")
+                    r.recycle()
+                }
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val allWindows = windows
+            if (allWindows != null) {
+                for (w in allWindows) {
+                    if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        val r = w.root ?: continue
+                        if (r.packageName?.toString() == browserPkg) {
+                            roots.add(r)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            r.recycle()
+                        }
                     }
                 }
             }
-            return findUrlInEditTextFallback(root, 0)
+        } catch (_: Exception) {
+        }
+        if (roots.isEmpty()) return null
+
+        try {
+            val viewIds = BROWSER_URL_VIEW_IDS[browserPkg] ?: emptyList()
+            for (root in roots) {
+                // 1. Exact known browser URL bar IDs
+                for (viewId in viewIds) {
+                    val nodes = root.findAccessibilityNodeInfosByViewId(viewId)
+                    if (!nodes.isNullOrEmpty()) {
+                        for (node in nodes) {
+                            val domain = normalizeDomain(node.text?.toString())
+                                ?: normalizeDomain(node.contentDescription?.toString())
+                            @Suppress("DEPRECATION")
+                            node.recycle()
+                            if (domain != null) return domain
+                        }
+                    }
+                }
+            }
+            // 2. Fallback: viewIdResourceName hints or EditText URL bar only (avoid body TextViews)
+            for (root in roots) {
+                val found = findUrlBarNodeFallback(root, 0)
+                if (found != null) return found
+            }
+            return null
         } catch (_: Exception) {
             return null
         } finally {
-            @Suppress("DEPRECATION")
-            root.recycle()
+            for (r in roots) {
+                try {
+                    @Suppress("DEPRECATION")
+                    r.recycle()
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
-    private fun findUrlInEditTextFallback(node: AccessibilityNodeInfo, depth: Int): String? {
-        if (depth > 6) return null
+    private fun findUrlBarNodeFallback(node: AccessibilityNodeInfo, depth: Int): String? {
+        if (depth > 8) return null
+        val viewId = node.viewIdResourceName?.lowercase(Locale.US) ?: ""
         val cls = node.className?.toString() ?: ""
-        if (cls.contains("EditText", ignoreCase = true) || cls.contains("TextView", ignoreCase = true)) {
-            val txt = node.text?.toString()
-            if (txt != null && (txt.contains('.') && !txt.contains(' '))) {
-                val domain = normalizeDomain(txt)
-                if (domain != null) return domain
-            }
+        val looksLikeUrlBar = URL_VIEW_ID_HINTS.any { viewId.contains(it) } ||
+            cls.contains("EditText", ignoreCase = true)
+
+        if (looksLikeUrlBar) {
+            val domain = normalizeDomain(node.text?.toString())
+                ?: normalizeDomain(node.contentDescription?.toString())
+            if (domain != null) return domain
         }
-        val count = node.childCount.coerceAtMost(15)
+
+        val count = node.childCount.coerceAtMost(20)
         for (i in 0 until count) {
             val child = node.getChild(i) ?: continue
             val res = try {
-                findUrlInEditTextFallback(child, depth + 1)
+                findUrlBarNodeFallback(child, depth + 1)
             } finally {
                 @Suppress("DEPRECATION")
                 child.recycle()
@@ -516,25 +971,19 @@ class MizanAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private fun getWebsiteSecondsToday(prefs: android.content.SharedPreferences, domain: String): Long {
-        val today = WellbeingMonitorService.todayKey()
-        val key = "web_used_${today}_$domain"
-        return prefs.getLong(key, 0L)
-    }
-
     // ──────────────────── App Rules & Strict Block Evaluation ────────────────────
 
-    private fun evaluateAppRule(pkg: String): Boolean {
+    private fun evaluateAppRule(pkg: String, isTick: Boolean): Boolean {
         val now = System.currentTimeMillis()
         val prefs = getSharedPreferences(WellbeingMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
         val appName = resolveAppName(prefs, pkg)
+        val isAr = isArabicLocale()
 
-        // Strict Block takes highest precedence
+        // 1. Strict Block takes highest precedence
         val strictEndMs = getActiveStrictBlockEndMs()
         if (strictEndMs > 0L && getActiveStrictBlockTargets().contains(pkg)) {
             pillController?.hideImmediately("strict_block:$pkg")
             if (!isInDismissCooldown(pkg)) {
-                val isAr = isArabicLocale()
                 launchBlockOverlay(
                     mode = "block",
                     targetKey = pkg,
@@ -546,11 +995,65 @@ class MizanAccessibilityService : AccessibilityService() {
             return false
         }
 
-        // V3 Rule evaluation
-        val rawRule = prefs.getString("rule_v3_$pkg", null) ?: run {
+        // 2. V3 Rule evaluation
+        val rawRule = prefs.getString("rule_v3_$pkg", null)
+        if (rawRule == null) {
+            // Legacy fallback: Focus Lock, simple daily limit, or Mindful Pause
+            if (prefs.getBoolean("lock_$pkg", false)) {
+                if (!isInDismissCooldown(pkg)) {
+                    launchBlockOverlay(
+                        mode = "block",
+                        targetKey = pkg,
+                        displayName = appName,
+                        unlockText = if (isAr) "هذا التطبيق مقفل حالياً" else "This app is currently locked",
+                        isFocusLock = true
+                    )
+                }
+                return false
+            }
+            val legacyLimitMin = prefs.getInt("limit_$pkg", 0)
+            if (legacyLimitMin > 0) {
+                val periodKey = WellbeingMonitorService.todayKey()
+                val localKey = "local_used_${periodKey}_$pkg"
+                var localSec = prefs.getLong(localKey, 0L)
+                if (isTick) {
+                    localSec += 1L
+                    prefs.edit().putLong(localKey, localSec).apply()
+                }
+                val usedSec = maxOf(getUsageSecondsToday(setOf(pkg)), localSec)
+                if (usedSec >= legacyLimitMin * 60L) {
+                    if (!isInDismissCooldown(pkg)) {
+                        launchBlockOverlay(
+                            mode = "block",
+                            targetKey = pkg,
+                            displayName = appName,
+                            unlockText = if (isAr) "انتهى الحد اليومي لهذا التطبيق" else "Daily limit reached"
+                        )
+                    }
+                    return false
+                }
+                return true
+            }
+            if (prefs.getBoolean("pause_$pkg", false)) {
+                val passUntil = prefs.getLong("pass_until_$pkg", 0L)
+                if (now < passUntil) return true
+                if (!isInDismissCooldown(pkg)) {
+                    launchBlockOverlay(
+                        mode = "pause",
+                        targetKey = pkg,
+                        displayName = appName,
+                        pauseSeconds = 5,
+                        sessionMinutes = 5,
+                        sessionsPerDay = 10,
+                        sessionsUsed = 0.0
+                    )
+                }
+                return false
+            }
             pillController?.hideImmediately("no_rule:$pkg")
             return false
         }
+
         val rule = try {
             JSONObject(rawRule)
         } catch (_: Exception) {
@@ -568,46 +1071,29 @@ class MizanAccessibilityService : AccessibilityService() {
         }
 
         val method = rule.optString("method", "")
-        val motivational = rule.optString("motivationalMessage", "")
-        val isAr = isArabicLocale()
+        val motivational = readMotivationalText(rule)
 
         when (method) {
-            "fullBlock" -> {
-                if (!isInDismissCooldown(pkg)) {
-                    launchBlockOverlay(
-                        mode = "block",
-                        targetKey = pkg,
-                        displayName = appName,
-                        unlockText = if (isAr) "هذا التطبيق محظور بالكامل" else "This app is fully blocked",
-                        motivationalText = motivational
-                    )
+            "specificIntervals", "fullBlock", "timeIntervals" -> {
+                val activeDays = rule.optJSONArray("activeDays")
+                if (!isDayInArray(activeDays, isoWeekday())) {
+                    return false
                 }
-                return false
-            }
-
-            "quickBlock" -> {
-                val until = rule.optLong("quickBlockUntilMs", 0L)
-                if (until > now) {
+                val fullDay = rule.optBoolean("fullDay", method == "fullBlock")
+                val intervals = rule.optJSONArray("intervals")
+                if (fullDay || intervals == null || intervals.length() == 0) {
                     if (!isInDismissCooldown(pkg)) {
                         launchBlockOverlay(
                             mode = "block",
                             targetKey = pkg,
                             displayName = appName,
-                            unlockText = if (isAr) "حظر سريع نشط" else "Quick block active",
-                            unlockAtMs = until,
+                            unlockText = if (isAr) "هذا التطبيق محظور طوال اليوم" else "This app is blocked all day",
                             motivationalText = motivational
                         )
                     }
                     return false
                 }
-                return false
-            }
-
-            "timeIntervals" -> {
-                val endMs = findActiveIntervalEndMs(
-                    rule.optJSONArray("intervals"),
-                    rule.optJSONArray("activeDays")
-                )
+                val endMs = findActiveIntervalEndMs(intervals, activeDays)
                 if (endMs > 0L) {
                     if (!isInDismissCooldown(pkg)) {
                         launchBlockOverlay(
@@ -624,48 +1110,69 @@ class MizanAccessibilityService : AccessibilityService() {
                 return true
             }
 
-            "useLimit" -> {
-                if (!isDayInArray(rule.optJSONArray("activeDays"), isoWeekday())) {
-                    pillController?.hideImmediately("day_inactive:$pkg")
+            "quickBlock" -> {
+                val until = readQuickBlockEndMs(rule)
+                if (until > now) {
+                    if (!isInDismissCooldown(pkg)) {
+                        launchBlockOverlay(
+                            mode = "block",
+                            targetKey = pkg,
+                            displayName = appName,
+                            unlockText = if (isAr) "حظر سريع نشط" else "Quick block active",
+                            unlockAtMs = until,
+                            motivationalText = motivational
+                        )
+                    }
                     return false
                 }
-                val groupId = rule.optString("groupId", "")
-                val groupPackages = resolveGroupPackages(prefs, pkg, groupId)
-                val dailyLimitMin = rule.optInt("dailyLimitMinutes", 0)
-                val maxLaunches = rule.optInt("maxLaunchesPerDay", 0)
+                return false
+            }
 
-                if (dailyLimitMin > 0) {
-                    val usedSec = getUsageSecondsToday(groupPackages)
-                    val limitSec = dailyLimitMin * 60L
+            "useLimit" -> {
+                if (!isRuleScheduleActiveNow(rule)) {
+                    pillController?.hideImmediately("schedule_inactive:$pkg")
+                    return true
+                }
+                val groupId = rule.optString("groupId", "")
+                val sharedGroup = rule.optBoolean("sharedGroupCounter", false) && groupId.isNotEmpty()
+                val targetPackages = if (sharedGroup) resolveGroupPackages(prefs, pkg, groupId) else setOf(pkg)
+                val allowedMin = readAllowedMinutes(rule)
+                val period = rule.optString("period", "day")
+
+                if (allowedMin > 0) {
+                    val periodKey = if (period == "hour") {
+                        WellbeingMonitorService.hourKey()
+                    } else {
+                        WellbeingMonitorService.todayKey()
+                    }
+                    val localCounterKey = if (sharedGroup) {
+                        "local_used_${periodKey}_grp_$groupId"
+                    } else {
+                        "local_used_${periodKey}_$pkg"
+                    }
+                    var localSec = prefs.getLong(localCounterKey, 0L)
+                    if (isTick) {
+                        localSec += 1L
+                        prefs.edit().putLong(localCounterKey, localSec).apply()
+                    }
+                    val usageStatsSec = if (period == "hour") {
+                        getUsageSecondsThisHour(targetPackages)
+                    } else {
+                        getUsageSecondsToday(targetPackages)
+                    }
+                    val usedSec = maxOf(usageStatsSec, localSec)
+                    val limitSec = allowedMin * 60L
                     if (usedSec >= limitSec) {
                         if (!isInDismissCooldown(pkg)) {
                             launchBlockOverlay(
                                 mode = "block",
                                 targetKey = pkg,
                                 displayName = appName,
-                                unlockText = if (isAr) "يُفتح غدًا" else "Unlocks tomorrow",
-                                motivationalText = motivational
-                            )
-                        }
-                        return false
-                    }
-                }
-
-                if (maxLaunches > 0) {
-                    val stateKey = if (groupId.isNotEmpty()) "state_v3_group_$groupId" else "state_v3_$pkg"
-                    val state = loadState(prefs, stateKey)
-                    val launches = if (state.optString("launchDateKey", "") == WellbeingMonitorService.todayKey()) {
-                        state.optInt("launchesToday", 0)
-                    } else {
-                        0
-                    }
-                    if (launches > maxLaunches) {
-                        if (!isInDismissCooldown(pkg)) {
-                            launchBlockOverlay(
-                                mode = "block",
-                                targetKey = pkg,
-                                displayName = appName,
-                                unlockText = if (isAr) "تجاوزت عدد مرات الفتح اليوم" else "Daily launch limit reached",
+                                unlockText = if (period == "hour") {
+                                    if (isAr) "انتهى حد الساعة" else "Hourly limit reached"
+                                } else {
+                                    if (isAr) "يُفتح غدًا" else "Unlocks tomorrow"
+                                },
                                 motivationalText = motivational
                             )
                         }
@@ -675,7 +1182,99 @@ class MizanAccessibilityService : AccessibilityService() {
                 return true
             }
 
+            "launchCount" -> {
+                if (!isRuleScheduleActiveNow(rule)) {
+                    return true
+                }
+                val maxLaunches = rule.optInt("allowedLaunches", 0)
+                if (maxLaunches <= 0) return false
+                val groupId = rule.optString("groupId", "")
+                val sharedGroup = rule.optBoolean("sharedGroupCounter", false) && groupId.isNotEmpty()
+                val period = rule.optString("period", "day")
+                val periodKey = if (period == "hour") {
+                    WellbeingMonitorService.hourKey()
+                } else {
+                    WellbeingMonitorService.todayKey()
+                }
+                val stateKey = if (sharedGroup) "state_v3_group_$groupId" else "state_v3_$pkg"
+                val state = loadState(prefs, stateKey)
+                val launches = if (state.optString("launchPeriodKey", "") == periodKey) {
+                    state.optInt("launchesInPeriod", 0)
+                } else {
+                    0
+                }
+                if (launches > maxLaunches) {
+                    if (!isInDismissCooldown(pkg)) {
+                        launchBlockOverlay(
+                            mode = "block",
+                            targetKey = pkg,
+                            displayName = appName,
+                            unlockText = if (period == "hour") {
+                                if (isAr) "تجاوزت عدد مرات الفتح هذه الساعة" else "Hourly launch limit reached"
+                            } else {
+                                if (isAr) "تجاوزت عدد مرات الفتح اليوم" else "Daily launch limit reached"
+                            },
+                            motivationalText = motivational
+                        )
+                    }
+                    return false
+                }
+                return false
+            }
+
+            "waitTimer" -> {
+                if (!isRuleScheduleActiveNow(rule)) return true
+                val useMin = rule.optInt("useMinutes", 30).coerceAtLeast(1)
+                val waitMin = rule.optInt("waitMinutes", 30).coerceAtLeast(1)
+                val stateKey = "state_v3_$pkg"
+                val state = loadState(prefs, stateKey)
+                val waitUntil = state.optLong("waitUntilMs", 0L)
+                if (waitUntil > now) {
+                    if (!isInDismissCooldown(pkg)) {
+                        launchBlockOverlay(
+                            mode = "block",
+                            targetKey = pkg,
+                            displayName = appName,
+                            unlockText = if (isAr) "فترة استراحة نشطة" else "Wait timer active",
+                            unlockAtMs = waitUntil,
+                            motivationalText = motivational
+                        )
+                    }
+                    return false
+                }
+                var usedSec = if (waitUntil > 0L) 0 else state.optInt("waitUseSeconds", 0)
+                if (isTick) {
+                    usedSec += 1
+                    if (usedSec >= useMin * 60) {
+                        val nextWaitUntil = now + waitMin * 60_000L
+                        state.put("waitUseSeconds", 0)
+                        state.put("waitUntilMs", nextWaitUntil)
+                        prefs.edit().putString(stateKey, state.toString()).apply()
+                        if (!isInDismissCooldown(pkg)) {
+                            launchBlockOverlay(
+                                mode = "block",
+                                targetKey = pkg,
+                                displayName = appName,
+                                unlockText = if (isAr) "فترة استراحة نشطة" else "Wait timer active",
+                                unlockAtMs = nextWaitUntil,
+                                motivationalText = motivational
+                            )
+                        }
+                        return false
+                    } else {
+                        state.put("waitUseSeconds", usedSec)
+                        state.put("waitUntilMs", 0L)
+                        prefs.edit().putString(stateKey, state.toString()).apply()
+                    }
+                }
+                return true
+            }
+
             "mindfulPause" -> {
+                if (!isRuleScheduleActiveNow(rule)) {
+                    pillController?.hideImmediately("schedule_inactive:$pkg")
+                    return true
+                }
                 val passUntil = prefs.getLong("pass_until_$pkg", 0L)
                 if (now < passUntil) return true
 
@@ -684,10 +1283,12 @@ class MizanAccessibilityService : AccessibilityService() {
                 val sameDay = state.optString("sessionDateKey", "") == today
                 val remSec = if (sameDay) state.optInt("activeSessionRemainingSec", 0) else 0
                 if (remSec > 0) {
-                    val nextRem = (remSec - 1).coerceAtLeast(0)
-                    state.put("activeSessionRemainingSec", nextRem)
-                    prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
-                    if (nextRem > 0) {
+                    if (isTick) {
+                        val nextRem = (remSec - 1).coerceAtLeast(0)
+                        state.put("activeSessionRemainingSec", nextRem)
+                        prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
+                        if (nextRem > 0) return true
+                    } else {
                         return true
                     }
                 }
@@ -709,7 +1310,7 @@ class MizanAccessibilityService : AccessibilityService() {
                             targetKey = pkg,
                             displayName = appName,
                             pauseSeconds = rule.optInt("pauseSeconds", 5).coerceAtLeast(1),
-                            sessionMinutes = rule.optInt("sessionDurationMinutes", 5).coerceAtLeast(1),
+                            sessionMinutes = readSessionMinutes(rule),
                             sessionsPerDay = sessionsPerDay,
                             sessionsUsed = sessionsUsed,
                             motivationalText = motivational
@@ -723,6 +1324,40 @@ class MizanAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun readQuickBlockEndMs(rule: JSONObject): Long {
+        val v1 = rule.optLong("quickBlockEndMs", 0L)
+        if (v1 > 0L) return v1
+        return rule.optLong("quickBlockUntilMs", 0L)
+    }
+
+    private fun readAllowedMinutes(rule: JSONObject): Int {
+        val v1 = rule.optInt("allowedMinutes", 0)
+        if (v1 > 0) return v1
+        return rule.optInt("dailyLimitMinutes", 0)
+    }
+
+    private fun readSessionMinutes(rule: JSONObject): Int {
+        val v1 = rule.optInt("sessionMinutes", 0)
+        if (v1 > 0) return v1
+        return rule.optInt("sessionDurationMinutes", 5).coerceAtLeast(1)
+    }
+
+    private fun readMotivationalText(rule: JSONObject): String {
+        val v1 = rule.optString("motivationalText", "").trim()
+        if (v1.isNotEmpty()) return v1
+        return rule.optString("motivationalMessage", "").trim()
+    }
+
+    private fun isRuleScheduleActiveNow(rule: JSONObject): Boolean {
+        val activeDays = rule.optJSONArray("activeDays")
+        if (!isDayInArray(activeDays, isoWeekday())) return false
+        val fullDay = rule.optBoolean("fullDay", true)
+        if (fullDay) return true
+        val intervals = rule.optJSONArray("intervals")
+        if (intervals == null || intervals.length() == 0) return true
+        return findActiveIntervalEndMs(intervals, activeDays) > 0L
+    }
+
     private fun launchBlockOverlay(
         mode: String,
         targetKey: String,
@@ -733,14 +1368,62 @@ class MizanAccessibilityService : AccessibilityService() {
         sessionMinutes: Int = 5,
         sessionsPerDay: Int = 10,
         sessionsUsed: Double = 0.0,
-        motivationalText: String = ""
+        motivationalText: String = "",
+        isFocusLock: Boolean = false
     ) {
-        if (WellbeingOverlayActivity.isCurrentlyVisible || overlayVisible) return
+        val isWebsiteUpgrade = targetKey.startsWith("web:") && isShowingBrowserAppOverlay()
+        if (isAnyOverlayCurrentlyVisible() && !isWebsiteUpgrade) return
         lastOverlayLaunchMs = System.currentTimeMillis()
         lastOverlayTarget = targetKey
-        overlayVisible = true
         pillController?.hideImmediately("launch_overlay:$mode:$targetKey")
 
+        // Primary path: direct WindowManager TYPE_ACCESSIBILITY_OVERLAY (or TYPE_APPLICATION_OVERLAY).
+        // Completely immune to Android 10–15 Background Activity Launch (BAL) suppression!
+        val controller = blockWindowController
+        if (controller != null) {
+            val shown = controller.show(
+                mode = mode,
+                targetKey = targetKey,
+                displayName = displayName,
+                isArabic = isArabicLocale(),
+                unlockText = unlockText,
+                unlockAtMs = unlockAtMs,
+                pauseSeconds = pauseSeconds,
+                sessionMinutes = sessionMinutes,
+                sessionsPerDay = sessionsPerDay,
+                sessionsUsed = sessionsUsed,
+                motivationalText = motivationalText,
+                isFocusLock = isFocusLock
+            )
+            if (shown) {
+                if (isWebsiteUpgrade) {
+                    cancelBrowserWebsiteUpgradeProbe()
+                    overlayVisible = false
+                } else if (!targetKey.startsWith("web:") &&
+                    isSupportedBrowser(targetKey) &&
+                    hasAnyWebsiteRules()
+                ) {
+                    startBrowserWebsiteUpgradeProbe(targetKey)
+                } else {
+                    cancelBrowserWebsiteUpgradeProbe()
+                }
+                return
+            }
+        }
+
+        // Secondary fallback: WellbeingOverlayActivity (only if overlay permission is granted).
+        val canOverlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(this)
+        } else {
+            true
+        }
+        if (!canOverlay) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            return
+        }
+
+        overlayVisible = true
+        overlayActivityLaunchMs = System.currentTimeMillis()
         val intent = Intent(this, WellbeingOverlayActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -751,7 +1434,7 @@ class MizanAccessibilityService : AccessibilityService() {
             putExtra(WellbeingOverlayActivity.EXTRA_PACKAGE, targetKey)
             putExtra(WellbeingOverlayActivity.EXTRA_APP_NAME, displayName)
             putExtra(WellbeingOverlayActivity.EXTRA_CAN_EXTEND, false)
-            putExtra(WellbeingOverlayActivity.EXTRA_IS_FOCUS_LOCK, false)
+            putExtra(WellbeingOverlayActivity.EXTRA_IS_FOCUS_LOCK, isFocusLock)
             putExtra(WellbeingOverlayActivity.EXTRA_PAUSE_SECONDS, pauseSeconds)
             putExtra(WellbeingOverlayActivity.EXTRA_SESSION_MINUTES, sessionMinutes)
             putExtra(WellbeingOverlayActivity.EXTRA_SESSIONS_PER_DAY, sessionsPerDay)
@@ -777,20 +1460,26 @@ class MizanAccessibilityService : AccessibilityService() {
             return
         }
         val groupId = rule.optString("groupId", "")
-        val stateKey = if (groupId.isNotEmpty()) "state_v3_group_$groupId" else "state_v3_$pkg"
+        val sharedGroup = rule.optBoolean("sharedGroupCounter", false) && groupId.isNotEmpty()
+        val stateKey = if (sharedGroup) "state_v3_group_$groupId" else "state_v3_$pkg"
         val state = loadState(prefs, stateKey)
         val now = System.currentTimeMillis()
         val lastLeft = state.optLong("lastLeftMs", 0L)
         if (lastLeft > 0L && now - lastLeft < 10_000L) return
 
-        val today = WellbeingMonitorService.todayKey()
-        val prev = if (state.optString("launchDateKey", "") == today) {
-            state.optInt("launchesToday", 0)
+        val period = rule.optString("period", "day")
+        val periodKey = if (period == "hour") {
+            WellbeingMonitorService.hourKey()
+        } else {
+            WellbeingMonitorService.todayKey()
+        }
+        val prev = if (state.optString("launchPeriodKey", "") == periodKey) {
+            state.optInt("launchesInPeriod", 0)
         } else {
             0
         }
-        state.put("launchDateKey", today)
-        state.put("launchesToday", prev + 1)
+        state.put("launchPeriodKey", periodKey)
+        state.put("launchesInPeriod", prev + 1)
         prefs.edit().putString(stateKey, state.toString()).apply()
     }
 
@@ -846,14 +1535,26 @@ class MizanAccessibilityService : AccessibilityService() {
     }
 
     private fun getUsageSecondsToday(packages: Set<String>): Long {
-        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return 0L
         val cal = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        val start = cal.timeInMillis
+        return queryUsageSecondsSince(packages, cal.timeInMillis)
+    }
+
+    private fun getUsageSecondsThisHour(packages: Set<String>): Long {
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return queryUsageSecondsSince(packages, cal.timeInMillis)
+    }
+
+    private fun queryUsageSecondsSince(packages: Set<String>, start: Long): Long {
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return 0L
         val end = System.currentTimeMillis()
         val events = try {
             usm.queryEvents(start, end)

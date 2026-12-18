@@ -90,6 +90,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     final hasExactAlarm = await widget.wellbeingService.hasExactAlarmPermission();
     final hasAcc = await widget.wellbeingService.hasAccessibilityPermission();
     final rules = widget.wellbeingService.loadLimitRules();
+    await widget.wellbeingService.syncAllRulesToNative();
     widget.wellbeingService.preferredFirstWeekday = _deviceFirstWeekday();
     final rangeRes = await widget.wellbeingService.getUsageForRange(_selectedRange, _dateOffset);
     final buckets = await widget.wellbeingService.getUsageBuckets(_selectedRange, _dateOffset);
@@ -762,7 +763,8 @@ class _WellbeingScreenState extends State<WellbeingScreen>
   }
 
   Widget _buildPermissionsCard(AppLocalizations l10n, bool isDark) {
-    final allGranted = _hasUsagePerm &&
+    final allGranted = _hasAccessibilityPerm &&
+        _hasUsagePerm &&
         _hasOverlayPerm &&
         _hasFullScreenPerm &&
         _isBatteryIgnored &&
@@ -808,6 +810,16 @@ class _WellbeingScreenState extends State<WellbeingScreen>
               ),
             ],
           ),
+          if (!_hasAccessibilityPerm) ...[
+            const SizedBox(height: 8),
+            _buildPermissionRow(
+              title: l10n.translate('perm_accessibility_title'),
+              granted: false,
+              onTap: () => widget.wellbeingService.requestAccessibilityPermission(),
+              l10n: l10n,
+              isDark: isDark,
+            ),
+          ],
           if (!_hasUsagePerm) ...[
             const SizedBox(height: 8),
             _buildPermissionRow(
@@ -2843,6 +2855,89 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                 children: [
                   if (widget.wellbeingService.isAndroidNative)
                     _buildPermissionsCard(l10n, isDark),
+                  if (widget.wellbeingService.isAndroidNative)
+                    Container(
+                      key: const Key('blocking_engine_status_card'),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _hasAccessibilityPerm
+                            ? (isDark
+                                    ? MizanColors.oliveSageDark
+                                    : MizanColors.oliveSagePrimary)
+                                .withValues(alpha: 0.14)
+                            : scheme.errorContainer.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: _hasAccessibilityPerm
+                              ? (isDark
+                                      ? MizanColors.oliveSageDark
+                                      : MizanColors.oliveSagePrimary)
+                                  .withValues(alpha: 0.45)
+                              : scheme.error.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _hasAccessibilityPerm
+                                ? Icons.verified_user_rounded
+                                : Icons.gpp_bad_rounded,
+                            color: _hasAccessibilityPerm
+                                ? (isDark
+                                    ? MizanColors.oliveSageDark
+                                    : MizanColors.oliveSagePrimary)
+                                : scheme.error,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              l10n.translate(
+                                _hasAccessibilityPerm
+                                    ? 'blocking_status_active'
+                                    : 'blocking_status_inactive',
+                              ),
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.tonal(
+                            style: FilledButton.styleFrom(
+                              shape: const StadiumBorder(),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: _hasAccessibilityPerm
+                                ? () => widget.wellbeingService.triggerShieldOverlay(
+                                      'com.test.preview',
+                                      l10n.translate('blocking_test_title'),
+                                      ProtectionMode.strictBlock,
+                                    )
+                                : () => widget.wellbeingService
+                                    .requestAccessibilityPermission(),
+                            child: Text(
+                              l10n.translate(
+                                _hasAccessibilityPerm
+                                    ? 'blocking_status_test_btn'
+                                    : 'blocking_status_enable_btn',
+                              ),
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (strictActive)
                     Container(
                       key: const Key('strict_block_active_banner'),

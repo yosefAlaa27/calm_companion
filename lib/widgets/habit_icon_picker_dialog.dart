@@ -23,6 +23,7 @@ class HabitOutlineIconPickerDialog extends StatefulWidget {
     return showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => HabitOutlineIconPickerDialog(
         selectedIconKey: currentIconKey,
@@ -231,7 +232,12 @@ class _HabitOutlineIconPickerDialogState
                       )
                     : ListView(
                         controller: scrollController,
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          12,
+                          16,
+                          24 + MediaQuery.viewPaddingOf(ctx).bottom,
+                        ),
                         children: grouped.entries.map((entry) {
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.start,

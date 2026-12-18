@@ -74,11 +74,19 @@ class SmartQuoteCard extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet(
       context: context,
+      useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            24,
+            20,
+            24,
+            28 + MediaQuery.viewPaddingOf(ctx).bottom,
+          ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -114,6 +122,7 @@ class SmartQuoteCard extends StatelessWidget {
               ),
             ],
           ],
+        ),
         ),
       ),
     );

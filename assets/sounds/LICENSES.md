@@ -1,18 +1,20 @@
-# Nature Sounds Licenses & Firebase Storage Hosting (`assets/sounds/LICENSES.md`)
+# Nature Sounds Licenses (`assets/sounds/`)
 
-Nature sounds are **NOT bundled in the APK**. They are hosted on Firebase Storage under `nature_sounds/` and downloaded on demand with local caching.
+All 9 Focus ambient sounds (8 CC0 natural tracks + 1 original seamless Clock Ticking loop) are **bundled locally in `assets/sounds/`** for instant **100% offline** playback (zero Firebase Storage or runtime network downloads).
 
-All 5 chosen sounds are **Creative Commons 0 (CC0 / Public Domain)** from Freesound.org (no CC-BY, no NC).
+Every natural track is verified **Creative Commons 0 (CC0 1.0 / Public Domain)** from Freesound.org; `nature_clock_tick.wav` is synthesized programmatically by `tools/gen_clock_tick_sound.dart`.
 
-| Sound ID | Label (EN / AR) | Firebase Storage Path | Freesound.org CC0 Source | License |
+| Sound ID | Label (EN / AR) | Bundled Local Asset | Source | License |
 |---|---|---|---|---|
-| `rain` | Rain / مطر | `nature_sounds/rain.mp3` | [Soft rain in the city at night ambience by mihnelis](https://freesound.org/people/mihnelis/sounds/868297/) (alt: [Rain Loop by hargissssound](https://freesound.org/people/hargissssound/sounds/316920/)) | CC0 1.0 |
-| `fire` | Fire / نار هادئة | `nature_sounds/fire.mp3` | [Fire crackling in fireplace by Davor](https://freesound.org/people/Davor/sounds/546246/) (alt: [Crackling Fire by samarobryn](https://freesound.org/people/samarobryn/)) | CC0 1.0 |
-| `forest` | Forest / غابة | `nature_sounds/forest.mp3` | [Ambiance_Wind_Forest_Calm_Loop_Stereo by Nox_Sound](https://freesound.org/people/Nox_Sound/) (alt: [Forest_Birds (loop) 02 by VKProduktion](https://freesound.org/people/VKProduktion/)) | CC0 1.0 |
-| `waves` | Waves / أمواج البحر | `nature_sounds/waves.mp3` | [Gentle Waves - Quiet Beach by amholma](https://freesound.org/people/amholma/) (alt: [Ocean Waves by Noted451](https://freesound.org/people/Noted451/)) | CC0 1.0 |
-| `wind` | Wind / رياح | `nature_sounds/wind.mp3` | [Ambiance_Wind_Calm_Loop by Nox_Sound](https://freesound.org/people/Nox_Sound/) | CC0 1.0 |
-
-> **Upload Instructions:** Convert each downloaded CC0 track to a seamless calm MP3 (128 kbps) and upload to your Firebase Storage bucket under `nature_sounds/{id}.mp3` with public read rules (`allow read: if true;` on `nature_sounds/{file}`).
+| `rain` | Rain / مطر | `assets/sounds/nature_rain.mp3` | [RainLoop.wav by plyboard9](https://freesound.org/people/plyboard9/sounds/531871/) | CC0 1.0 |
+| `fire` | Fire / نار هادئة | `assets/sounds/nature_fire.mp3` | [Fire crackling in fireplace by Davor](https://freesound.org/people/Davor/sounds/382616/) | CC0 1.0 |
+| `forest` | Forest / غابة | `assets/sounds/nature_forest.mp3` | [Ambiance_Wind_Forest_Trees_Loop_01.wav by Nox_Sound](https://freesound.org/people/Nox_Sound/sounds/530908/) | CC0 1.0 |
+| `waves` | Ocean Waves / أمواج البحر | `assets/sounds/nature_waves.mp3` | [Gentle Ocean Waves Loop by kkenny101](https://freesound.org/people/kkenny101/sounds/852826/) | CC0 1.0 |
+| `wind` | Wind / رياح | `assets/sounds/nature_wind.mp3` | [Looping Wind & Noise by kkenny101](https://freesound.org/people/kkenny101/sounds/852845/) | CC0 1.0 |
+| `thunder` | Thunder / رعد | `assets/sounds/nature_thunder.mp3` | [thunder and gentle rain_01.flac by wwstudioswastaken](https://freesound.org/people/wwstudioswastaken/sounds/641055/) | CC0 1.0 |
+| `night` | Night / سكون الليل | `assets/sounds/nature_night.mp3` | [Dusk Ambience (cicadas & crickets) by serøutōnin--deprivəd](https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/882905/) | CC0 1.0 |
+| `birds` | Birds / عصافير الصباح | `assets/sounds/nature_birds.mp3` | [Forest Birds & Dawn Ambience by BayTsai](https://freesound.org/people/BayTsai/sounds/860231/) | CC0 1.0 |
+| `clock_tick` | Clock Ticking / تكتكة ساعة | `assets/sounds/nature_clock_tick.wav` | Synthesized by `tools/gen_clock_tick_sound.dart` (2.0 s seamless 60 BPM loop) | Mizan 360 Original |
 
 ---
 
@@ -30,4 +32,3 @@ All standalone wake-up alarm sounds are **100% original audio synthesized progra
 | `alarm_rapid_pulse.wav` | Intense | 3000 Hz tone gated at 12 Hz | `tools/gen_alarm_sounds.dart` |
 | `alarm_two_tone.wav` | Intense | Alternating 880 Hz / 1175 Hz (0.3 s each) with slight distortion | `tools/gen_alarm_sounds.dart` |
 | `soft_chimes.wav` | Gentle | Ascending sine chime notes with exponential decay | `tools/gen_alarm_sounds.dart` |
-

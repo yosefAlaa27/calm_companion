@@ -37,7 +37,8 @@ class WellbeingMonitorService : Service() {
             "mizan_habit_reminders",
             "mizan_habit_alarms",
             "mizan_habit_alarms_v2",
-            "mizan_habit_alarms_v3_sound_only"
+            "mizan_habit_alarms_v3_sound_only",
+            "mizan_wake_alarms_v1"
         )
 
         private val REMOVED_NOTIFICATION_IDS = listOf(

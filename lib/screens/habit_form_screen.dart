@@ -203,10 +203,17 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
       appBar: AppBar(
         title: Text(widget.habit == null ? l10n.translate('add_item') : l10n.translate('edit_habit')),
       ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      body: SafeArea(
+        top: false,
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              12,
+              18,
+              28 + MediaQuery.viewPaddingOf(context).bottom,
+            ),
           children: [
             // Title
             Text(
@@ -752,6 +759,7 @@ class _HabitFormScreenState extends State<HabitFormScreen> {
             ),
             const SizedBox(height: 24),
           ],
+        ),
         ),
       ),
     );

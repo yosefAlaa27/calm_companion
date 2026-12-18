@@ -249,12 +249,15 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
           ],
         ),
       ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          _buildAnalyticsTab(l10n, isDark),
-          _buildEditTab(l10n, isDark),
-        ],
+      body: SafeArea(
+        top: false,
+        child: TabBarView(
+          controller: _tabController,
+          children: [
+            _buildAnalyticsTab(l10n, isDark),
+            _buildEditTab(l10n, isDark),
+          ],
+        ),
       ),
     );
   }
@@ -522,7 +525,12 @@ class _HabitDetailScreenState extends State<HabitDetailScreen> with SingleTicker
     return Form(
       key: _formKey,
       child: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        padding: EdgeInsets.fromLTRB(
+          18,
+          12,
+          18,
+          28 + MediaQuery.viewPaddingOf(context).bottom,
+        ),
         children: [
           // Title
           Text(

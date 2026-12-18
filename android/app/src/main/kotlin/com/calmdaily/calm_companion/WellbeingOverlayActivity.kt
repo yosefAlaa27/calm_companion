@@ -99,6 +99,7 @@ class WellbeingOverlayActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
+            fitsSystemWindows = true
             setBackgroundColor(Color.parseColor("#0D1017"))
             setPadding(px(28), px(36), px(28), px(36))
             layoutDirection = View.LAYOUT_DIRECTION_RTL
