@@ -108,11 +108,7 @@ class NoOpWakelockDriver implements WakelockDriver {
 }
 
 class FakeHapticBeepDriver implements HapticBeepDriver {
-  int vibrates = 0;
   int beeps = 0;
-
-  @override
-  Future<void> vibrateWarning() async => vibrates++;
 
   @override
   Future<void> playWarningBeep() async => beeps++;

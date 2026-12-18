@@ -14,11 +14,13 @@ import 'focus_analytics_settings_screen.dart';
 class FocusTimerScreen extends StatelessWidget {
   final StorageService storageService;
   final FocusController focusController;
+  final bool embedded;
 
   const FocusTimerScreen({
     super.key,
     required this.storageService,
     required this.focusController,
+    this.embedded = false,
   });
 
   String _phaseLabel(AppLocalizations l10n, FocusController fc) {
@@ -234,31 +236,34 @@ class FocusTimerScreen extends StatelessWidget {
         final isBreak = fc.phaseType != FocusPhaseType.focus;
 
         return Scaffold(
-          appBar: AppBar(
-            title: Text(l10n.translate('focus_timer_title')),
-            actions: [
-              TextButton.icon(
-                icon: const Icon(Symbols.analytics, size: 20),
-                label: Text(l10n.translate('focus_analytics_settings')),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => FocusAnalyticsSettingsScreen(
-                        storageService: storageService,
-                        focusController: focusController,
-                      ),
+          appBar: embedded
+              ? null
+              : AppBar(
+                  title: Text(l10n.translate('focus_timer_title')),
+                  actions: [
+                    TextButton.icon(
+                      icon: const Icon(Symbols.analytics, size: 20),
+                      label: Text(l10n.translate('focus_analytics_settings')),
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => FocusAnalyticsSettingsScreen(
+                              storageService: storageService,
+                              focusController: focusController,
+                            ),
+                          ),
+                        );
+                      },
                     ),
-                  );
-                },
-              ),
-            ],
-          ),
+                  ],
+                ),
           body: SafeArea(
+            top: !embedded,
             bottom: false,
             child: fc.isFailed
                 ? _buildFailureScreen(context, fc, l10n, isDark)
                 : ListView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 108),
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 102),
               children: [
                 // Single Compact Strict Mode Pill + Focus Sound Button in corner below title
                 Row(
@@ -452,13 +457,13 @@ class FocusTimerScreen extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 12),
 
                 // Countdown Ring
                 Center(
                   child: SizedBox(
-                    width: 230,
-                    height: 230,
+                    width: 208,
+                    height: 208,
                     child: Stack(
                       alignment: Alignment.center,
                       children: [

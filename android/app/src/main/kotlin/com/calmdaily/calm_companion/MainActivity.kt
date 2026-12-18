@@ -1,5 +1,6 @@
 package com.calmdaily.calm_companion
 
+import android.app.Activity
 import android.app.AppOpsManager
 import android.app.NotificationManager
 import android.app.usage.UsageEvents
@@ -10,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -29,6 +31,8 @@ class MainActivity : FlutterActivity() {
         private const val FOCUS_CHANNEL = "com.calmdaily.mizan/focus"
         private const val LAUNCHER_ICON_CHANNEL = "com.calmdaily.mizan/launcher_icon"
         private const val ALARMS_CHANNEL = "com.calmdaily.mizan/alarms"
+        private const val WAKE_ALARMS_CHANNEL = "com.calmdaily.mizan/wake_alarms"
+        private const val REQUEST_CODE_RINGTONE_PICKER = 9501
         private const val PREFS_NAME = "mizan_native_wellbeing"
 
         private val ICON_ALIASES = mapOf(
@@ -50,6 +54,8 @@ class MainActivity : FlutterActivity() {
             "berryMagenta" to "com.calmdaily.calm_companion.MainActivityAliasBerryMagenta"
         )
     }
+
+    private var pendingRingtoneResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -379,6 +385,154 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WAKE_ALARMS_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "scheduleWakeAlarm" -> {
+                        val args = call.arguments as? Map<*, *>
+                        if (args != null) {
+                            WakeAlarmManager.scheduleWakeAlarm(this, args)
+                        }
+                        result.success(true)
+                    }
+                    "cancelWakeAlarm" -> {
+                        val alarmId = call.argument<String>("alarmId") ?: ""
+                        if (alarmId.isNotEmpty()) {
+                            WakeAlarmManager.cancelWakeAlarm(this, alarmId)
+                        }
+                        result.success(true)
+                    }
+                    "cancelAllWakeAlarms" -> {
+                        WakeAlarmManager.cancelAllWakeAlarms(this)
+                        result.success(true)
+                    }
+                    "previewWakeAlarmSound" -> {
+                        val soundType = call.argument<String>("soundType") ?: "intense"
+                        val soundId = call.argument<String>("soundId") ?: "alarm_classic_beep"
+                        val soundUri = call.argument<String>("soundUri")
+                        val volumePercent = (call.argument<Number>("volumePercent")?.toInt()) ?: 80
+                        val wakeStyle = call.argument<String>("wakeStyle") ?: "intense"
+                        val gentleRampSeconds = (call.argument<Number>("gentleRampSeconds")?.toInt()) ?: 30
+                        val extraLoudRampSeconds = (call.argument<Number>("extraLoudRampSeconds")?.toInt()) ?: 60
+                        val durationMs = (call.argument<Number>("durationMs")?.toLong()) ?: 3000L
+                        WakeAlarmAudioEngine.startPreview(
+                            context = this,
+                            soundType = soundType,
+                            soundId = soundId,
+                            soundUri = soundUri,
+                            volumePercent = volumePercent,
+                            wakeStyle = wakeStyle,
+                            gentleRampSeconds = gentleRampSeconds,
+                            extraLoudRampSeconds = extraLoudRampSeconds,
+                            durationMs = durationMs
+                        )
+                        result.success(true)
+                    }
+                    "updatePreviewVolume" -> {
+                        val volumePercent = (call.argument<Number>("volumePercent")?.toInt()) ?: 80
+                        WakeAlarmAudioEngine.updatePreviewVolume(this, volumePercent)
+                        result.success(true)
+                    }
+                    "stopWakeAlarmPreview" -> {
+                        WakeAlarmAudioEngine.stopPreview(this)
+                        result.success(true)
+                    }
+                    "pickDeviceAlarmTone" -> {
+                        launchDeviceRingtonePicker(call.argument<String>("currentUri"), result)
+                    }
+                    "canScheduleExactAlarms" -> {
+                        result.success(WakeAlarmManager.canScheduleExactAlarms(this))
+                    }
+                    "requestExactAlarmPermission" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            try {
+                                val intent = Intent(
+                                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                    Uri.parse("package:$packageName")
+                                ).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(intent)
+                            } catch (_: Exception) {
+                            }
+                        }
+                        result.success(true)
+                    }
+                    "isSamsungDevice" -> {
+                        val isSamsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true) ||
+                            Build.BRAND.equals("samsung", ignoreCase = true)
+                        result.success(isSamsung)
+                    }
+                    "consumeFiredOneShotAlarmIds" -> {
+                        result.success(WakeAlarmManager.consumeFiredOneShotIds(this))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun launchDeviceRingtonePicker(currentUriStr: String?, result: MethodChannel.Result) {
+        pendingRingtoneResult?.success(null)
+        pendingRingtoneResult = result
+        try {
+            val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                val existingUri = if (!currentUriStr.isNullOrBlank()) {
+                    Uri.parse(currentUriStr)
+                } else {
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                }
+                putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, existingUri)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_CODE_RINGTONE_PICKER)
+        } catch (_: Exception) {
+            pendingRingtoneResult?.success(null)
+            pendingRingtoneResult = null
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_CODE_RINGTONE_PICKER) return
+        val pending = pendingRingtoneResult ?: return
+        pendingRingtoneResult = null
+
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            pending.success(null)
+            return
+        }
+        val pickedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+        }
+        if (pickedUri == null) {
+            pending.success(null)
+            return
+        }
+        val title = try {
+            RingtoneManager.getRingtone(this, pickedUri)?.getTitle(this) ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        pending.success(
+            mapOf(
+                "uri" to pickedUri.toString(),
+                "title" to title
+            )
+        )
+    }
+
+    override fun onDestroy() {
+        WakeAlarmAudioEngine.stopPreview(this)
+        super.onDestroy()
     }
 
     private fun isAccessibilityServiceEnabled(): Boolean {

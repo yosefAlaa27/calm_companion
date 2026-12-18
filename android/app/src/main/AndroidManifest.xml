@@ -320,6 +320,23 @@
             android:turnScreenOn="true"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
+        <!-- Standalone Wake-Up Alarm Pipeline -->
+        <receiver
+            android:name=".WakeAlarmReceiver"
+            android:exported="false" />
+        <service
+            android:name=".WakeAlarmService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <activity
+            android:name=".WakeAlarmActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
         <receiver
             android:name=".BootCompletedReceiver"
             android:exported="true">

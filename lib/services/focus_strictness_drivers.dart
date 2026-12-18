@@ -50,16 +50,10 @@ class WakelockPlusDriver implements WakelockDriver {
 }
 
 abstract class HapticBeepDriver {
-  Future<void> vibrateWarning();
   Future<void> playWarningBeep();
 }
 
 class PlatformHapticBeepDriver implements HapticBeepDriver {
-  @override
-  Future<void> vibrateWarning() async {
-    // Vibration intentionally removed app-wide.
-  }
-
   @override
   Future<void> playWarningBeep() async {
     try {

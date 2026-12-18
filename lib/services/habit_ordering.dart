@@ -43,10 +43,14 @@ List<Habit> orderHabitsForDate(
     return a.title.compareTo(b.title);
   }
 
+  final moveCompletedToBottom = completedDisplayMode != 'inline';
+
   scheduled.sort((a, b) {
-    final aDone = a.isCompletedOn(date);
-    final bDone = b.isCompletedOn(date);
-    if (aDone != bDone) return aDone ? 1 : -1;
+    if (moveCompletedToBottom) {
+      final aDone = a.isCompletedOn(date);
+      final bDone = b.isCompletedOn(date);
+      if (aDone != bDone) return aDone ? 1 : -1;
+    }
     return compareCore(a, b);
   });
 

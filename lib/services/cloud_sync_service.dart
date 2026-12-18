@@ -5,10 +5,12 @@ import '../models/focus_category.dart';
 import '../models/focus_session.dart';
 import '../models/focus_settings.dart';
 import '../models/habit.dart';
+import '../models/wake_alarm.dart';
 import '../theme/tokens.dart';
 import 'launcher_icon_service.dart';
 import 'notification_service.dart';
 import 'storage_service.dart';
+import 'wake_alarm_service.dart';
 import 'wellbeing_service.dart';
 
 /// Abstraction over cloud persistence so tests and web/offline environments
@@ -124,6 +126,7 @@ class CloudSyncService {
           storage.loadFocusCategories().map((c) => c.toJson()).toList(),
       'focusSettings': storage.loadFocusSettings().toJson(),
       'focusInterruptions': storage.loadFocusInterruptions(),
+      'wakeAlarms': storage.loadWakeAlarms().map((a) => a.toJson()).toList(),
       'settings': {
         'userName': storage.loadUserName(),
         'startOfWeek': storage.loadStartOfWeek(),
@@ -210,11 +213,15 @@ class CloudSyncService {
       }
       await NotificationService.instance
           .rescheduleAllHabitReminders(storage.loadHabits());
+      await WakeAlarmService.instance
+          .rescheduleAllAlarms(storage.loadWakeAlarms());
     } catch (e) {
       debugPrint('Cloud pull on sign-in failed: $e');
       onSyncError?.call('تعذر جلب البيانات السحابية، يتم استخدام النسخة المحلية');
       await NotificationService.instance
           .rescheduleAllHabitReminders(storage.loadHabits());
+      await WakeAlarmService.instance
+          .rescheduleAllAlarms(storage.loadWakeAlarms());
     }
 
     await storage.syncHomeWidget();
@@ -229,6 +236,9 @@ class CloudSyncService {
       storage.loadHabits(),
       previousHabits: previousHabits,
     );
+    await WakeAlarmService.instance.stopPreview();
+    await WakeAlarmService.instance
+        .rescheduleAllAlarms(storage.loadWakeAlarms());
     await storage.syncHomeWidget();
   }
 
@@ -239,6 +249,7 @@ class CloudSyncService {
     ValueNotifier<MizanPaletteId>? paletteNotifier,
   }) async {
     final localHabits = storage.loadHabits();
+    final localAlarms = storage.loadWakeAlarms();
     final remoteHabitsRaw = remote['habits'] as List<dynamic>? ?? const [];
     final remoteHabits = remoteHabitsRaw
         .whereType<Map<String, dynamic>>()
@@ -252,6 +263,21 @@ class CloudSyncService {
       mergedMap.putIfAbsent(h.id, () => h);
     }
 
+    final remoteAlarmsRaw = remote['wakeAlarms'] as List<dynamic>? ?? const [];
+    final remoteAlarms = remoteAlarmsRaw
+        .whereType<Map<String, dynamic>>()
+        .map(WakeAlarm.fromJson)
+        .toList();
+    final mergedAlarms = <String, WakeAlarm>{
+      for (final a in remoteAlarms) a.id: a,
+    };
+    for (final a in localAlarms) {
+      final existing = mergedAlarms[a.id];
+      if (existing == null || a.updatedAtMs > existing.updatedAtMs) {
+        mergedAlarms[a.id] = a;
+      }
+    }
+
     await applySnapshotToLocal(
       remote,
       themeModeNotifier: themeModeNotifier,
@@ -261,6 +287,7 @@ class CloudSyncService {
     _isApplyingRemote = true;
     try {
       await storage.saveAllHabits(mergedMap.values.toList());
+      await storage.saveAllWakeAlarms(mergedAlarms.values.toList());
     } finally {
       _isApplyingRemote = false;
     }
@@ -316,6 +343,15 @@ class CloudSyncService {
             .whereType<Map<String, dynamic>>()
             .toList();
         await storage.saveAllFocusInterruptions(list);
+      }
+
+      // Standalone wake-up alarms
+      if (data['wakeAlarms'] is List) {
+        final alarms = (data['wakeAlarms'] as List<dynamic>)
+            .whereType<Map<String, dynamic>>()
+            .map(WakeAlarm.fromJson)
+            .toList();
+        await storage.saveAllWakeAlarms(alarms);
       }
 
       // Settings
