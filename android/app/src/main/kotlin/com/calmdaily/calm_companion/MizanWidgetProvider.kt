@@ -304,19 +304,29 @@ class MizanWidgetProvider : AppWidgetProvider() {
 
         try {
             val arr = JSONArray(rawSnapshot)
+            val list = mutableListOf<JSONObject>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                if (obj.optString("id") != habitId) continue
-                val wasDone = obj.optBoolean("done", false)
-                val streak = obj.optInt("streak", 0)
-                obj.put("done", !wasDone)
-                obj.put(
-                    "streak",
-                    if (!wasDone) streak + 1 else maxOf(0, streak - 1)
-                )
-                break
+                if (!obj.has("orderIndex")) {
+                    obj.put("orderIndex", i)
+                }
+                if (obj.optString("id") == habitId) {
+                    val wasDone = obj.optBoolean("done", false)
+                    val streak = obj.optInt("streak", 0)
+                    obj.put("done", !wasDone)
+                    obj.put(
+                        "streak",
+                        if (!wasDone) streak + 1 else maxOf(0, streak - 1)
+                    )
+                }
+                list.add(obj)
             }
-            flutterPrefs.edit().putString("flutter.widget_snapshot", arr.toString()).apply()
+            // Global rule: completed habits move immediately to the bottom while
+            // preserving exact app orderIndex within incomplete and completed groups.
+            list.sortWith(compareBy<JSONObject>({ it.optBoolean("done", false) }, { it.optInt("orderIndex", 0) }))
+            val sortedArr = JSONArray()
+            for (o in list) sortedArr.put(o)
+            flutterPrefs.edit().putString("flutter.widget_snapshot", sortedArr.toString()).apply()
 
             val widgetPrefs = context.getSharedPreferences(PREFS_WIDGET, Context.MODE_PRIVATE)
             val existingRaw = widgetPrefs.getString(KEY_PENDING_TOGGLES, "[]") ?: "[]"

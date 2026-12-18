@@ -16,7 +16,10 @@ class BootCompletedReceiver : BroadcastReceiver() {
             action == "android.intent.action.QUICKBOOT_POWERON" ||
             action == "com.htc.intent.action.QUICKBOOT_POWERON"
         ) {
-            WellbeingMonitorService.startIfNeeded(context)
+            // Ensure removed wellbeing/focus foreground notifications & legacy channels never reappear after reboot.
+            WellbeingMonitorService.cleanupRemovedNotifications(context)
+            // Strict Block endTimestampMs & rules are persisted in SharedPreferences and automatically
+            // enforced by MizanAccessibilityService as soon as Android reconnects the Accessibility service.
             HabitAlarmManager.rescheduleAll(context)
         }
     }

@@ -54,6 +54,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         HabitAlarmService.migrateAlarmChannels(this)
+        WellbeingMonitorService.cleanupRemovedNotifications(this)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -135,7 +136,13 @@ class MainActivity : FlutterActivity() {
                         }
                         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         val json = org.json.JSONObject(call.arguments as Map<*, *>).toString()
-                        prefs.edit().putString("rule_v3_$pkg", json).apply()
+                        val ed = prefs.edit().putString("rule_v3_$pkg", json)
+                        val appName = call.argument<String>("appName")
+                        if (!appName.isNullOrBlank()) {
+                            ed.putString("name_$pkg", appName)
+                        }
+                        ed.remove("state_v3_$pkg")
+                        ed.apply()
                         WellbeingMonitorService.startIfNeeded(this)
                         result.success(true)
                     }
@@ -230,7 +237,22 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "startWellbeingService" -> {
-                        WellbeingMonitorService.startIfNeeded(this)
+                        WellbeingMonitorService.cleanupRemovedNotifications(this)
+                        result.success(true)
+                    }
+                    "setStrictBlock" -> {
+                        val endMs = (call.argument<Number>("endTimestampMs")?.toLong()) ?: 0L
+                        val targets = call.argument<List<*>>("lockedTargets") ?: emptyList<Any>()
+                        val arr = org.json.JSONArray()
+                        for (t in targets) {
+                            val s = t?.toString()?.trim() ?: ""
+                            if (s.isNotEmpty()) arr.put(s)
+                        }
+                        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        prefs.edit()
+                            .putLong(WellbeingMonitorService.KEY_STRICT_END_MS, endMs)
+                            .putString(WellbeingMonitorService.KEY_STRICT_TARGETS, arr.toString())
+                            .apply()
                         result.success(true)
                     }
                     "stopWellbeingService" -> {

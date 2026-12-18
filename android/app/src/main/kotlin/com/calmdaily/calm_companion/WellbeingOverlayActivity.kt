@@ -41,6 +41,9 @@ class WellbeingOverlayActivity : Activity() {
         const val EXTRA_UNLOCK_AT_MS = "unlockAtMs"
         const val EXTRA_SESSION_COST = "sessionCost"
         const val EXTRA_MOTIVATIONAL_TEXT = "motivationalText"
+
+        @Volatile
+        var isCurrentlyVisible: Boolean = false
     }
 
     private var timer: CountDownTimer? = null
@@ -553,6 +556,25 @@ class WellbeingOverlayActivity : Activity() {
     }
 
     private fun goHomeAndFinish() {
+        // Record post-dismiss cooldown BEFORE launching Home so brief re-exposure of the
+        // blocked app during launcher transition can NEVER pop the block screen a second time.
+        try {
+            val prefs = getSharedPreferences(
+                WellbeingMonitorService.PREFS_NAME,
+                Context.MODE_PRIVATE
+            )
+            val now = System.currentTimeMillis()
+            prefs.edit()
+                .putLong("dismiss_cooldown_any_until", now + 2_200L)
+                .apply {
+                    if (targetPkg.isNotEmpty()) {
+                        putLong("dismiss_cooldown_until_$targetPkg", now + 3_200L)
+                    }
+                }
+                .apply()
+        } catch (_: Exception) {
+        }
+        isCurrentlyVisible = false
         if (!notifiedClosed) {
             notifiedClosed = true
             WellbeingMonitorService.notifyOverlayActive(
@@ -562,12 +584,22 @@ class WellbeingOverlayActivity : Activity() {
                 enteredSession = false
             )
         }
-        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_HOME)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        val wentHomeViaA11y = MizanAccessibilityService.performHomeIfConnected()
+        if (!wentHomeViaA11y) {
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+            }
+            try {
+                startActivity(homeIntent)
+            } catch (_: Exception) {
+            }
         }
-        startActivity(homeIntent)
-        finish()
+        try {
+            finishAndRemoveTask()
+        } catch (_: Exception) {
+            finish()
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -577,6 +609,7 @@ class WellbeingOverlayActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        isCurrentlyVisible = true
         if (!notifiedClosed) {
             WellbeingMonitorService.notifyOverlayActive(
                 context = this,
@@ -589,8 +622,9 @@ class WellbeingOverlayActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        isCurrentlyVisible = false
         // If user pressed system Home/Recents while overlay was open, exit BLOCKED_FULLSCREEN
-        // so WellbeingMonitorService can never get stuck thinking the overlay is still covering the screen.
+        // so the monitor can never get stuck thinking the overlay is still covering the screen.
         if (!isChangingConfigurations && !notifiedClosed) {
             notifiedClosed = true
             WellbeingMonitorService.notifyOverlayActive(
@@ -604,6 +638,7 @@ class WellbeingOverlayActivity : Activity() {
     }
 
     override fun onDestroy() {
+        isCurrentlyVisible = false
         timer?.cancel()
         breathingAnim?.cancel()
         if (!notifiedClosed) {

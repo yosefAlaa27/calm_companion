@@ -137,24 +137,38 @@ class AndroidNotificationScheduler implements NotificationScheduler {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
 
-  static const String channelStandardId = 'mizan_habit_reminders';
+  static const String channelStandardId = 'mizan_habit_reminders_v2';
   static const String channelStandardName = 'Mizan 360 Habit Reminders';
   static const String channelStandardDesc =
-      'Calm scheduled reminders for your daily habits';
+      'Calm scheduled reminders for your daily habits (no vibration)';
 
-  /// Removed notification channels deleted automatically on startup so existing
-  /// installs don't keep stale channels in Android notification settings.
+  /// Removed / migrated notification channels deleted automatically on startup
+  /// so existing installs never see removed or vibrating legacy notifications.
   static const List<String> deletedChannelIds = [
+    'mizan_habit_reminders',
     'mizan_habit_alarms',
+    'mizan_habit_alarms_v2',
     'mizan_habit_alarms_v3_sound_only',
     'mizan_focus_service',
     'mizan_focus_alerts',
+    'mizan_focus_notifications',
+    'mizan_wellbeing_monitor',
+    'mizan_wellbeing_bg_silent',
+    'mizan_wellbeing_warn',
+    'mizan_wellbeing_session',
   ];
 
-  static const String channelFocusId = 'mizan_focus_notifications';
-  static const String channelFocusName = 'Mizan 360 Focus Timer';
-  static const String channelFocusDesc =
-      'Focus timer completion and strict-mode warnings';
+  /// Notification IDs that belonged to removed notifications (#1-#4, #8-#11).
+  static const List<int> removedNotificationIds = [
+    9001,
+    9002,
+    9101,
+    9103,
+    9201,
+    9202,
+    9203,
+    9204,
+  ];
 
   static List<AndroidNotificationAction> habitActionsForLocale(
     String langCode, {
@@ -206,6 +220,9 @@ class AndroidNotificationScheduler implements NotificationScheduler {
       for (final oldChannelId in deletedChannelIds) {
         await androidPlugin?.deleteNotificationChannel(channelId: oldChannelId);
       }
+      for (final oldId in removedNotificationIds) {
+        await _plugin.cancel(id: oldId);
+      }
     } catch (_) {}
   }
 
@@ -215,20 +232,17 @@ class AndroidNotificationScheduler implements NotificationScheduler {
     bool highPriority = true,
     bool isFocus = false,
   }) {
-    final String channelId = isFocus ? channelFocusId : channelStandardId;
-    final String channelName = isFocus ? channelFocusName : channelStandardName;
-    final String channelDesc = isFocus ? channelFocusDesc : channelStandardDesc;
     final androidDetails = AndroidNotificationDetails(
-      channelId,
-      channelName,
-      channelDescription: channelDesc,
+      channelStandardId,
+      channelStandardName,
+      channelDescription: channelStandardDesc,
       importance: highPriority ? Importance.max : Importance.high,
       priority: highPriority ? Priority.max : Priority.high,
       category: AndroidNotificationCategory.reminder,
       audioAttributesUsage: AudioAttributesUsage.notification,
       visibility: NotificationVisibility.public,
       playSound: true,
-      enableVibration: true,
+      enableVibration: false,
       actions: withHabitActions && !isFocus
           ? habitActionsForLocale(_localeCode, snoozeMinutes: _snoozeMinutes)
           : null,
@@ -852,15 +866,19 @@ class NotificationService {
   }
 
   /// Runs a full habit-reminder reschedule once after an app update (so pre-update
-  /// notifications with old channels or removed actions are replaced), and falls
-  /// back to [topUpHabitReminders] on subsequent launches.
+  /// notifications with old channels, removed notifications #1-#4/#8-#11, or old
+  /// vibration settings are wiped and replaced), and falls back to
+  /// [topUpHabitReminders] on subsequent launches.
   Future<bool> rescheduleOnceAfterUpdate(
     SharedPreferences prefs,
     List<Habit> habits, {
-    String migrationKey = 'mizan_notif_reschedule_v3',
+    String migrationKey = 'mizan_notif_reschedule_v4',
     DateTime? now,
   }) async {
     if (prefs.getBool(migrationKey) != true) {
+      for (final oldId in AndroidNotificationScheduler.removedNotificationIds) {
+        await cancelById(oldId);
+      }
       await rescheduleAllHabitReminders(habits, now: now);
       await prefs.setBool(migrationKey, true);
       return true;
@@ -869,46 +887,21 @@ class NotificationService {
     return false;
   }
 
+  /// Notification #10 removed per user confirmation.
   Future<void> showTimerCompleteNotification({
     required String title,
     required String body,
   }) async {
-    if (!_initialized) await init();
-    try {
-      await _scheduler.showImmediate(
-        id: focusEndNotificationId,
-        title: title,
-        body: body,
-        highPriority: true,
-        isFocus: true,
-      );
-    } catch (e) {
-      debugPrint('Timer notification error: $e');
-    }
+    await cancelById(focusEndNotificationId);
   }
 
+  /// Notification #10 removed per user confirmation.
   Future<void> scheduleFocusEndNotification({
     required String title,
     required String body,
     required DateTime scheduledAt,
   }) async {
-    if (!_initialized) await init();
-    try {
-      await _scheduler.cancel(focusEndNotificationId);
-      if (scheduledAt.isAfter(DateTime.now())) {
-        await _scheduler.scheduleZoned(
-          id: focusEndNotificationId,
-          title: title,
-          body: body,
-          scheduledLocal: scheduledAt,
-          payload: jsonEncode({'type': 'focus_end'}),
-          isAlarm: false,
-          isFocus: true,
-        );
-      }
-    } catch (e) {
-      debugPrint('Focus end schedule error: $e');
-    }
+    await cancelById(focusEndNotificationId);
   }
 
   Future<void> cancelFocusEndNotification() async {
@@ -916,22 +909,12 @@ class NotificationService {
     await cancelById(focusEndNotificationId);
   }
 
+  /// Notification #11 removed per user confirmation.
   Future<void> showStayInAppWarningNotification({
     required String title,
     required String body,
   }) async {
-    if (!_initialized) await init();
-    try {
-      await _scheduler.showImmediate(
-        id: focusStayInAppNotificationId,
-        title: title,
-        body: body,
-        highPriority: true,
-        isFocus: true,
-      );
-    } catch (e) {
-      debugPrint('Stay-in-app warning notification error: $e');
-    }
+    await cancelById(focusStayInAppNotificationId);
   }
 
   Future<void> cancelStayInAppWarningNotification() async {

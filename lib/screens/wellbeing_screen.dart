@@ -6,11 +6,13 @@ import '../l10n/app_localizations.dart';
 import '../models/app_limit_rule.dart';
 import '../models/app_usage_info.dart';
 import '../services/permission_service.dart';
+import '../services/website_blocker_helper.dart';
 import '../services/wellbeing_list_helper.dart';
 import '../services/wellbeing_service.dart';
 import '../theme/colors.dart';
 import '../widgets/limit_rule_widgets.dart';
 import 'limit_rule_flow.dart';
+import 'strict_block_screen.dart';
 
 class WellbeingScreen extends StatefulWidget {
   final WellbeingService wellbeingService;
@@ -43,7 +45,10 @@ class _WellbeingScreenState extends State<WellbeingScreen>
 
   int? _selectedBucketIndex;
   String _limitsSearchQuery = '';
-  String _limitsFilter = 'usage'; // 'usage' or 'blocked'
+  final TextEditingController _limitsSearchController = TextEditingController();
+  bool _limitsShowWebsites = false;
+  LimitsSortMode _appsSortMode = LimitsSortMode.byUsage;
+  LimitsSortMode _websitesSortMode = LimitsSortMode.byUsage;
   bool _limitsMultiSelectMode = false;
   final Set<String> _selectedGroupPackages = {};
 
@@ -51,7 +56,12 @@ class _WellbeingScreenState extends State<WellbeingScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
-    _limitsFilter = widget.wellbeingService.loadLimitsFilter();
+    _appsSortMode = LimitsSortMode.fromKey(
+      widget.wellbeingService.loadAppsSortMode(),
+    );
+    _websitesSortMode = LimitsSortMode.fromKey(
+      widget.wellbeingService.loadWebsitesSortMode(),
+    );
     WidgetsBinding.instance.addObserver(this);
     _loadAll();
   }
@@ -59,6 +69,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _limitsSearchController.dispose();
     _tabController.dispose();
     super.dispose();
   }
@@ -2617,22 +2628,177 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     );
   }
 
+  String _limitsSortLabel(LimitsSortMode mode, AppLocalizations l10n) {
+    switch (mode) {
+      case LimitsSortMode.byUsage:
+        return l10n.translate('limits_sort_usage');
+      case LimitsSortMode.blockedFirst:
+        return l10n.translate('limits_sort_blocked');
+      case LimitsSortMode.byName:
+        return l10n.translate('limits_sort_name');
+    }
+  }
+
+  Future<void> _openStrictBlockScreen() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => StrictBlockScreen(
+          wellbeingService: widget.wellbeingService,
+          installedApps: _installedApps,
+        ),
+      ),
+    );
+    if (mounted) {
+      await _loadAll();
+    }
+  }
+
+  Future<void> _openWebsiteRuleFlow(String domain) async {
+    final l10n = AppLocalizations.of(context);
+    if (widget.wellbeingService.isStrictBlockActive()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.translate('strict_block_locked_hint'))),
+      );
+      return;
+    }
+    final key = websiteRuleKey(domain);
+    final webApp = AppUsageInfo(
+      packageName: key,
+      appName: domain,
+      icon: Icons.language_rounded,
+      usedMinutesToday: 0,
+    );
+    final saved = await Navigator.of(context).push<AppLimitRule>(
+      MaterialPageRoute(
+        builder: (_) => LimitRuleFlowScreen(
+          app: webApp,
+          existingRule: _rules[key],
+        ),
+      ),
+    );
+    if (saved != null && mounted) {
+      await widget.wellbeingService.saveLimitRule(saved, appName: domain);
+      _limitsSearchController.clear();
+      setState(() => _limitsSearchQuery = '');
+      await _loadAll();
+    }
+  }
+
+  Widget _buildWebsiteRuleRow(
+    AppLimitRule rule,
+    AppLocalizations l10n,
+    ColorScheme scheme,
+    bool strictLocked,
+  ) {
+    final domain = websiteDomainFromKey(rule.packageName);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final isPaused = rule.isPausedAt(nowMs);
+    final isStrictTarget =
+        widget.wellbeingService.isTargetLockedByStrictBlock(rule.packageName);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 7),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isStrictTarget || !isPaused
+              ? scheme.primary.withValues(alpha: 0.35)
+              : scheme.outline,
+        ),
+      ),
+      child: ListTile(
+        dense: true,
+        onTap: strictLocked ? null : () => _openWebsiteRuleFlow(domain),
+        leading: Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: scheme.primary.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(Icons.language_rounded, color: scheme.primary, size: 20),
+        ),
+        title: Text(
+          domain,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text(
+          (isPaused ? formatRulePauseStatus(rule, l10n, nowMs) : null) ??
+              rule.summaryText(isAr: l10n.locale.languageCode == 'ar'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+        ),
+        trailing: strictLocked
+            ? Icon(Icons.lock_rounded, size: 18, color: scheme.primary)
+            : PopupMenuButton<String>(
+                onSelected: (action) async {
+                  if (action == 'edit') {
+                    await _openWebsiteRuleFlow(domain);
+                  } else if (action == 'delete') {
+                    await widget.wellbeingService.deleteLimitRule(rule.packageName);
+                    await _loadAll();
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'edit',
+                    child: Text(l10n.translate('wellbeing_edit_rule')),
+                  ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Text(
+                      l10n.translate('wellbeing_delete_rule'),
+                      style: TextStyle(color: scheme.error),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
   Widget _buildLimitsTab(AppLocalizations l10n, bool isDark) {
     final isAr = l10n.locale.languageCode == 'ar';
     final scheme = Theme.of(context).colorScheme;
     final usageByPkg = {for (final u in _usageApps) u.packageName: u};
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final hasAnyActiveRules = _rules.values.any((r) => !r.isPausedAt(nowMs));
+    final strictActive = widget.wellbeingService.isStrictBlockActive(nowMs: nowMs);
+    final hasAnyActiveRules =
+        _rules.values.any((r) => !r.isPausedAt(nowMs)) || strictActive;
     final protectionBroken = widget.wellbeingService.isAndroidNative &&
         hasAnyActiveRules &&
-        (!_hasUsagePerm || !_hasAccessibilityPerm);
+        !_hasAccessibilityPerm;
 
     final query = _limitsSearchQuery.trim().toLowerCase();
-    final isBlockedFilter = _limitsFilter == 'blocked';
+    final activeSortMode = _limitsShowWebsites ? _websitesSortMode : _appsSortMode;
 
-    final List<AppUsageInfo> usageSortedApps = sortAppsByUsage(
-      _installedApps,
-      usageByPkg,
+    // App list with selected sort mode + search filter
+    final mergedInstalled = _installedApps.map((a) {
+      final u = usageByPkg[a.packageName];
+      if (u == null) return a;
+      return AppUsageInfo(
+        packageName: a.packageName,
+        appName: a.appName,
+        icon: a.icon,
+        iconBytes: a.iconBytes ?? u.iconBytes,
+        usedMinutesToday: u.usedMinutesToday,
+        usedSecondsToday: u.usedSecondsToday,
+        launchCount: u.launchCount,
+      );
+    }).toList();
+
+    final appRulesOnly = Map<String, AppLimitRule>.fromEntries(
+      _rules.entries.where((e) => !isWebsiteRuleKey(e.key)),
+    );
+
+    final sortedApps = sortAppsByLimitsMode(
+      mergedInstalled,
+      appRulesOnly,
+      _appsSortMode,
     ).where((app) {
       if (query.isEmpty) return true;
       return app.appName.toLowerCase().contains(query) ||
@@ -2641,10 +2807,21 @@ class _WellbeingScreenState extends State<WellbeingScreen>
 
     final blockedPartition = partitionBlockedItems(
       installedApps: _installedApps,
-      rules: _rules,
+      rules: appRulesOnly,
       usageByPkg: usageByPkg,
       searchQuery: _limitsSearchQuery,
     );
+
+    final websiteRules = sortWebsitesByLimitsMode(
+      _rules.values.where((r) => isWebsiteRuleKey(r.packageName)).toList(),
+      _websitesSortMode,
+    ).where((r) {
+      if (query.isEmpty) return true;
+      return websiteDomainFromKey(r.packageName).contains(query);
+    }).toList();
+
+    final parsedWebsiteDomain =
+        _limitsShowWebsites ? extractNormalizedDomain(_limitsSearchQuery) : null;
 
     return PopScope(
       canPop: !_limitsMultiSelectMode,
@@ -2666,6 +2843,37 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                 children: [
                   if (widget.wellbeingService.isAndroidNative)
                     _buildPermissionsCard(l10n, isDark),
+                  if (strictActive)
+                    Container(
+                      key: const Key('strict_block_active_banner'),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: scheme.primary.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.lock_rounded, color: scheme.primary, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              l10n.translate('strict_block_locked_hint'),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (protectionBroken)
                     Container(
                       key: const Key('protection_off_banner'),
@@ -2676,7 +2884,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                       ),
                       decoration: BoxDecoration(
                         color: scheme.errorContainer.withValues(alpha: 0.45),
-                        borderRadius: BorderRadius.circular(24),
+                        borderRadius: BorderRadius.circular(18),
                       ),
                       child: Row(
                         children: [
@@ -2684,13 +2892,9 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              !_hasUsagePerm
-                                  ? (isAr
-                                      ? 'الحماية متوقفة: صلاحية الوصول للاستخدام مطلوبة.'
-                                      : 'Protection is off: Usage Access is required.')
-                                  : (isAr
-                                      ? 'خدمة الوصول معطلة — قد يتأخر الحظر ثانية واحدة.'
-                                      : 'Accessibility is off — blocking uses ~500ms polling.'),
+                              isAr
+                                  ? 'خدمة الوصول مطلوبة لتشغيل حظر التطبيقات والمواقع بدون إشعار مستمر.'
+                                  : 'Accessibility is required to run app & website blocking.',
                               style: const TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
@@ -2701,107 +2905,278 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                             style: FilledButton.styleFrom(
                               shape: const StadiumBorder(),
                             ),
-                            onPressed: () {
-                              if (!_hasUsagePerm) {
-                                widget.wellbeingService.requestUsagePermission();
-                              } else {
-                                _showAccessibilityExplanationSheet();
-                              }
-                            },
+                            onPressed: _showAccessibilityExplanationSheet,
                             child: Text(isAr ? 'إصلاح' : 'Fix'),
                           ),
                         ],
                       ),
                     ),
-                  TextField(
-                    decoration: InputDecoration(
-                      hintText: l10n.translate('wellbeing_search_hint'),
-                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                      isDense: true,
-                      filled: true,
-                      fillColor: scheme.surfaceContainerHighest
-                          .withValues(alpha: 0.45),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(26),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                    onChanged: (v) => setState(() => _limitsSearchQuery = v),
-                  ),
-                  const SizedBox(height: 10),
+
+                  // Top Row: (a) Apps | Websites selector + (c) Strict Block button
                   Row(
                     children: [
-                      ChoiceChip(
-                        key: const Key('wellbeing_filter_usage_chip'),
-                        label: Text(l10n.translate('wellbeing_filter_usage')),
-                        selected: !isBlockedFilter,
-                        onSelected: (_) {
-                          setState(() => _limitsFilter = 'usage');
-                          widget.wellbeingService.saveLimitsFilter('usage');
-                        },
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainer,
+                            borderRadius: BorderRadius.circular(13),
+                            border: Border.all(color: scheme.outline),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: InkWell(
+                                  key: const Key('limits_selector_apps'),
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () =>
+                                      setState(() => _limitsShowWebsites = false),
+                                  child: Container(
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: !_limitsShowWebsites
+                                          ? scheme.primary
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Text(
+                                      l10n.translate('limits_apps'),
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: !_limitsShowWebsites
+                                            ? scheme.onPrimary
+                                            : scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: InkWell(
+                                  key: const Key('limits_selector_websites'),
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () =>
+                                      setState(() => _limitsShowWebsites = true),
+                                  child: Container(
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: _limitsShowWebsites
+                                          ? scheme.primary
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Text(
+                                      l10n.translate('limits_websites'),
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: _limitsShowWebsites
+                                            ? scheme.onPrimary
+                                            : scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                       const SizedBox(width: 8),
-                      ChoiceChip(
-                        key: const Key('wellbeing_filter_blocked_chip'),
-                        label: Text(l10n.translate('wellbeing_filter_blocked')),
-                        selected: isBlockedFilter,
-                        onSelected: (_) {
-                          setState(() => _limitsFilter = 'blocked');
-                          widget.wellbeingService.saveLimitsFilter('blocked');
-                        },
+                      FilledButton.tonalIcon(
+                        key: const Key('limits_strict_block_btn'),
+                        onPressed: _openStrictBlockScreen,
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 11,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                        ),
+                        icon: Icon(
+                          strictActive
+                              ? Icons.lock_clock_rounded
+                              : Icons.lock_outline_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          l10n.translate('strict_block_title'),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
-                      const Spacer(),
-                      if (_limitsMultiSelectMode)
-                        TextButton.icon(
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+
+                  // Second Row: Stay Focused style Search field + (b) Sort dropdown (up/down chevron)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 42,
+                          child: TextField(
+                            key: const Key('limits_search_field'),
+                            controller: _limitsSearchController,
+                            style: const TextStyle(fontSize: 13),
+                            decoration: InputDecoration(
+                              hintText: _limitsShowWebsites
+                                  ? l10n.translate('limits_search_websites')
+                                  : l10n.translate('limits_search_apps'),
+                              prefixIcon:
+                                  const Icon(Icons.search_rounded, size: 19),
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 0,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(13),
+                                borderSide: BorderSide(color: scheme.outline),
+                              ),
+                            ),
+                            onChanged: (v) =>
+                                setState(() => _limitsSearchQuery = v),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      PopupMenuButton<LimitsSortMode>(
+                        key: const Key('limits_sort_dropdown'),
+                        onSelected: (mode) {
+                          setState(() {
+                            if (_limitsShowWebsites) {
+                              _websitesSortMode = mode;
+                            } else {
+                              _appsSortMode = mode;
+                            }
+                          });
+                          if (_limitsShowWebsites) {
+                            widget.wellbeingService.saveWebsitesSortMode(mode.name);
+                          } else {
+                            widget.wellbeingService.saveAppsSortMode(mode.name);
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: LimitsSortMode.byUsage,
+                            child: Text(l10n.translate('limits_sort_usage')),
+                          ),
+                          PopupMenuItem(
+                            value: LimitsSortMode.blockedFirst,
+                            child: Text(l10n.translate('limits_sort_blocked')),
+                          ),
+                          PopupMenuItem(
+                            value: LimitsSortMode.byName,
+                            child: Text(l10n.translate('limits_sort_name')),
+                          ),
+                        ],
+                        child: Container(
+                          height: 42,
+                          padding: const EdgeInsets.symmetric(horizontal: 11),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainer,
+                            borderRadius: BorderRadius.circular(13),
+                            border: Border.all(color: scheme.outline),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _limitsSortLabel(activeSortMode, l10n),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              const Icon(Icons.unfold_more_rounded, size: 17),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  if (_limitsShowWebsites && parsedWebsiteDomain != null) ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        key: const Key('website_add_url_btn'),
+                        onPressed: () =>
+                            _openWebsiteRuleFlow(parsedWebsiteDomain),
+                        icon: const Icon(Icons.add_link_rounded, size: 18),
+                        label: Text(
+                          '${l10n.translate('website_add_btn')}: $parsedWebsiteDomain',
+                        ),
+                      ),
+                    ),
+                  ],
+
+                  if (_limitsMultiSelectMode) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            key: const Key('limits_multi_apply_btn'),
+                            style: FilledButton.styleFrom(
+                              shape: const StadiumBorder(),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                            ),
+                            icon: const Icon(Icons.layers_rounded, size: 18),
+                            label: Text(
+                              l10n.translate(
+                                'limit_multi_apply',
+                                params: {
+                                  'count': '${_selectedGroupPackages.length}'
+                                },
+                              ),
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            onPressed: _selectedGroupPackages.isEmpty
+                                ? null
+                                : _openGroupRuleFlow,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        TextButton(
                           key: const Key('limits_multi_cancel_btn'),
-                          icon: const Icon(Icons.close_rounded, size: 16),
-                          label: Text(l10n.translate('limit_multi_cancel')),
                           onPressed: () {
                             setState(() {
                               _limitsMultiSelectMode = false;
                               _selectedGroupPackages.clear();
                             });
                           },
+                          child: Text(l10n.translate('limit_multi_cancel')),
                         ),
-                    ],
-                  ),
-                  if (_limitsMultiSelectMode) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        key: const Key('limits_multi_apply_btn'),
-                        style: FilledButton.styleFrom(
-                          shape: const StadiumBorder(),
-                          padding: const EdgeInsets.symmetric(vertical: 11),
-                        ),
-                        icon: const Icon(Icons.layers_rounded, size: 18),
-                        label: Text(
-                          l10n.translate(
-                            'limit_multi_apply',
-                            params: {'count': '${_selectedGroupPackages.length}'},
-                          ),
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        onPressed: _selectedGroupPackages.isEmpty
-                            ? null
-                            : _openGroupRuleFlow,
-                      ),
+                      ],
                     ),
                   ],
                 ],
               ),
             ),
           ),
-          if (isBlockedFilter) ...[
-            if (blockedPartition.groups.isEmpty &&
-                blockedPartition.individualApps.isEmpty)
+          if (_limitsShowWebsites) ...[
+            if (websiteRules.isEmpty)
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 28, 16, 28),
                 sliver: SliverToBoxAdapter(
                   child: Center(
                     child: Text(
-                      l10n.translate('wellbeing_no_blocked_apps'),
+                      l10n.translate('website_empty_hint'),
+                      textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 13.5,
                         color: scheme.onSurfaceVariant,
@@ -2810,47 +3185,47 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                   ),
                 ),
               )
-            else ...[
-              if (blockedPartition.groups.isNotEmpty)
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  sliver: SliverList.builder(
-                    itemCount: blockedPartition.groups.length,
-                    itemBuilder: (context, index) => _buildGroupCard(
-                      blockedPartition.groups[index],
-                      usageByPkg,
-                      l10n,
-                      isDark,
-                    ),
+            else
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverList.builder(
+                  itemCount: websiteRules.length,
+                  itemBuilder: (context, index) => _buildWebsiteRuleRow(
+                    websiteRules[index],
+                    l10n,
+                    scheme,
+                    strictActive,
                   ),
                 ),
-              if (blockedPartition.individualApps.isNotEmpty)
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  sliver: SliverList.builder(
-                    itemCount: blockedPartition.individualApps.length,
-                    itemBuilder: (context, index) => _buildAppLimitRow(
-                      blockedPartition.individualApps[index],
-                      usageByPkg,
-                      l10n,
-                      isDark,
-                    ),
+              ),
+          ] else ...[
+            if (_appsSortMode == LimitsSortMode.blockedFirst &&
+                blockedPartition.groups.isNotEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverList.builder(
+                  itemCount: blockedPartition.groups.length,
+                  itemBuilder: (context, index) => _buildGroupCard(
+                    blockedPartition.groups[index],
+                    usageByPkg,
+                    l10n,
+                    isDark,
                   ),
                 ),
-            ],
-          ] else
+              ),
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               sliver: SliverList.builder(
-                itemCount: usageSortedApps.length,
+                itemCount: sortedApps.length,
                 itemBuilder: (context, index) => _buildAppLimitRow(
-                  usageSortedApps[index],
+                  sortedApps[index],
                   usageByPkg,
                   l10n,
                   isDark,
                 ),
               ),
             ),
+          ],
           const SliverPadding(padding: EdgeInsets.only(bottom: 108)),
         ],
       ),

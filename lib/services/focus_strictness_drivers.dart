@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:sensors_plus/sensors_plus.dart';
-import 'package:vibration/vibration.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'sound/sound_service.dart';
 
@@ -58,19 +57,7 @@ abstract class HapticBeepDriver {
 class PlatformHapticBeepDriver implements HapticBeepDriver {
   @override
   Future<void> vibrateWarning() async {
-    if (kIsWeb) return;
-    if (defaultTargetPlatform != TargetPlatform.android &&
-        defaultTargetPlatform != TargetPlatform.iOS) {
-      return;
-    }
-    try {
-      final hasVibrator = await Vibration.hasVibrator();
-      if (hasVibrator == true) {
-        await Vibration.vibrate(duration: 280);
-      }
-    } catch (e) {
-      debugPrint('Vibration error: $e');
-    }
+    // Vibration intentionally removed app-wide.
   }
 
   @override

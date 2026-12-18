@@ -702,7 +702,10 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
         !isFailed &&
         _settings.ambientSoundId != FocusAmbientCatalog.noneId;
     if (shouldPlay) {
-      FocusAmbientPlayer.instance.playLoop(_settings.ambientSoundId);
+      FocusAmbientPlayer.instance.playLoop(
+        _settings.ambientSoundId,
+        volume: _settings.ambientVolume,
+      );
     } else {
       FocusAmbientPlayer.instance.stopLoop();
     }

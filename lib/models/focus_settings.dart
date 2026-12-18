@@ -21,6 +21,7 @@ class FocusSettings {
   final FocusStrictMode strictMode;
   final bool keepScreenOnInFlexible;
   final String ambientSoundId;
+  final double ambientVolume;
 
   const FocusSettings({
     this.focusMin = 25,
@@ -32,7 +33,26 @@ class FocusSettings {
     this.strictMode = FocusStrictMode.flexible,
     this.keepScreenOnInFlexible = true,
     this.ambientSoundId = 'none',
+    this.ambientVolume = 0.7,
   });
+
+  static String migrateSoundId(String? raw) {
+    switch (raw) {
+      case 'rain':
+      case 'fire':
+      case 'forest':
+      case 'waves':
+      case 'wind':
+      case 'none':
+        return raw!;
+      case 'fireplace':
+        return 'fire';
+      case 'ocean':
+        return 'waves';
+      default:
+        return 'none';
+    }
+  }
 
   FocusSettings copyWith({
     int? focusMin,
@@ -44,6 +64,7 @@ class FocusSettings {
     FocusStrictMode? strictMode,
     bool? keepScreenOnInFlexible,
     String? ambientSoundId,
+    double? ambientVolume,
   }) {
     return FocusSettings(
       focusMin: focusMin ?? this.focusMin,
@@ -56,7 +77,10 @@ class FocusSettings {
       strictMode: strictMode ?? this.strictMode,
       keepScreenOnInFlexible:
           keepScreenOnInFlexible ?? this.keepScreenOnInFlexible,
-      ambientSoundId: ambientSoundId ?? this.ambientSoundId,
+      ambientSoundId: ambientSoundId != null
+          ? migrateSoundId(ambientSoundId)
+          : this.ambientSoundId,
+      ambientVolume: (ambientVolume ?? this.ambientVolume).clamp(0.0, 1.0),
     );
   }
 
@@ -70,6 +94,7 @@ class FocusSettings {
         'strictMode': strictMode.name,
         'keepScreenOnInFlexible': keepScreenOnInFlexible,
         'ambientSoundId': ambientSoundId,
+        'ambientVolume': ambientVolume,
       };
 
   factory FocusSettings.fromJson(Map<String, dynamic> json) => FocusSettings(
@@ -82,6 +107,8 @@ class FocusSettings {
         soundsEnabled: json['soundsEnabled'] as bool? ?? true,
         strictMode: FocusStrictMode.fromKey(json['strictMode'] as String?),
         keepScreenOnInFlexible: json['keepScreenOnInFlexible'] as bool? ?? true,
-        ambientSoundId: json['ambientSoundId'] as String? ?? 'none',
+        ambientSoundId: migrateSoundId(json['ambientSoundId'] as String?),
+        ambientVolume:
+            ((json['ambientVolume'] as num?)?.toDouble() ?? 0.7).clamp(0.0, 1.0),
       );
 }
