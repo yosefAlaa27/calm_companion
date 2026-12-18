@@ -55,15 +55,21 @@ class RuleSectionCard extends StatelessWidget {
   }
 }
 
-/// Seven circular weekday toggles (M T W T F S S), multi-select.
+/// Seven equal-size circular weekday toggles, multi-select, respecting [startOfWeek].
 class RuleWeekdaySelector extends StatelessWidget {
   final Set<int> activeDays;
   final ValueChanged<Set<int>> onChanged;
+  final int startOfWeek;
+  final bool allowEmpty;
+  final bool showCardWrapper;
 
   const RuleWeekdaySelector({
     super.key,
     required this.activeDays,
     required this.onChanged,
+    this.startOfWeek = DateTime.monday,
+    this.allowEmpty = false,
+    this.showCardWrapper = true,
   });
 
   @override
@@ -71,53 +77,60 @@ class RuleWeekdaySelector extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final isAr = Localizations.localeOf(context).languageCode == 'ar';
     final scheme = Theme.of(context).colorScheme;
-    final labels = isAr
-        ? const ['ن', 'ث', 'ر', 'خ', 'ج', 'س', 'ح']
-        : const ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+    final labelMap = isAr
+        ? const {1: 'ن', 2: 'ث', 3: 'ر', 4: 'خ', 5: 'ج', 6: 'س', 7: 'ح'}
+        : const {1: 'M', 2: 'T', 3: 'W', 4: 'T', 5: 'F', 6: 'S', 7: 'S'};
+    final start = startOfWeek.clamp(1, 7);
+    final daysOrder = List<int>.generate(7, (i) => ((start - 1 + i) % 7) + 1);
+
+    final row = Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: daysOrder.map((weekday) {
+        final selected = activeDays.contains(weekday);
+        return InkWell(
+          key: Key('rule_weekday_$weekday'),
+          customBorder: const CircleBorder(),
+          onTap: () {
+            final next = Set<int>.from(activeDays);
+            if (selected) {
+              if (allowEmpty || next.length > 1) {
+                next.remove(weekday);
+              }
+            } else {
+              next.add(weekday);
+            }
+            onChanged(next);
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            width: 38,
+            height: 38,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: selected
+                  ? scheme.primary
+                  : scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+            ),
+            child: Text(
+              labelMap[weekday]!,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        );
+      }).toList(),
+    );
+
+    if (!showCardWrapper) return row;
 
     return RuleSectionCard(
       title: l10n.translate('limit_section_on_days'),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: List.generate(7, (i) {
-          final weekday = i + 1;
-          final selected = activeDays.contains(weekday);
-          return InkWell(
-            key: Key('rule_weekday_$weekday'),
-            customBorder: const CircleBorder(),
-            onTap: () {
-              final next = Set<int>.from(activeDays);
-              if (selected && next.length > 1) {
-                next.remove(weekday);
-              } else {
-                next.add(weekday);
-              }
-              onChanged(next);
-            },
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              width: 38,
-              height: 38,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: selected
-                    ? scheme.primary
-                    : scheme.surfaceContainerHighest.withValues(alpha: 0.7),
-              ),
-              child: Text(
-                labels[i],
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
-                  color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          );
-        }),
-      ),
+      child: row,
     );
   }
 }

@@ -21,6 +21,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
             // Strict Block endTimestampMs & rules are persisted in SharedPreferences and automatically
             // enforced by MizanAccessibilityService as soon as Android reconnects the Accessibility service.
             HabitAlarmManager.rescheduleAll(context)
+            WakeAlarmManager.rescheduleAll(context)
         }
     }
 }

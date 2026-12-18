@@ -21,8 +21,8 @@ AppUsageInfo _mockApp(String pkg, String name, {int mins = 0}) => AppUsageInfo(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Part A - Global immediate completed-to-bottom habit ordering', () {
-    test('Completed habits always move to bottom globally regardless of legacy completedDisplayMode', () {
+  group('Part A - Completed Habits Display ordering (Move to Bottom vs Keep in Place)', () {
+    test('Move to Bottom moves completed habits down; Keep in Place preserves order', () {
       final date = DateTime(2026, 12, 18);
       final h1 = Habit(
         id: 'h1',
@@ -33,18 +33,27 @@ void main() {
       final h2 = Habit(id: 'h2', title: 'Second', periods: [HabitPeriod.morning]);
       final h3 = Habit(id: 'h3', title: 'Third', periods: [HabitPeriod.evening]);
 
-      final ordered = orderHabitsForDate(
+      final movedToBottom = orderHabitsForDate(
         [h1, h2, h3],
         date: date,
         startOfWeek: DateTime.saturday,
         sortMode: 'custom',
         customOrder: ['h1', 'h2', 'h3'],
-        completedDisplayMode: 'inline', // legacy setting must be ignored
+        completedDisplayMode: 'bottom',
       );
+      expect(movedToBottom.map((h) => h.id).toList(), ['h2', 'h3', 'h1']);
 
-      expect(ordered.map((h) => h.id).toList(), ['h2', 'h3', 'h1']);
+      final keptInPlace = orderHabitsForDate(
+        [h1, h2, h3],
+        date: date,
+        startOfWeek: DateTime.saturday,
+        sortMode: 'custom',
+        customOrder: ['h1', 'h2', 'h3'],
+        completedDisplayMode: 'inline',
+      );
+      expect(keptInPlace.map((h) => h.id).toList(), ['h1', 'h2', 'h3']);
 
-      // Filtered category (morning): completed morning habit moves to bottom of morning list.
+      // Filtered category (morning): completed morning habit moves to bottom when mode is bottom.
       final morningOnly = orderHabitsForDate(
         [h1, h2, h3],
         date: date,
@@ -52,16 +61,21 @@ void main() {
         sortMode: 'custom',
         customOrder: ['h1', 'h2', 'h3'],
         periodFilter: HabitPeriod.morning,
+        completedDisplayMode: 'bottom',
       );
       expect(morningOnly.map((h) => h.id).toList(), ['h2', 'h1']);
     });
 
-    test('StorageService safely migrates legacy completedHabitsDisplayMode to bottom', () async {
-      SharedPreferences.setMockInitialValues({
-        'guest_completed_habits_display': 'inline',
-      });
+    test('StorageService persists bottom and inline completedHabitsDisplayMode', () async {
+      SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
       final storage = StorageService(prefs);
+      expect(storage.loadCompletedHabitsDisplayMode(), 'bottom');
+
+      await storage.saveCompletedHabitsDisplayMode('inline');
+      expect(storage.loadCompletedHabitsDisplayMode(), 'inline');
+
+      await storage.saveCompletedHabitsDisplayMode('bottom');
       expect(storage.loadCompletedHabitsDisplayMode(), 'bottom');
     });
   });

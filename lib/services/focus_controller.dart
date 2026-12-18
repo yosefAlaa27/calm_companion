@@ -664,7 +664,6 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   void _enterFaceDownWarning() {
     _faceDownState = FaceDownState.warning;
     _warningRemainingSec = 5;
-    _hapticBeep.vibrateWarning();
     _hapticBeep.playWarningBeep();
     notifyListeners();
 
@@ -679,7 +678,6 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
         _warningTimer?.cancel();
         _resetDueToInterruption(reason: 'lifted');
       } else {
-        _hapticBeep.vibrateWarning();
         _hapticBeep.playWarningBeep();
         notifyListeners();
       }

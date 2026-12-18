@@ -8,10 +8,12 @@ import '../models/focus_category.dart';
 import '../models/focus_session.dart';
 import '../models/focus_settings.dart';
 import '../models/habit.dart';
+import '../models/wake_alarm.dart';
 import '../theme/app_icon_catalog.dart';
 import '../theme/tokens.dart';
 import 'habit_ordering.dart';
 import 'notification_service.dart';
+import 'wake_alarm_service.dart';
 
 typedef HabitReminderScheduler = Future<void> Function(Habit habit);
 typedef HabitReminderCanceller = Future<void> Function(String habitId);
@@ -40,6 +42,8 @@ class StorageService extends ChangeNotifier {
   static const String _keyFocusSessions = 'mizan_focus_sessions_v2';
   static const String _keyFocusRunningState = 'mizan_focus_running_state_v1';
   static const String _keyFocusInterruptions = 'mizan_focus_interruptions_v1';
+  static const String _keyFocusSubTab = 'mizan_focus_subtab_v1';
+  static const String _keyWakeAlarms = 'mizan_wake_alarms_v1';
 
   static const String keyActivePrefix = 'active_prefix';
   static const String _keySnoozeMinutes = 'mizan_snooze_minutes';
@@ -129,8 +133,10 @@ class StorageService extends ChangeNotifier {
   bool hasGuestData() {
     final guestHabits = _prefs.getString('guest_$_keyHabits');
     final guestSessions = _prefs.getString('guest_$_keyFocusSessions');
+    final guestAlarms = _prefs.getString('guest_$_keyWakeAlarms');
     return (guestHabits != null && guestHabits.isNotEmpty) ||
-        (guestSessions != null && guestSessions.isNotEmpty);
+        (guestSessions != null && guestSessions.isNotEmpty) ||
+        (guestAlarms != null && guestAlarms.isNotEmpty);
   }
 
   Future<void> migrateGuestDataToUser(String uid) async {
@@ -149,6 +155,8 @@ class StorageService extends ChangeNotifier {
       _keyFocusCategories,
       _keyFocusSessions,
       _keyFocusInterruptions,
+      _keyFocusSubTab,
+      _keyWakeAlarms,
       _keyQuotesEnabled,
       _keyCustomQuote,
       _keyCustomQuoteOnly,
@@ -464,12 +472,15 @@ class StorageService extends ChangeNotifier {
     _notifyAndSync();
   }
 
-  /// Safe migration: completed habits always move immediately to the bottom
-  /// globally, regardless of any legacy saved value ('inline', 'custom', 'hide').
-  String loadCompletedHabitsDisplayMode() => 'bottom';
+  /// Returns `'inline'` (Keep in Place) or `'bottom'` (Move to Bottom, default).
+  String loadCompletedHabitsDisplayMode() {
+    final val = _prefs.getString(_k(_keyCompletedDisplayMode));
+    return val == 'inline' ? 'inline' : 'bottom';
+  }
 
   Future<void> saveCompletedHabitsDisplayMode(String mode) async {
-    await _prefs.setString(_k(_keyCompletedDisplayMode), 'bottom');
+    final normalized = mode == 'inline' ? 'inline' : 'bottom';
+    await _prefs.setString(_k(_keyCompletedDisplayMode), normalized);
     _notifyAndSync();
     await syncHomeWidget();
   }
@@ -656,6 +667,86 @@ class StorageService extends ChangeNotifier {
       'timestampMs': DateTime.now().millisecondsSinceEpoch,
     });
     await saveAllFocusInterruptions(list);
+  }
+
+  // --- Focus Sub-Tab & Standalone Wake-Up Alarms ---
+
+  /// Returns `'alarms'` or `'timer'` (default `'timer'`), scoped per user.
+  String loadFocusSubTab() {
+    final v = _prefs.getString(_k(_keyFocusSubTab));
+    return v == 'alarms' ? 'alarms' : 'timer';
+  }
+
+  Future<void> saveFocusSubTab(String tab) async {
+    final normalized = tab == 'alarms' ? 'alarms' : 'timer';
+    await _prefs.setString(_k(_keyFocusSubTab), normalized);
+  }
+
+  List<WakeAlarm> loadWakeAlarms() {
+    final raw = _prefs.getString(_k(_keyWakeAlarms));
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      final alarms = list
+          .whereType<Map<String, dynamic>>()
+          .map(WakeAlarm.fromJson)
+          .toList();
+      alarms.sort((a, b) {
+        final cmpH = a.hour.compareTo(b.hour);
+        if (cmpH != 0) return cmpH;
+        final cmpM = a.minute.compareTo(b.minute);
+        if (cmpM != 0) return cmpM;
+        return a.createdAtMs.compareTo(b.createdAtMs);
+      });
+      return alarms;
+    } catch (e) {
+      debugPrint('Error parsing wake alarms: $e');
+      return [];
+    }
+  }
+
+  Future<void> saveAllWakeAlarms(List<WakeAlarm> alarms) async {
+    final rawList = alarms.map((a) => a.toJson()).toList();
+    await _prefs.setString(_k(_keyWakeAlarms), jsonEncode(rawList));
+    _notifyAndSync();
+  }
+
+  Future<void> saveWakeAlarm(WakeAlarm alarm) async {
+    final list = loadWakeAlarms();
+    final idx = list.indexWhere((a) => a.id == alarm.id);
+    if (idx >= 0) {
+      list[idx] = alarm;
+    } else {
+      list.add(alarm);
+    }
+    await saveAllWakeAlarms(list);
+    await WakeAlarmService.instance.scheduleAlarm(alarm);
+  }
+
+  Future<void> deleteWakeAlarm(String id) async {
+    final list = loadWakeAlarms();
+    list.removeWhere((a) => a.id == id);
+    await saveAllWakeAlarms(list);
+    await WakeAlarmService.instance.cancelAlarm(id);
+  }
+
+  Future<void> applyFiredOneShotWakeAlarms() async {
+    final firedIds =
+        await WakeAlarmService.instance.consumeFiredOneShotAlarmIds();
+    if (firedIds.isEmpty) return;
+    final list = loadWakeAlarms();
+    bool changed = false;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (int i = 0; i < list.length; i++) {
+      final a = list[i];
+      if (firedIds.contains(a.id) && a.isOneShot && a.enabled) {
+        list[i] = a.copyWith(enabled: false, updatedAtMs: nowMs);
+        changed = true;
+      }
+    }
+    if (changed) {
+      await saveAllWakeAlarms(list);
+    }
   }
 
   // --- Theme Mode & Locale (Global) ---

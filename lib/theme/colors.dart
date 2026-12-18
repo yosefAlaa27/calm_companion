@@ -45,6 +45,23 @@ class MizanColors {
   static const Color webOuterBackdropLight = Color(0xFFE5E8EE);
   static const Color webOuterBackdropDark = Color(0xFF090C10);
 
+  // Alarm & Mission Vibrant Accents (Dark + Light contrast-safe variants)
+  static const Color alarmBgPureDark = Color(0xFF090B10);
+  static const Color alarmCyanAccent = Color(0xFF06B6D4);
+  static const Color alarmCyanLight = Color(0xFF0E7490);
+  static const Color alarmTealAccent = Color(0xFF2DD4BF);
+  static const Color alarmTealLight = Color(0xFF0F766E);
+  static const Color alarmAmberAccent = Color(0xFFFBBF24);
+  static const Color alarmAmberLight = Color(0xFFB45309);
+  static const Color alarmIndigoAccent = Color(0xFF818CF8);
+  static const Color alarmIndigoLight = Color(0xFF4338CA);
+  static const Color alarmMathBoxFill = Color(0xFF102033);
+  static const Color alarmMathBoxBorder = Color(0xFF3B82F6);
+  static const Color alarmKeypadButton = Color(0xFF2E323A);
+  static const Color alarmKeypadBackspace = Color(0xFF424752);
+  static const Color alarmSubmitAccent = Color(0xFF0EA5E9);
+  static const Color alarmErrorSoft = Color(0xFFF87171);
+
   // Compatibility Aliases
   static const Color desertSandBg = lightBg;
   static const Color desertSandSurface = lightSurface;

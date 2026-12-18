@@ -16,7 +16,7 @@ import '../services/wellbeing_service.dart';
 import '../theme/tokens.dart';
 import '../widgets/animated_nav_icons.dart';
 import '../widgets/phone_frame.dart';
-import 'focus_timer_screen.dart';
+import 'focus_hub_screen.dart';
 import 'habit_form_screen.dart';
 import 'habit_full_screen_alert.dart';
 import 'home_screen.dart';
@@ -110,6 +110,8 @@ class _MainNavigationShellState extends State<MainNavigationShell>
       );
     });
     widget.storageService.applyPendingAlarmActions().then((_) {
+      return widget.storageService.applyFiredOneShotWakeAlarms();
+    }).then((_) {
       return widget.storageService.applyPendingWidgetToggles();
     }).then((_) {
       widget.storageService.syncHomeWidget();
@@ -178,6 +180,7 @@ class _MainNavigationShellState extends State<MainNavigationShell>
   Future<void> _syncAfterBackgroundResume() async {
     await widget.storageService.reloadFromPrefs();
     await widget.storageService.applyPendingAlarmActions();
+    await widget.storageService.applyFiredOneShotWakeAlarms();
     await widget.storageService.applyPendingWidgetToggles();
     await widget.storageService.syncHomeWidget();
     final habits = widget.storageService.loadHabits();
@@ -254,7 +257,7 @@ class _MainNavigationShellState extends State<MainNavigationShell>
         focusController: widget.focusController,
         onJumpToFocus: () => _onTabTapped(1),
       ),
-      FocusTimerScreen(
+      FocusHubScreen(
         storageService: widget.storageService,
         focusController: widget.focusController,
       ),
