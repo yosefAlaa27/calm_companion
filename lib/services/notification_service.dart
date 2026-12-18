@@ -156,6 +156,7 @@ class AndroidNotificationScheduler implements NotificationScheduler {
     'mizan_wellbeing_bg_silent',
     'mizan_wellbeing_warn',
     'mizan_wellbeing_session',
+    'mizan_wake_alarms_v1',
   ];
 
   /// Notification IDs that belonged to removed notifications (#1-#4, #8-#11).

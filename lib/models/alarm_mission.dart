@@ -3,26 +3,48 @@ import 'package:flutter/material.dart';
 
 enum AlarmMissionGroup { main, wakeYourBody }
 
+enum MathDifficulty {
+  easy,
+  normal,
+  hard;
+
+  static MathDifficulty fromString(String? raw) {
+    return switch (raw) {
+      'easy' => MathDifficulty.easy,
+      'hard' => MathDifficulty.hard,
+      _ => MathDifficulty.normal,
+    };
+  }
+
+  String get l10nKey => switch (this) {
+        MathDifficulty.easy => 'mission_math_easy',
+        MathDifficulty.normal => 'mission_math_normal',
+        MathDifficulty.hard => 'mission_math_hard',
+      };
+
+  String get exampleEquation => switch (this) {
+        MathDifficulty.easy => '5+7=',
+        MathDifficulty.normal => '24+35=',
+        MathDifficulty.hard => '142+253=',
+      };
+}
+
 enum AlarmMissionType {
   // Group A — Main Missions (soft teal/cyan tiles)
   findColorTiles,
   typing,
   math,
   // Group B — Wake your body (soft purple tiles)
-  step,
   qrBarcode,
-  shake,
-  squat;
+  shake;
 
   AlarmMissionGroup get group => switch (this) {
         AlarmMissionType.findColorTiles ||
         AlarmMissionType.typing ||
         AlarmMissionType.math =>
           AlarmMissionGroup.main,
-        AlarmMissionType.step ||
         AlarmMissionType.qrBarcode ||
-        AlarmMissionType.shake ||
-        AlarmMissionType.squat =>
+        AlarmMissionType.shake =>
           AlarmMissionGroup.wakeYourBody,
       };
 
@@ -30,43 +52,39 @@ enum AlarmMissionType {
         AlarmMissionType.findColorTiles => Icons.grid_view_rounded,
         AlarmMissionType.typing => Icons.keyboard_alt_outlined,
         AlarmMissionType.math => Icons.calculate_outlined,
-        AlarmMissionType.step => Icons.directions_walk_rounded,
         AlarmMissionType.qrBarcode => Icons.qr_code_scanner_rounded,
         AlarmMissionType.shake => Icons.screen_rotation_rounded,
-        AlarmMissionType.squat => Icons.fitness_center_rounded,
       };
 
   Color get tileColor => switch (this) {
         AlarmMissionType.findColorTiles => const Color(0xFF2DD4BF),
         AlarmMissionType.typing => const Color(0xFF38BDF8),
         AlarmMissionType.math => const Color(0xFF22D3EE),
-        AlarmMissionType.step => const Color(0xFFA78BFA),
         AlarmMissionType.qrBarcode => const Color(0xFF818CF8),
         AlarmMissionType.shake => const Color(0xFFC084FC),
-        AlarmMissionType.squat => const Color(0xFFE879F9),
       };
 
   String get l10nKey => switch (this) {
         AlarmMissionType.findColorTiles => 'mission_find_color_tiles',
         AlarmMissionType.typing => 'mission_typing',
         AlarmMissionType.math => 'mission_math',
-        AlarmMissionType.step => 'mission_step',
         AlarmMissionType.qrBarcode => 'mission_qr_barcode',
         AlarmMissionType.shake => 'mission_shake',
-        AlarmMissionType.squat => 'mission_squat',
       };
 
-  static AlarmMissionType fromString(String? raw) {
+  static AlarmMissionType? tryFromString(String? raw) {
     return switch (raw) {
       'findColorTiles' => AlarmMissionType.findColorTiles,
       'typing' => AlarmMissionType.typing,
       'math' => AlarmMissionType.math,
-      'step' => AlarmMissionType.step,
       'qrBarcode' => AlarmMissionType.qrBarcode,
       'shake' => AlarmMissionType.shake,
-      'squat' => AlarmMissionType.squat,
-      _ => AlarmMissionType.math,
+      _ => null,
     };
+  }
+
+  static AlarmMissionType fromString(String? raw) {
+    return tryFromString(raw) ?? AlarmMissionType.math;
   }
 }
 
@@ -81,16 +99,19 @@ class AlarmMission {
   /// For `typing`: user's own custom exact word or phrase (NO default presets).
   final String targetPhrase;
 
-  /// For `math`: strictly 2 two-digit addition/subtraction problems.
+  /// For `math`: strictly 2 addition-only problems.
   final int problemCount;
 
-  /// For `step`, `shake`, `squat`: target motion count.
+  /// For `math`: Easy (1-digit), Normal (2-digit), Hard (3-digit).
+  final MathDifficulty mathDifficulty;
+
+  /// For `shake`: target shake count.
   final int targetCount;
 
   /// For `shake`: `'low' | 'medium' | 'high'`.
   final String sensitivity;
 
-  /// For `qrBarcode`: exact saved QR/barcode decoded value.
+  /// For `qrBarcode`: exact saved QR/barcode decoded value (stored locally only).
   final String targetLabel;
 
   const AlarmMission({
@@ -98,7 +119,8 @@ class AlarmMission {
     this.rounds = 3,
     this.targetPhrase = '',
     this.problemCount = 2,
-    this.targetCount = 20,
+    this.mathDifficulty = MathDifficulty.normal,
+    this.targetCount = 25,
     this.sensitivity = 'medium',
     this.targetLabel = '',
   });
@@ -111,10 +133,11 @@ class AlarmMission {
           type: AlarmMissionType.typing,
           targetPhrase: '', // No preset/default phrases
         ),
-      AlarmMissionType.math =>
-        const AlarmMission(type: AlarmMissionType.math, problemCount: 2),
-      AlarmMissionType.step =>
-        const AlarmMission(type: AlarmMissionType.step, targetCount: 20),
+      AlarmMissionType.math => const AlarmMission(
+          type: AlarmMissionType.math,
+          problemCount: 2,
+          mathDifficulty: MathDifficulty.normal,
+        ),
       AlarmMissionType.qrBarcode => const AlarmMission(
           type: AlarmMissionType.qrBarcode,
           targetLabel: '',
@@ -124,8 +147,6 @@ class AlarmMission {
           targetCount: 25,
           sensitivity: 'medium',
         ),
-      AlarmMissionType.squat =>
-        const AlarmMission(type: AlarmMissionType.squat, targetCount: 10),
     };
   }
 
@@ -134,6 +155,7 @@ class AlarmMission {
     int? rounds,
     String? targetPhrase,
     int? problemCount,
+    MathDifficulty? mathDifficulty,
     int? targetCount,
     String? sensitivity,
     String? targetLabel,
@@ -142,8 +164,9 @@ class AlarmMission {
       type: type ?? this.type,
       rounds: (rounds ?? this.rounds).clamp(1, 6),
       targetPhrase: targetPhrase ?? this.targetPhrase,
-      problemCount: 2, // Math is strictly 2 two-digit +/- problems
-      targetCount: (targetCount ?? this.targetCount).clamp(5, 100),
+      problemCount: 2, // Math is strictly 2 addition-only problems
+      mathDifficulty: mathDifficulty ?? this.mathDifficulty,
+      targetCount: (targetCount ?? this.targetCount).clamp(10, 100),
       sensitivity: sensitivity ?? this.sensitivity,
       targetLabel: targetLabel ?? this.targetLabel,
     );
@@ -154,6 +177,7 @@ class AlarmMission {
         'rounds': rounds,
         'targetPhrase': targetPhrase,
         'problemCount': type == AlarmMissionType.math ? 2 : problemCount,
+        'mathDifficulty': mathDifficulty.name,
         'targetCount': targetCount,
         'sensitivity': sensitivity,
         'targetLabel': targetLabel,
@@ -166,54 +190,65 @@ class AlarmMission {
       rounds: ((json['rounds'] as num?)?.toInt() ?? 3).clamp(1, 6),
       targetPhrase: json['targetPhrase'] as String? ?? '',
       problemCount: 2,
-      targetCount: ((json['targetCount'] as num?)?.toInt() ?? 20).clamp(5, 100),
+      mathDifficulty: MathDifficulty.fromString(
+        json['mathDifficulty'] as String?,
+      ),
+      targetCount: ((json['targetCount'] as num?)?.toInt() ?? 25).clamp(10, 100),
       sensitivity: json['sensitivity'] as String? ?? 'medium',
       targetLabel: json['targetLabel'] as String? ?? '',
     );
   }
 }
 
-class TwoDigitMathProblem {
+class AdditionMathProblem {
   final int a;
   final int b;
-  final bool isAddition;
   final int answer;
 
-  const TwoDigitMathProblem({
+  const AdditionMathProblem({
     required this.a,
     required this.b,
-    required this.isAddition,
     required this.answer,
   });
 
-  /// Compact equation display matching reference screenshot (e.g., `40+26=`).
-  String get expression => '$a${isAddition ? '+' : '-'}$b=';
+  /// Compact addition-only equation display (e.g., `24+35=`).
+  String get expression => '$a+$b=';
 }
 
-/// Strictly generates 2 random addition/subtraction problems with 2-digit numbers (10..99).
+/// Strictly generates 2 random ADDITION-ONLY (`+`) problems according to [MathDifficulty]:
+/// - Easy: 1-digit + 1-digit (`1..9`)
+/// - Normal: 2-digit + 2-digit (`10..99`)
+/// - Hard: 3-digit + 3-digit (`100..999`)
 class MathMissionEngine {
   static const int requiredProblems = 2;
 
-  static List<TwoDigitMathProblem> generatePair([math.Random? rng]) {
+  static List<AdditionMathProblem> generatePair({
+    MathDifficulty difficulty = MathDifficulty.normal,
+    math.Random? rng,
+  }) {
     final r = rng ?? math.Random();
-    return List.generate(requiredProblems, (_) => generateOne(r));
+    return List.generate(
+      requiredProblems,
+      (_) => generateOne(difficulty: difficulty, rng: r),
+    );
   }
 
-  static TwoDigitMathProblem generateOne([math.Random? rng]) {
+  static AdditionMathProblem generateOne({
+    MathDifficulty difficulty = MathDifficulty.normal,
+    math.Random? rng,
+  }) {
     final r = rng ?? math.Random();
-    final isAdd = r.nextBool();
-    int a = 10 + r.nextInt(90); // 10..99
-    int b = 10 + r.nextInt(90); // 10..99
-    if (!isAdd && b > a) {
-      final tmp = a;
-      a = b;
-      b = tmp;
-    }
-    return TwoDigitMathProblem(
+    final (minVal, span) = switch (difficulty) {
+      MathDifficulty.easy => (1, 9), // 1..9
+      MathDifficulty.normal => (10, 90), // 10..99
+      MathDifficulty.hard => (100, 900), // 100..999
+    };
+    final a = minVal + r.nextInt(span);
+    final b = minVal + r.nextInt(span);
+    return AdditionMathProblem(
       a: a,
       b: b,
-      isAddition: isAdd,
-      answer: isAdd ? a + b : a - b,
+      answer: a + b,
     );
   }
 }

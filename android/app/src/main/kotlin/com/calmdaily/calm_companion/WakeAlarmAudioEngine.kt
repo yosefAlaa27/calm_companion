@@ -41,6 +41,10 @@ object WakeAlarmAudioEngine {
     private var activeExtraLoudRampSec: Int = 60
     private var rampStartMs: Long = 0L
     private var isPlayingPreview: Boolean = false
+    private var isRingPaused: Boolean = false
+    private var lastSoundType: String = "intense"
+    private var lastSoundId: String = "alarm_classic_beep"
+    private var lastSoundUri: String? = null
 
     fun startRing(
         context: Context,
@@ -52,6 +56,10 @@ object WakeAlarmAudioEngine {
         gentleRampSeconds: Int,
         extraLoudRampSeconds: Int
     ) {
+        isRingPaused = false
+        lastSoundType = soundType
+        lastSoundId = soundId
+        lastSoundUri = soundUri
         startInternal(
             context = context.applicationContext,
             soundType = soundType,
@@ -62,6 +70,47 @@ object WakeAlarmAudioEngine {
             gentleRampSeconds = gentleRampSeconds,
             extraLoudRampSeconds = extraLoudRampSeconds,
             preview = false
+        )
+    }
+
+    fun pauseRing(context: Context) {
+        if (isPlayingPreview) return
+        stopRampTimer()
+        isRingPaused = true
+        try {
+            mediaPlayer?.let { mp ->
+                if (mp.isPlaying) {
+                    mp.pause()
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun resumeRing(context: Context) {
+        if (isPlayingPreview) return
+        val appCtx = context.applicationContext
+        isRingPaused = false
+        val mp = mediaPlayer
+        if (mp != null) {
+            try {
+                applyEffectiveFraction(appCtx, activeVolumePercent / 100f)
+                if (!mp.isPlaying) {
+                    mp.start()
+                }
+                return
+            } catch (_: Exception) {
+            }
+        }
+        startRing(
+            context = appCtx,
+            soundType = lastSoundType,
+            soundId = lastSoundId,
+            soundUri = lastSoundUri,
+            volumePercent = activeVolumePercent,
+            wakeStyle = "intense",
+            gentleRampSeconds = activeGentleRampSec,
+            extraLoudRampSeconds = activeExtraLoudRampSec
         )
     }
 
@@ -121,6 +170,7 @@ object WakeAlarmAudioEngine {
         }
         mediaPlayer = null
         isPlayingPreview = false
+        isRingPaused = false
         abandonAudioFocus(appCtx)
         restorePreviousAlarmVolume(appCtx)
     }
@@ -219,13 +269,25 @@ object WakeAlarmAudioEngine {
                 "nature" -> {
                     val safeId = soundId.replace(Regex("[^a-z0-9_]"), "")
                     if (safeId.isNotEmpty()) {
+                        // 1) Bundled local Flutter asset (100% offline)
+                        try {
+                            val afd = context.assets.openFd("flutter_assets/assets/sounds/nature_$safeId.mp3")
+                            try {
+                                player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                                return true
+                            } finally {
+                                afd.close()
+                            }
+                        } catch (_: Exception) {
+                        }
+                        // 2) Legacy local cache fallback
                         val cached = File(File(context.filesDir, "nature_sounds"), "$safeId.mp3")
                         if (cached.exists() && cached.length() > 1024L) {
                             player.setDataSource(cached.absolutePath)
                             return true
                         }
                     }
-                    // Fallback for missing nature cache -> soft_chimes
+                    // 3) Fallback -> soft_chimes
                     val softUri = Uri.parse("android.resource://${context.packageName}/${R.raw.soft_chimes}")
                     player.setDataSource(context, softUri)
                     return true

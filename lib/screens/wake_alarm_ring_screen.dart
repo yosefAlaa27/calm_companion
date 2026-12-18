@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -6,30 +7,40 @@ import 'package:sensors_plus/sensors_plus.dart';
 import '../l10n/app_localizations.dart';
 import '../models/alarm_mission.dart';
 import '../models/wake_alarm.dart';
+import '../services/alarm_wallpaper_storage.dart';
 import '../services/wake_alarm_service.dart';
 import '../theme/colors.dart';
 import '../widgets/phone_frame.dart';
+import '../widgets/qr_barcode_scanner_sheet.dart';
 
-/// Interactive alarm ring screen implementing the exact flow:
-/// 1. Ringing state: alarm audio plays immediately (zero vibration) + prominent
-///    "Start Mission" ("ابدأ المهمة") button.
-/// 2. Pressing "Start Mission" immediately mutes/pauses the audio and enters
-///    the mission UI.
-/// 3. A smooth white horizontal 10-second countdown bar depletes across the
-///    very top of the mission screen.
+/// Unified alarm ring screen used by BOTH real Android wake-up alarms AND Preview.
+///
+/// Exact flow when missions are assigned:
+/// 1. Ringing state: alarm audio plays immediately (zero vibration). NO Snooze
+///    button and NO direct Stop/Dismiss bypass — only the time, optional custom
+///    wallpaper background, optional label, and "Start Mission" button.
+/// 2. Pressing "Start Mission" immediately pauses/mutes the alarm sound and
+///    enters the mission UI.
+/// 3. A smooth white horizontal 10-second countdown bar depletes at the very top.
 /// 4. Completing any step/sub-task immediately resets the 10-second bar to full.
 /// 5. If the 10-second bar hits zero before the step finishes, the alarm sound
-///    resumes continuously until the entire mission is completed.
-/// 6. Completing all missions stops the alarm completely (keeping Wake-Up Check
-///    active if configured).
+///    resumes continuously until ALL assigned missions are completed.
+/// 6. Completing all missions stops the alarm completely (and schedules Wake-Up
+///    Check if enabled).
 class WakeAlarmRingScreen extends StatefulWidget {
   final WakeAlarm alarm;
   final bool startInWakeUpCheck;
+  final bool isPreview;
+  final String? rawAlarmJson;
+  final int notifId;
 
   const WakeAlarmRingScreen({
     super.key,
     required this.alarm,
     this.startInWakeUpCheck = false,
+    this.isPreview = true,
+    this.rawAlarmJson,
+    this.notifId = 9500,
   });
 
   @override
@@ -43,16 +54,18 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
   bool _missionStarted = false;
   bool _alarmSoundPlaying = false;
   bool _stepTimedOut = false;
+  bool _completedRealRing = false;
   int _missionIndex = 0;
 
   bool _inWakeUpCheck = false;
   int _wakeCheckRemainingSec = 60;
   Timer? _wakeCheckTimer;
+  Timer? _clockTimer;
 
   late final AnimationController _barCtrl;
 
-  // Math state (strictly 2 two-digit add/sub problems)
-  late List<TwoDigitMathProblem> _mathProblems;
+  // Math state (strictly 2 addition-only problems with configured difficulty)
+  late List<AdditionMathProblem> _mathProblems;
   int _mathSolved = 0;
   String _mathInput = '';
   String? _mathError;
@@ -67,22 +80,28 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
   final Set<int> _colorFound = {};
   String? _colorError;
 
-  // Motion missions (Shake / Step / Squat)
+  // Shake mission state
   int _motionCount = 0;
   bool _sensorSupported = false;
   StreamSubscription<AccelerometerEvent>? _accelSub;
   int _lastMotionPeakMs = 0;
-  bool _squatDown = false;
 
   // QR/Barcode exact match verification
   final TextEditingController _qrCtrl = TextEditingController();
   String? _qrError;
 
+  String get _effectiveAlarmJson =>
+      widget.rawAlarmJson ?? jsonEncode(widget.alarm.toJson());
+
+  bool get _hasMissions => widget.alarm.missions.isNotEmpty;
+
   @override
   void initState() {
     super.initState();
     _inWakeUpCheck = widget.startInWakeUpCheck;
-    _mathProblems = MathMissionEngine.generatePair();
+    _mathProblems = MathMissionEngine.generatePair(
+      difficulty: _initialMathDifficulty(),
+    );
     _colorRound = ColorTilesPuzzleGenerator.generateRound();
     _sensorSupported = !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
@@ -100,21 +119,38 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
         }
       });
 
+    _clockTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted) setState(() {});
+    });
+
     if (_inWakeUpCheck) {
       _startWakeUpCheckMode();
-    } else {
+    } else if (widget.isPreview) {
       _startRingingAudio();
+    } else {
+      // Real alarm: native WakeAlarmService is already playing STREAM_ALARM audio.
+      _alarmSoundPlaying = true;
     }
+  }
+
+  MathDifficulty _initialMathDifficulty() {
+    for (final m in widget.alarm.missions) {
+      if (m.type == AlarmMissionType.math) return m.mathDifficulty;
+    }
+    return MathDifficulty.normal;
   }
 
   @override
   void dispose() {
+    _clockTimer?.cancel();
     _wakeCheckTimer?.cancel();
     _accelSub?.cancel();
     _barCtrl.dispose();
     _typingCtrl.dispose();
     _qrCtrl.dispose();
-    WakeAlarmService.instance.stopPreview();
+    if (widget.isPreview) {
+      WakeAlarmService.instance.stopPreview();
+    }
     super.dispose();
   }
 
@@ -125,6 +161,10 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
 
   void _startRingingAudio({bool gentle = false}) {
     _alarmSoundPlaying = true;
+    if (!widget.isPreview) {
+      WakeAlarmService.instance.resumeRealRingAudio();
+      return;
+    }
     WakeAlarmService.instance.startPreview(
       soundType: widget.alarm.soundType,
       soundId: widget.alarm.soundId,
@@ -138,6 +178,10 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
 
   void _muteAlarmAudio() {
     _alarmSoundPlaying = false;
+    if (!widget.isPreview) {
+      WakeAlarmService.instance.pauseRealRingAudio();
+      return;
+    }
     WakeAlarmService.instance.stopPreview();
   }
 
@@ -180,30 +224,29 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
     _typingCtrl.clear();
     _qrCtrl.clear();
     _motionCount = 0;
-    _squatDown = false;
 
     final m = _currentMission;
     if (m == null) return;
 
     switch (m.type) {
       case AlarmMissionType.math:
-        _mathProblems = MathMissionEngine.generatePair();
+        _mathProblems = MathMissionEngine.generatePair(
+          difficulty: m.mathDifficulty,
+        );
         _mathSolved = 0;
       case AlarmMissionType.findColorTiles:
         _colorRoundsDone = 0;
         _colorFound.clear();
         _colorRound = ColorTilesPuzzleGenerator.generateRound();
       case AlarmMissionType.shake:
-      case AlarmMissionType.step:
-      case AlarmMissionType.squat:
-        _startMotionListener(m);
+        _startShakeListener(m);
       case AlarmMissionType.typing:
       case AlarmMissionType.qrBarcode:
         break;
     }
   }
 
-  void _startMotionListener(AlarmMission mission) {
+  void _startShakeListener(AlarmMission mission) {
     if (!_sensorSupported) return;
     try {
       _accelSub = accelerometerEventStream().listen((e) {
@@ -212,29 +255,14 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
         final net = (mag - 9.81).abs();
         final nowMs = DateTime.now().millisecondsSinceEpoch;
 
-        if (mission.type == AlarmMissionType.shake) {
-          final threshold = switch (mission.sensitivity) {
-            'low' => 14.0,
-            'high' => 7.5,
-            _ => 10.5,
-          };
-          if (net > threshold && nowMs - _lastMotionPeakMs > 220) {
-            _lastMotionPeakMs = nowMs;
-            _incrementMotion(mission.targetCount);
-          }
-        } else if (mission.type == AlarmMissionType.step) {
-          if (net > 3.2 && nowMs - _lastMotionPeakMs > 340) {
-            _lastMotionPeakMs = nowMs;
-            _incrementMotion(mission.targetCount);
-          }
-        } else if (mission.type == AlarmMissionType.squat) {
-          if (e.y < 6.5 && !_squatDown) {
-            _squatDown = true;
-          } else if (e.y > 11.2 && _squatDown && nowMs - _lastMotionPeakMs > 500) {
-            _squatDown = false;
-            _lastMotionPeakMs = nowMs;
-            _incrementMotion(mission.targetCount);
-          }
+        final threshold = switch (mission.sensitivity) {
+          'low' => 14.0,
+          'high' => 7.5,
+          _ => 10.5,
+        };
+        if (net > threshold && nowMs - _lastMotionPeakMs > 220) {
+          _lastMotionPeakMs = nowMs;
+          _incrementMotion(mission.targetCount);
         }
       });
     } catch (_) {
@@ -247,7 +275,7 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
     if (_motionCount >= target) {
       _completeCurrentMission();
     } else {
-      // Reset 10-second bar on each step/rep
+      // Reset 10-second bar on each shake rep
       _resetStepBar();
     }
   }
@@ -268,13 +296,42 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
     }
   }
 
-  void _onAllMissionsFinished() {
-    if (widget.alarm.wakeUpCheckEnabled && !_inWakeUpCheck) {
-      _startWakeUpCheckMode();
+  Future<void> _onAllMissionsFinished() async {
+    if (widget.isPreview) {
+      if (widget.alarm.wakeUpCheckEnabled && !_inWakeUpCheck) {
+        _startWakeUpCheckMode();
+      } else {
+        _muteAlarmAudio();
+        if (mounted) Navigator.of(context).pop(true);
+      }
+      return;
+    }
+
+    // Real alarm: stop native WakeAlarmService + audio completely.
+    // WakeAlarmService.ACTION_DISMISS automatically schedules Wake-Up Check
+    // after the configured delay if wakeUpCheckEnabled is true.
+    if (_completedRealRing) return;
+    _completedRealRing = true;
+    await WakeAlarmService.instance.completeRealRing(
+      alarmJson: _effectiveAlarmJson,
+      notifId: widget.notifId,
+      isWakeUpCheck: widget.startInWakeUpCheck,
+    );
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _onSnoozeNoMissions() async {
+    if (_hasMissions || _inWakeUpCheck || !widget.alarm.snoozeEnabled) return;
+    if (!widget.isPreview) {
+      _completedRealRing = true;
+      await WakeAlarmService.instance.snoozeRealRing(
+        alarmJson: _effectiveAlarmJson,
+        notifId: widget.notifId,
+      );
     } else {
       _muteAlarmAudio();
-      Navigator.of(context).pop(true);
     }
+    if (mounted) Navigator.of(context).pop(false);
   }
 
   void _startWakeUpCheckMode() {
@@ -282,7 +339,9 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
       _inWakeUpCheck = true;
       _wakeCheckRemainingSec = widget.alarm.wakeUpCheckTimeoutSeconds;
     });
-    _startRingingAudio(gentle: true);
+    if (widget.isPreview) {
+      _startRingingAudio(gentle: true);
+    }
     _wakeCheckTimer?.cancel();
     _wakeCheckTimer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) {
@@ -318,10 +377,12 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
         _resetStepBar();
       }
     } else {
+      final diff = _currentMission?.mathDifficulty ?? MathDifficulty.normal;
       setState(() {
         _mathError = l10n.translate('mission_wrong_answer');
         _mathInput = '';
-        _mathProblems[_mathSolved] = MathMissionEngine.generateOne();
+        _mathProblems[_mathSolved] =
+            MathMissionEngine.generateOne(difficulty: diff);
       });
     }
   }
@@ -334,8 +395,8 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
     }
   }
 
-  void _submitQr(AlarmMission mission, AppLocalizations l10n) {
-    if (QrBarcodeMatcher.matchesExact(_qrCtrl.text, mission.targetLabel)) {
+  void _verifyQrValue(String scanned, AlarmMission mission, AppLocalizations l10n) {
+    if (QrBarcodeMatcher.matchesExact(scanned, mission.targetLabel)) {
       _completeCurrentMission();
     } else {
       setState(() => _qrError = l10n.translate('mission_qr_mismatch'));
@@ -366,8 +427,8 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
     } else {
       setState(() {
         _colorFound.clear();
-        _colorError = AppLocalizations.of(context)
-            .translate('mission_color_wrong');
+        _colorError =
+            AppLocalizations.of(context).translate('mission_color_wrong');
       });
     }
   }
@@ -379,50 +440,82 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
     final scheme = Theme.of(context).colorScheme;
     final now = DateTime.now();
     final timeStr = formatAlarmTime(now.hour, now.minute, isAr: isAr);
+    final wallpaperProvider =
+        AlarmWallpaperStorage.imageProviderFor(widget.alarm.wallpaperPath);
 
-    return PhoneFrame(
-      child: Scaffold(
-      backgroundColor: MizanColors.alarmBgPureDark,
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Crisp white 10-second depleting countdown bar at the VERY TOP
-            if (_missionStarted && !_inWakeUpCheck && _currentMission != null)
-              AnimatedBuilder(
-                animation: _barCtrl,
-                builder: (context, _) {
-                  return Container(
-                    key: const Key('mission_10s_progress_bar'),
-                    width: double.infinity,
-                    height: 5,
-                    color: Colors.white.withValues(alpha: 0.14),
-                    alignment: AlignmentDirectional.centerStart,
-                    child: FractionallySizedBox(
-                      widthFactor: _barCtrl.value.clamp(0.0, 1.0),
-                      child: Container(
-                        height: 5,
-                        color: Colors.white,
+    return PopScope(
+      canPop: widget.isPreview,
+      child: PhoneFrame(
+        child: Scaffold(
+          backgroundColor: MizanColors.alarmBgPureDark,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (wallpaperProvider != null) ...[
+                Image(
+                  image: wallpaperProvider,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.48),
+                        Colors.black.withValues(alpha: 0.68),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              SafeArea(
+                child: Column(
+                  children: [
+                    // Crisp white 10-second depleting countdown bar at the VERY TOP
+                    if (_missionStarted &&
+                        !_inWakeUpCheck &&
+                        _currentMission != null)
+                      AnimatedBuilder(
+                        animation: _barCtrl,
+                        builder: (context, _) {
+                          return Container(
+                            key: const Key('mission_10s_progress_bar'),
+                            width: double.infinity,
+                            height: 5,
+                            color: Colors.white.withValues(alpha: 0.14),
+                            alignment: AlignmentDirectional.centerStart,
+                            child: FractionallySizedBox(
+                              widthFactor: _barCtrl.value.clamp(0.0, 1.0),
+                              child: Container(
+                                height: 5,
+                                color: Colors.white,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
+                        child: _inWakeUpCheck
+                            ? _buildWakeUpCheckView(l10n, scheme)
+                            : !_missionStarted
+                                ? _buildRingingEntryView(timeStr, l10n, scheme)
+                                : _currentMission == null
+                                    ? _buildSimpleDismissView(timeStr, l10n)
+                                    : _buildMissionBody(
+                                        _currentMission!, l10n, scheme),
                       ),
                     ),
-                  );
-                },
+                  ],
+                ),
               ),
-
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
-                child: _inWakeUpCheck
-                    ? _buildWakeUpCheckView(l10n, scheme)
-                    : !_missionStarted
-                        ? _buildRingingEntryView(timeStr, l10n, scheme)
-                        : _currentMission == null
-                            ? _buildSimpleDismissView(timeStr, l10n)
-                            : _buildMissionBody(_currentMission!, l10n, scheme),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -432,18 +525,26 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
     AppLocalizations l10n,
     ColorScheme scheme,
   ) {
+    final hasLabel = widget.alarm.label.trim().isNotEmpty;
+    final showSnooze =
+        !_hasMissions && !_inWakeUpCheck && widget.alarm.snoozeEnabled;
+
     return Column(
       children: [
-        Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: IconButton(
-            icon: const Icon(Icons.close_rounded, color: Colors.white70),
-            onPressed: () {
-              _muteAlarmAudio();
-              Navigator.of(context).pop(false);
-            },
-          ),
-        ),
+        if (widget.isPreview)
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: IconButton(
+              key: const Key('preview_ring_close_btn'),
+              icon: const Icon(Icons.close_rounded, color: Colors.white70),
+              onPressed: () {
+                _muteAlarmAudio();
+                Navigator.of(context).pop(false);
+              },
+            ),
+          )
+        else
+          const SizedBox(height: 16),
         const Spacer(),
         Container(
           width: 82,
@@ -472,27 +573,27 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
             letterSpacing: -1,
           ),
         ),
-        const SizedBox(height: 8),
-        Text(
-          widget.alarm.label.isNotEmpty
-              ? widget.alarm.label
-              : l10n.translate('alarms_title'),
-          style: const TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w600,
-            color: Colors.white70,
+        if (hasLabel) ...[
+          const SizedBox(height: 8),
+          Text(
+            widget.alarm.label.trim(),
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w600,
+              color: Colors.white70,
+            ),
+            textAlign: TextAlign.center,
           ),
-          textAlign: TextAlign.center,
-        ),
+        ],
         const Spacer(),
         SizedBox(
           width: double.infinity,
           height: 58,
           child: FilledButton(
             key: const Key('start_mission_btn'),
-            onPressed: _currentMission == null
-                ? _onAllMissionsFinished
-                : _onStartMissionPressed,
+            onPressed: _hasMissions
+                ? _onStartMissionPressed
+                : _onAllMissionsFinished,
             style: FilledButton.styleFrom(
               backgroundColor: MizanColors.alarmSubmitAccent,
               foregroundColor: Colors.white,
@@ -501,9 +602,9 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
               ),
             ),
             child: Text(
-              _currentMission == null
-                  ? l10n.translate('alarms_mission_done')
-                  : l10n.translate('mission_start_btn'),
+              _hasMissions
+                  ? l10n.translate('mission_start_btn')
+                  : l10n.translate('alarms_mission_done'),
               style: const TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
@@ -511,6 +612,32 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
             ),
           ),
         ),
+        // Snooze is ONLY shown when NO missions are assigned.
+        if (showSnooze) ...[
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 50,
+            child: OutlinedButton(
+              key: const Key('ring_snooze_btn'),
+              onPressed: _onSnoozeNoMissions,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                side: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
+              ),
+              child: Text(
+                '${l10n.translate('alarms_snooze_section')} (${widget.alarm.snoozeDurationMinutes} ${l10n.translate('unit_min_short')})',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -529,7 +656,7 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
       child: Container(
         padding: const EdgeInsets.all(24),
         decoration: BoxDecoration(
-          color: MizanColors.cardDark,
+          color: MizanColors.cardDark.withValues(alpha: 0.92),
           borderRadius: BorderRadius.circular(28),
           border: Border.all(
             color: MizanColors.alarmCyanAccent.withValues(alpha: 0.45),
@@ -569,10 +696,19 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
               height: 50,
               child: FilledButton(
                 key: const Key('wakeup_check_fully_dismiss_btn'),
-                onPressed: () {
+                onPressed: () async {
                   _wakeCheckTimer?.cancel();
-                  _muteAlarmAudio();
-                  Navigator.of(context).pop(true);
+                  if (!widget.isPreview) {
+                    _completedRealRing = true;
+                    await WakeAlarmService.instance.completeRealRing(
+                      alarmJson: _effectiveAlarmJson,
+                      notifId: widget.notifId,
+                      isWakeUpCheck: true,
+                    );
+                  } else {
+                    _muteAlarmAudio();
+                  }
+                  if (mounted) Navigator.of(context).pop(true);
                 },
                 style: FilledButton.styleFrom(
                   backgroundColor: MizanColors.alarmSubmitAccent,
@@ -589,10 +725,18 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
               height: 48,
               child: OutlinedButton(
                 key: const Key('wakeup_check_keep_active_btn'),
-                onPressed: () {
+                onPressed: () async {
                   _wakeCheckTimer?.cancel();
-                  _muteAlarmAudio();
-                  Navigator.of(context).pop(false);
+                  if (!widget.isPreview) {
+                    _completedRealRing = true;
+                    await WakeAlarmService.instance.keepWakeUpCheckActive(
+                      alarmJson: _effectiveAlarmJson,
+                      notifId: widget.notifId,
+                    );
+                  } else {
+                    _muteAlarmAudio();
+                  }
+                  if (mounted) Navigator.of(context).pop(false);
                 },
                 child: Text(
                   l10n.translate('alarms_wakeup_check_keep_active'),
@@ -612,34 +756,61 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
     ColorScheme scheme,
   ) {
     final timeoutBanner = _stepTimedOut
-        ? Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Text(
-              l10n.translate('mission_alarm_resumed'),
-              key: const Key('mission_timeout_banner'),
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: MizanColors.alarmAmberAccent,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
+        ? Container(
+            key: const Key('mission_timeout_banner'),
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: MizanColors.alarmSubmitAccent.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: MizanColors.alarmSubmitAccent.withValues(alpha: 0.7),
               ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.volume_up_rounded,
+                  color: MizanColors.alarmSubmitAccent,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    l10n.translate('mission_timeout_resumed'),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
             ),
           )
         : const SizedBox.shrink();
 
     final header = Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(mission.type.icon, color: mission.type.tileColor, size: 19),
-          const SizedBox(width: 8),
+          if (widget.alarm.missions.length > 1)
+            Text(
+              '${_missionIndex + 1}/${widget.alarm.missions.length}  •  ',
+              style: const TextStyle(
+                color: Colors.white54,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           Text(
-            '${l10n.translate(mission.type.l10nKey)} (${_missionIndex + 1}/${widget.alarm.missions.length})',
-            style: const TextStyle(
-              fontSize: 15,
+            l10n.translate(mission.type.l10nKey),
+            style: TextStyle(
+              color: mission.type.tileColor,
+              fontSize: 14,
               fontWeight: FontWeight.w700,
-              color: Colors.white70,
             ),
           ),
         ],
@@ -647,23 +818,39 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
     );
 
     return switch (mission.type) {
-      // Math Mission Screen matching Screenshot 2 exactly
+      // Math Mission Screen Layout:
+      // Large bold white addition-only equation + blue-bordered answer box + custom numeric keypad
       AlarmMissionType.math => Column(
           children: [
             timeoutBanner,
-            const Spacer(flex: 1),
+            header,
             Text(
-              _mathProblems[_mathSolved].expression,
-              key: const Key('math_mission_expression'),
+              '${_mathSolved + 1} / ${MathMissionEngine.requiredProblems}',
+              key: const Key('math_problem_progress'),
               style: const TextStyle(
-                fontSize: 48,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
-                letterSpacing: 1.5,
+                color: Colors.white54,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
               ),
             ),
-            const SizedBox(height: 18),
-            // Large rounded-rectangle answer display box with crisp blue border
+            const Spacer(flex: 2),
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  _mathProblems[_mathSolved].expression,
+                  key: const Key('math_equation_text'),
+                  style: const TextStyle(
+                    fontSize: 48,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                    letterSpacing: 1,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
             Container(
               key: const Key('math_answer_box'),
               width: 240,
@@ -673,12 +860,15 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
                 color: MizanColors.alarmMathBoxFill,
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(
-                  color: MizanColors.alarmMathBoxBorder,
-                  width: 2.5,
+                  color: _mathError != null
+                      ? MizanColors.alarmSubmitAccent
+                      : MizanColors.alarmMathBoxBorder,
+                  width: 2.2,
                 ),
               ),
               child: Text(
                 _mathInput,
+                key: const Key('math_answer_text'),
                 style: const TextStyle(
                   fontSize: 34,
                   fontWeight: FontWeight.w800,
@@ -686,26 +876,20 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
                 ),
               ),
             ),
-            const SizedBox(height: 10),
-            Text(
-              '${_mathSolved + 1} / ${MathMissionEngine.requiredProblems}',
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.65),
-                fontWeight: FontWeight.w700,
-                fontSize: 14,
-              ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 20,
+              child: _mathError != null
+                  ? Text(
+                      _mathError!,
+                      style: const TextStyle(
+                        color: MizanColors.alarmErrorSoft,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    )
+                  : null,
             ),
-            if (_mathError != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                _mathError!,
-                style: const TextStyle(
-                  color: MizanColors.alarmErrorSoft,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
             const Spacer(flex: 2),
             _buildCustomMathKeypad(l10n),
           ],
@@ -715,30 +899,31 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
           children: [
             timeoutBanner,
             header,
-            const Spacer(flex: 1),
+            const Spacer(),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(18),
               decoration: BoxDecoration(
-                color: MizanColors.cardDark,
-                borderRadius: BorderRadius.circular(20),
+                color: MizanColors.cardDark.withValues(alpha: 0.9),
+                borderRadius: BorderRadius.circular(18),
                 border: Border.all(
-                  color: mission.type.tileColor.withValues(alpha: 0.4),
+                  color: mission.type.tileColor.withValues(alpha: 0.45),
                 ),
               ),
               child: Text(
                 mission.targetPhrase,
+                key: const Key('typing_target_phrase'),
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                  fontSize: 22,
+                  fontSize: 21,
                   fontWeight: FontWeight.w800,
                   color: Colors.white,
                 ),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 18),
             TextField(
-              key: const Key('typing_mission_input'),
+              key: const Key('typing_answer_field'),
               controller: _typingCtrl,
               enableSuggestions: false,
               autocorrect: false,
@@ -825,42 +1010,43 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
             Expanded(
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 260, maxHeight: 260),
+                  constraints:
+                      const BoxConstraints(maxWidth: 260, maxHeight: 260),
                   child: AspectRatio(
                     aspectRatio: 1,
                     child: GridView.builder(
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: _colorRound.gridSize,
-                      crossAxisSpacing: 12,
-                      mainAxisSpacing: 12,
-                    ),
-                    itemCount: _colorRound.tileColors.length,
-                    itemBuilder: (ctx, idx) {
-                      final found = _colorFound.contains(idx);
-                      return GestureDetector(
-                        key: Key('color_tile_$idx'),
-                        onTap: () => _tapColorTile(idx, mission),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          decoration: BoxDecoration(
-                            color: found
-                                ? _colorRound.tileColors[idx]
-                                    .withValues(alpha: 0.35)
-                                : _colorRound.tileColors[idx],
-                            borderRadius: BorderRadius.circular(18),
-                            border: found
-                                ? Border.all(color: Colors.white, width: 2.5)
+                      physics: const NeverScrollableScrollPhysics(),
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: _colorRound.gridSize,
+                        crossAxisSpacing: 12,
+                        mainAxisSpacing: 12,
+                      ),
+                      itemCount: _colorRound.tileColors.length,
+                      itemBuilder: (ctx, idx) {
+                        final found = _colorFound.contains(idx);
+                        return GestureDetector(
+                          key: Key('color_tile_$idx'),
+                          onTap: () => _tapColorTile(idx, mission),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            decoration: BoxDecoration(
+                              color: found
+                                  ? _colorRound.tileColors[idx]
+                                      .withValues(alpha: 0.35)
+                                  : _colorRound.tileColors[idx],
+                              borderRadius: BorderRadius.circular(18),
+                              border: found
+                                  ? Border.all(color: Colors.white, width: 2.5)
+                                  : null,
+                            ),
+                            child: found
+                                ? const Icon(Icons.check_rounded,
+                                    color: Colors.white, size: 30)
                                 : null,
                           ),
-                          child: found
-                              ? const Icon(Icons.check_rounded,
-                                  color: Colors.white, size: 30)
-                              : null,
-                        ),
-                      );
-                    },
-                  ),
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -868,10 +1054,7 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
           ],
         ),
 
-      AlarmMissionType.shake ||
-      AlarmMissionType.step ||
-      AlarmMissionType.squat =>
-        Column(
+      AlarmMissionType.shake => Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             timeoutBanner,
@@ -911,64 +1094,91 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
           ],
         ),
 
-      // QR/Barcode exact match verification
-      AlarmMissionType.qrBarcode => Column(
-          children: [
-            timeoutBanner,
-            header,
-            const Spacer(),
-            Icon(Icons.qr_code_scanner_rounded,
-                size: 56, color: mission.type.tileColor),
-            const SizedBox(height: 14),
-            Text(
-              l10n.translate('mission_qr_scan_prompt'),
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white70, fontSize: 14.5),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              key: const Key('qr_scan_input'),
-              controller: _qrCtrl,
-              enableSuggestions: false,
-              autocorrect: false,
-              onChanged: (_) {
-                if (_qrError != null) {
-                  setState(() => _qrError = null);
-                }
-              },
-              style: const TextStyle(color: Colors.white, fontSize: 16),
-              decoration: InputDecoration(
-                filled: true,
-                fillColor: MizanColors.cardDark,
-                hintText: l10n.translate('mission_qr_enter_hint'),
-                hintStyle: const TextStyle(color: Colors.white54),
-                errorText: _qrError,
+      // QR/Barcode exact match verification (live camera scanner on mobile + exact match)
+      AlarmMissionType.qrBarcode => SingleChildScrollView(
+          child: Column(
+            children: [
+              timeoutBanner,
+              header,
+              const SizedBox(height: 8),
+              Text(
+                l10n.translate('mission_qr_scan_prompt'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, fontSize: 14),
               ),
-              onSubmitted: (_) => _submitQr(mission, l10n),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: FilledButton(
-                key: const Key('qr_verify_btn'),
-                onPressed: () => _submitQr(mission, l10n),
-                style: FilledButton.styleFrom(
-                  backgroundColor: MizanColors.alarmSubmitAccent,
+              const SizedBox(height: 12),
+              InlineQrScannerBox(
+                onCodeDetected: (code) => _verifyQrValue(code, mission, l10n),
+              ),
+              if (_qrError != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: MizanColors.alarmSubmitAccent.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: MizanColors.alarmSubmitAccent.withValues(alpha: 0.7),
+                    ),
+                  ),
+                  child: Text(
+                    _qrError!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: MizanColors.alarmErrorSoft,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
-                child: Text(
-                  l10n.translate('mission_verify_complete'),
-                  style: const TextStyle(fontWeight: FontWeight.w800),
+              ],
+              const SizedBox(height: 14),
+              TextField(
+                key: const Key('qr_scan_input'),
+                controller: _qrCtrl,
+                enableSuggestions: false,
+                autocorrect: false,
+                onChanged: (_) {
+                  if (_qrError != null) {
+                    setState(() => _qrError = null);
+                  }
+                },
+                style: const TextStyle(color: Colors.white, fontSize: 15),
+                decoration: InputDecoration(
+                  filled: true,
+                  fillColor: MizanColors.cardDark,
+                  hintText: l10n.translate('mission_qr_enter_hint'),
+                  hintStyle: const TextStyle(color: Colors.white54),
+                ),
+                onSubmitted: (_) => _verifyQrValue(_qrCtrl.text, mission, l10n),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: FilledButton(
+                  key: const Key('qr_verify_btn'),
+                  onPressed: () => _verifyQrValue(_qrCtrl.text, mission, l10n),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: MizanColors.alarmSubmitAccent,
+                  ),
+                  child: Text(
+                    l10n.translate('mission_verify_complete'),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
                 ),
               ),
-            ),
-            const Spacer(),
-          ],
+            ],
+          ),
         ),
     };
   }
 
-  /// Custom built-in numeric keypad matching Reference Screenshot 2:
+  /// Custom built-in numeric keypad:
   /// Row 1: 7 8 9
   /// Row 2: 4 5 6
   /// Row 3: 1 2 3

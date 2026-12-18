@@ -74,10 +74,17 @@ class _PermissionsScreenState extends State<PermissionsScreen>
       appBar: AppBar(
         title: Text(l10n.translate('permissions_title')),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
+      body: SafeArea(
+        top: false,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  16,
+                  16,
+                  24 + MediaQuery.viewPaddingOf(context).bottom,
+                ),
               children: [
                 if (!_service.isSupported)
                   Card(
@@ -178,6 +185,7 @@ class _PermissionsScreenState extends State<PermissionsScreen>
                 ),
               ],
             ),
+      ),
     );
   }
 }

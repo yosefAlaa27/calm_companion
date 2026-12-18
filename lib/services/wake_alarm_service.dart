@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -11,11 +12,45 @@ class PickedDeviceRingtone {
   const PickedDeviceRingtone({required this.uri, required this.title});
 }
 
-/// Platform bridge to native Android wake-up alarm scheduling, 3-second audio
-/// preview, device ringtone picker, and reliability/permission checks.
-///
-/// On non-Android / Web runtimes, provides a clean 3-second preview via
-/// `audioplayers` and safe no-ops for native scheduling.
+class ActiveWakeRingPayload {
+  final WakeAlarm alarm;
+  final String rawAlarmJson;
+  final int notifId;
+  final bool isWakeUpCheck;
+
+  const ActiveWakeRingPayload({
+    required this.alarm,
+    required this.rawAlarmJson,
+    required this.notifId,
+    required this.isWakeUpCheck,
+  });
+
+  static ActiveWakeRingPayload? tryParse(Map<dynamic, dynamic>? raw) {
+    if (raw == null) return null;
+    final jsonStr = raw['alarmJson']?.toString() ?? '';
+    if (jsonStr.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(jsonStr);
+      if (decoded is! Map) return null;
+      final map = Map<String, dynamic>.from(decoded);
+      final alarm = WakeAlarm.fromJson(map);
+      final notifId = (raw['notifId'] as num?)?.toInt() ?? 9500;
+      final isWakeUpCheck = map['isWakeUpCheck'] == true;
+      return ActiveWakeRingPayload(
+        alarm: alarm,
+        rawAlarmJson: jsonStr,
+        notifId: notifId,
+        isWakeUpCheck: isWakeUpCheck,
+      );
+    } catch (e) {
+      debugPrint('ActiveWakeRingPayload.tryParse error: $e');
+      return null;
+    }
+  }
+}
+
+/// Platform bridge to native Android wake-up alarm scheduling, real-ring audio
+/// control, 3-second audio preview, device ringtone picker, and reliability checks.
 class WakeAlarmService {
   WakeAlarmService._();
   static final WakeAlarmService instance = WakeAlarmService._();
@@ -27,6 +62,10 @@ class WakeAlarmService {
 
   Timer? _previewAutoStopTimer;
   AudioPlayer? _fallbackPreviewPlayer;
+  bool _channelHandlerBound = false;
+
+  /// Callback triggered by native Android when a real wake-up alarm starts ringing.
+  void Function(ActiveWakeRingPayload payload)? onRealAlarmRing;
 
   /// Optional test override to observe/mock scheduling without platform channels.
   @visibleForTesting
@@ -34,6 +73,20 @@ class WakeAlarmService {
 
   bool get isSupportedAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  void bindRingListener() {
+    if (_channelHandlerBound || !isSupportedAndroid) return;
+    _channelHandlerBound = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onWakeAlarmRing' && call.arguments is Map) {
+        final payload =
+            ActiveWakeRingPayload.tryParse(call.arguments as Map<dynamic, dynamic>);
+        if (payload != null) {
+          onRealAlarmRing?.call(payload);
+        }
+      }
+    });
+  }
 
   Future<T?> _invoke<T>(String method, [dynamic arguments]) async {
     if (testHandler != null) {
@@ -47,6 +100,51 @@ class WakeAlarmService {
       debugPrint('WakeAlarmService.$method error: $e');
       return null;
     }
+  }
+
+  Future<ActiveWakeRingPayload?> getActiveRingingAlarm() async {
+    final raw = await _invoke<Map<dynamic, dynamic>>('getActiveRingingAlarm');
+    return ActiveWakeRingPayload.tryParse(raw);
+  }
+
+  Future<void> pauseRealRingAudio() async {
+    await _invoke<bool>('pauseWakeAlarmAudio');
+  }
+
+  Future<void> resumeRealRingAudio() async {
+    await _invoke<bool>('resumeWakeAlarmAudio');
+  }
+
+  Future<void> completeRealRing({
+    required String alarmJson,
+    required int notifId,
+    required bool isWakeUpCheck,
+  }) async {
+    await _invoke<bool>('completeWakeAlarmRing', {
+      'alarmJson': alarmJson,
+      'notifId': notifId,
+      'isWakeUpCheck': isWakeUpCheck,
+    });
+  }
+
+  Future<void> keepWakeUpCheckActive({
+    required String alarmJson,
+    required int notifId,
+  }) async {
+    await _invoke<bool>('keepWakeUpCheckActive', {
+      'alarmJson': alarmJson,
+      'notifId': notifId,
+    });
+  }
+
+  Future<void> snoozeRealRing({
+    required String alarmJson,
+    required int notifId,
+  }) async {
+    await _invoke<bool>('snoozeWakeAlarmRing', {
+      'alarmJson': alarmJson,
+      'notifId': notifId,
+    });
   }
 
   Future<void> scheduleAlarm(WakeAlarm alarm) async {
@@ -109,16 +207,20 @@ class WakeAlarmService {
       return;
     }
 
-    // Web / desktop graceful 3-second audio preview fallback
+    // Web / desktop graceful audio preview fallback
     try {
       _fallbackPreviewPlayer ??= AudioPlayer();
       await _fallbackPreviewPlayer!.setReleaseMode(ReleaseMode.loop);
       await _fallbackPreviewPlayer!
           .setVolume((volumePercent.clamp(10, 100) / 100.0).clamp(0.1, 1.0));
-      final asset = soundType == WakeSoundType.gentle ||
-              soundType == WakeSoundType.nature
-          ? 'sounds/chime.wav'
-          : 'sounds/all_done.wav';
+      final String asset;
+      if (soundType == WakeSoundType.nature) {
+        asset = 'sounds/nature_$soundId.mp3';
+      } else if (soundType == WakeSoundType.gentle) {
+        asset = 'sounds/chime.wav';
+      } else {
+        asset = 'sounds/all_done.wav';
+      }
       await _fallbackPreviewPlayer!.play(AssetSource(asset));
     } catch (e) {
       debugPrint('Web preview fallback skipped: $e');

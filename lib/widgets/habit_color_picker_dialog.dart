@@ -34,8 +34,15 @@ class HabitColorPickerDialog extends StatelessWidget {
         color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-      child: Column(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        16,
+        20,
+        24 + MediaQuery.viewPaddingOf(context).bottom,
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -112,6 +119,7 @@ class HabitColorPickerDialog extends StatelessWidget {
             },
           ),
         ],
+        ),
       ),
     );
   }

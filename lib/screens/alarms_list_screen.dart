@@ -487,56 +487,76 @@ class _AlarmCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
 
-                // Bottom row: sun icon + label + compact 3-dot overflow menu
+                // Bottom row: optional label (never auto-filled if blank) + skipped badge + 3-dot overflow menu
                 Row(
                   children: [
-                    Icon(
-                      Icons.wb_sunny_outlined,
-                      size: 14,
-                      color: amberColor,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              alarm.label.isNotEmpty
-                                  ? alarm.label
-                                  : l10n.translate('alarms_title'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                          if (skippedToday) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: amberColor.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
+                    if (alarm.label.trim().isNotEmpty) ...[
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Flexible(
                               child: Text(
-                                l10n.translate('alarms_skipped_today'),
+                                alarm.label.trim(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: amberColor,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurfaceVariant,
                                 ),
                               ),
                             ),
+                            if (skippedToday) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: amberColor.withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  l10n.translate('alarms_skipped_today'),
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: amberColor,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
-                    ),
+                    ] else ...[
+                      Expanded(
+                        child: skippedToday
+                            ? Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: amberColor.withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    l10n.translate('alarms_skipped_today'),
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: amberColor,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
                     PopupMenuButton<_AlarmCardMenuAction>(
                       key: Key('alarm_menu_btn_${alarm.id}'),
                       padding: EdgeInsets.zero,

@@ -14,9 +14,11 @@ import android.graphics.Canvas
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -56,6 +58,72 @@ class MainActivity : FlutterActivity() {
     }
 
     private var pendingRingtoneResult: MethodChannel.Result? = null
+    private var wakeAlarmsChannel: MethodChannel? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        handleIncomingWakeAlarmIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingWakeAlarmIntent(intent)
+    }
+
+    private fun handleIncomingWakeAlarmIntent(incoming: Intent?) {
+        val isRingAction = incoming?.action == WakeAlarmService.ACTION_OPEN_WAKE_RING
+        val activeMap = WakeAlarmService.getActiveRingingAlarm(this)
+        if (!isRingAction && activeMap == null) return
+
+        applyWakeLockScreenFlags(true)
+        val alarmJson = incoming?.getStringExtra(WakeAlarmService.EXTRA_ALARM_JSON)
+            ?: (activeMap?.get("alarmJson") as? String)
+            ?: return
+        val notifId = incoming?.getIntExtra(
+            WakeAlarmService.EXTRA_NOTIF_ID,
+            (activeMap?.get("notifId") as? Int) ?: WakeAlarmService.NOTIFICATION_ID_BASE
+        ) ?: ((activeMap?.get("notifId") as? Int) ?: WakeAlarmService.NOTIFICATION_ID_BASE)
+
+        WakeAlarmService.saveActiveRingingAlarm(this, alarmJson, notifId)
+        try {
+            wakeAlarmsChannel?.invokeMethod(
+                "onWakeAlarmRing",
+                mapOf(
+                    "alarmJson" to alarmJson,
+                    "notifId" to notifId
+                )
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun applyWakeLockScreenFlags(enable: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            try {
+                setShowWhenLocked(enable)
+                setTurnScreenOn(enable)
+            } catch (_: Exception) {
+            }
+        }
+        if (enable) {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            window.clearFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON
+            )
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -140,14 +208,26 @@ class MainActivity : FlutterActivity() {
                             result.error("INVALID_ARGUMENT", "packageName required", null)
                             return@setMethodCallHandler
                         }
+                        val resetState = call.argument<Boolean>("resetState") ?: true
                         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        val json = org.json.JSONObject(call.arguments as Map<*, *>).toString()
+                        val rawRuleJson = call.argument<String>("ruleJson")?.trim()
+                        val json = if (!rawRuleJson.isNullOrEmpty()) {
+                            try {
+                                org.json.JSONObject(rawRuleJson).toString()
+                            } catch (_: Exception) {
+                                mapToOrgJsonObject(call.arguments as? Map<*, *>).toString()
+                            }
+                        } else {
+                            mapToOrgJsonObject(call.arguments as? Map<*, *>).toString()
+                        }
                         val ed = prefs.edit().putString("rule_v3_$pkg", json)
                         val appName = call.argument<String>("appName")
                         if (!appName.isNullOrBlank()) {
                             ed.putString("name_$pkg", appName)
                         }
-                        ed.remove("state_v3_$pkg")
+                        if (resetState) {
+                            ed.remove("state_v3_$pkg")
+                        }
                         ed.apply()
                         WellbeingMonitorService.startIfNeeded(this)
                         result.success(true)
@@ -266,15 +346,25 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "triggerShieldOverlay" -> {
-                        val intent = Intent(this, WellbeingOverlayActivity::class.java).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            putExtra(WellbeingOverlayActivity.EXTRA_PACKAGE, call.argument<String>("packageName") ?: "")
-                            putExtra(WellbeingOverlayActivity.EXTRA_APP_NAME, call.argument<String>("appName") ?: "")
-                            putExtra(WellbeingOverlayActivity.EXTRA_MODE, call.argument<String>("mode") ?: "pause")
-                            putExtra(WellbeingOverlayActivity.EXTRA_CAN_EXTEND, call.argument<Boolean>("canExtend") ?: false)
-                            putExtra(WellbeingOverlayActivity.EXTRA_IS_FOCUS_LOCK, call.argument<Boolean>("isFocusLock") ?: false)
+                        val pkg = call.argument<String>("packageName") ?: ""
+                        val appName = call.argument<String>("appName") ?: ""
+                        val mode = call.argument<String>("mode") ?: "block"
+                        val shownViaService = MizanAccessibilityService.showTestOverlayIfRunning(
+                            targetKey = pkg,
+                            displayName = appName,
+                            mode = mode
+                        )
+                        if (!shownViaService) {
+                            val intent = Intent(this, WellbeingOverlayActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                putExtra(WellbeingOverlayActivity.EXTRA_PACKAGE, pkg)
+                                putExtra(WellbeingOverlayActivity.EXTRA_APP_NAME, appName)
+                                putExtra(WellbeingOverlayActivity.EXTRA_MODE, mode)
+                                putExtra(WellbeingOverlayActivity.EXTRA_CAN_EXTEND, call.argument<Boolean>("canExtend") ?: false)
+                                putExtra(WellbeingOverlayActivity.EXTRA_IS_FOCUS_LOCK, call.argument<Boolean>("isFocusLock") ?: false)
+                            }
+                            startActivity(intent)
                         }
-                        startActivity(intent)
                         result.success(true)
                     }
                     else -> result.notImplemented()
@@ -386,8 +476,9 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WAKE_ALARMS_CHANNEL)
-            .setMethodCallHandler { call, result ->
+        val wakeCh = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WAKE_ALARMS_CHANNEL)
+        wakeAlarmsChannel = wakeCh
+        wakeCh.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "scheduleWakeAlarm" -> {
                         val args = call.arguments as? Map<*, *>
@@ -467,6 +558,81 @@ class MainActivity : FlutterActivity() {
                     "consumeFiredOneShotAlarmIds" -> {
                         result.success(WakeAlarmManager.consumeFiredOneShotIds(this))
                     }
+                    "getActiveRingingAlarm" -> {
+                        val active = WakeAlarmService.getActiveRingingAlarm(this)
+                        if (active != null) {
+                            applyWakeLockScreenFlags(true)
+                        }
+                        result.success(active)
+                    }
+                    "pauseWakeAlarmAudio" -> {
+                        WakeAlarmAudioEngine.pauseRing(this)
+                        result.success(true)
+                    }
+                    "resumeWakeAlarmAudio" -> {
+                        WakeAlarmAudioEngine.resumeRing(this)
+                        result.success(true)
+                    }
+                    "completeWakeAlarmRing" -> {
+                        val alarmJson = call.argument<String>("alarmJson") ?: "{}"
+                        val notifId = (call.argument<Number>("notifId")?.toInt())
+                            ?: WakeAlarmService.NOTIFICATION_ID_BASE
+                        val isWakeUpCheck = call.argument<Boolean>("isWakeUpCheck") ?: false
+                        val action = if (isWakeUpCheck) {
+                            WakeAlarmService.ACTION_DISMISS_FINAL
+                        } else {
+                            WakeAlarmService.ACTION_DISMISS
+                        }
+                        val svcIntent = Intent(this, WakeAlarmService::class.java).apply {
+                            this.action = action
+                            putExtra(WakeAlarmService.EXTRA_NOTIF_ID, notifId)
+                            putExtra(WakeAlarmService.EXTRA_ALARM_JSON, alarmJson)
+                        }
+                        try {
+                            startService(svcIntent)
+                        } catch (_: Exception) {
+                            WakeAlarmAudioEngine.stop(this)
+                            WakeAlarmService.clearActiveRingingAlarm(this)
+                        }
+                        applyWakeLockScreenFlags(false)
+                        result.success(true)
+                    }
+                    "keepWakeUpCheckActive" -> {
+                        val alarmJson = call.argument<String>("alarmJson") ?: "{}"
+                        val notifId = (call.argument<Number>("notifId")?.toInt())
+                            ?: WakeAlarmService.NOTIFICATION_ID_BASE
+                        val svcIntent = Intent(this, WakeAlarmService::class.java).apply {
+                            this.action = WakeAlarmService.ACTION_KEEP_WAKEUP_CHECK
+                            putExtra(WakeAlarmService.EXTRA_NOTIF_ID, notifId)
+                            putExtra(WakeAlarmService.EXTRA_ALARM_JSON, alarmJson)
+                        }
+                        try {
+                            startService(svcIntent)
+                        } catch (_: Exception) {
+                            WakeAlarmAudioEngine.stop(this)
+                            WakeAlarmService.clearActiveRingingAlarm(this)
+                        }
+                        applyWakeLockScreenFlags(false)
+                        result.success(true)
+                    }
+                    "snoozeWakeAlarmRing" -> {
+                        val alarmJson = call.argument<String>("alarmJson") ?: "{}"
+                        val notifId = (call.argument<Number>("notifId")?.toInt())
+                            ?: WakeAlarmService.NOTIFICATION_ID_BASE
+                        val svcIntent = Intent(this, WakeAlarmService::class.java).apply {
+                            this.action = WakeAlarmService.ACTION_SNOOZE
+                            putExtra(WakeAlarmService.EXTRA_NOTIF_ID, notifId)
+                            putExtra(WakeAlarmService.EXTRA_ALARM_JSON, alarmJson)
+                        }
+                        try {
+                            startService(svcIntent)
+                        } catch (_: Exception) {
+                            WakeAlarmAudioEngine.stop(this)
+                            WakeAlarmService.clearActiveRingingAlarm(this)
+                        }
+                        applyWakeLockScreenFlags(false)
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -535,13 +701,45 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
+    private fun mapToOrgJsonObject(map: Map<*, *>?): org.json.JSONObject {
+        val obj = org.json.JSONObject()
+        if (map == null) return obj
+        for ((k, v) in map) {
+            val key = k?.toString() ?: continue
+            obj.put(key, toOrgJsonValue(v))
+        }
+        return obj
+    }
+
+    private fun toOrgJsonValue(value: Any?): Any {
+        return when (value) {
+            null -> org.json.JSONObject.NULL
+            is org.json.JSONObject, is org.json.JSONArray -> value
+            is Map<*, *> -> mapToOrgJsonObject(value)
+            is Iterable<*> -> {
+                val arr = org.json.JSONArray()
+                for (item in value) {
+                    arr.put(toOrgJsonValue(item))
+                }
+                arr
+            }
+            is Array<*> -> {
+                val arr = org.json.JSONArray()
+                for (item in value) {
+                    arr.put(toOrgJsonValue(item))
+                }
+                arr
+            }
+            is Boolean, is Number, is String -> value
+            else -> value.toString()
+        }
+    }
+
     private fun isAccessibilityServiceEnabled(): Boolean {
-        val expected = ComponentName(this, MizanAccessibilityService::class.java).flattenToString()
-        val enabled = Settings.Secure.getString(
-            contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+        // Return true ONLY when MizanAccessibilityService is actually bound and running.
+        // Android 13–15 can keep the service listed in ENABLED_ACCESSIBILITY_SERVICES
+        // even after killing/restricting it, which previously caused false positives.
+        return MizanAccessibilityService.isRunning()
     }
 
     private fun getCurrentEnabledAliasKey(): String {

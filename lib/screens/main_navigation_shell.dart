@@ -12,6 +12,7 @@ import '../services/cloud_sync_service.dart';
 import '../services/focus_controller.dart';
 import '../services/notification_service.dart';
 import '../services/storage_service.dart';
+import '../services/wake_alarm_service.dart';
 import '../services/wellbeing_service.dart';
 import '../theme/tokens.dart';
 import '../widgets/animated_nav_icons.dart';
@@ -21,6 +22,7 @@ import 'habit_form_screen.dart';
 import 'habit_full_screen_alert.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
+import 'wake_alarm_ring_screen.dart';
 import 'wellbeing_screen.dart';
 
 class MainNavigationShell extends StatefulWidget {
@@ -52,7 +54,10 @@ class MainNavigationShell extends StatefulWidget {
 class _MainNavigationShellState extends State<MainNavigationShell>
     with WidgetsBindingObserver, TickerProviderStateMixin {
   int _currentIndex = 0;
+  bool _wakeRingScreenOpen = false;
   final GlobalKey<State<HomeScreen>> _homeKey = GlobalKey();
+  final GlobalKey<FocusHubScreenState> _focusHubKey =
+      GlobalKey<FocusHubScreenState>();
   StreamSubscription<AuthUser?>? _authSub;
   Timer? _midnightTimer;
   late final AnimationController _todayAnim;
@@ -94,6 +99,14 @@ class _MainNavigationShellState extends State<MainNavigationShell>
         (habitId, dateKey) {
       _openFullScreenHabitAlert(habitId, dateKey);
     };
+    WakeAlarmService.instance.bindRingListener();
+    WakeAlarmService.instance.onRealAlarmRing = (payload) {
+      _openRealWakeAlarmRing(payload);
+    };
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkAndOpenActiveWakeAlarmRing();
+    });
+    widget.wellbeingService.syncAllRulesToNative();
     final pendingAlarm =
         NotificationService.instance.consumePendingFullScreenAlarm();
     if (pendingAlarm != null) {
@@ -172,6 +185,15 @@ class _MainNavigationShellState extends State<MainNavigationShell>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      if (mounted &&
+          !_wakeRingScreenOpen &&
+          (ModalRoute.of(context)?.isCurrent ?? true)) {
+        _focusHubKey.currentState?.resetToFocus();
+      }
+      return;
+    }
     if (state == AppLifecycleState.resumed) {
       _syncAfterBackgroundResume();
     }
@@ -183,6 +205,12 @@ class _MainNavigationShellState extends State<MainNavigationShell>
     await widget.storageService.applyFiredOneShotWakeAlarms();
     await widget.storageService.applyPendingWidgetToggles();
     await widget.storageService.syncHomeWidget();
+    await _checkAndOpenActiveWakeAlarmRing();
+    if (mounted &&
+        !_wakeRingScreenOpen &&
+        (ModalRoute.of(context)?.isCurrent ?? true)) {
+      _focusHubKey.currentState?.resetToFocus();
+    }
     final habits = widget.storageService.loadHabits();
     await NotificationService.instance.topUpHabitReminders(habits);
     try {
@@ -195,6 +223,39 @@ class _MainNavigationShellState extends State<MainNavigationShell>
         await widget.cloudSyncService?.pushCurrentUserSnapshot();
       }
     } catch (_) {}
+  }
+
+  Future<void> _checkAndOpenActiveWakeAlarmRing() async {
+    if (!mounted || _wakeRingScreenOpen) return;
+    final payload = await WakeAlarmService.instance.getActiveRingingAlarm();
+    if (payload != null && mounted) {
+      await _openRealWakeAlarmRing(payload);
+    }
+  }
+
+  Future<void> _openRealWakeAlarmRing(ActiveWakeRingPayload payload) async {
+    if (!mounted || _wakeRingScreenOpen) return;
+    _wakeRingScreenOpen = true;
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => WakeAlarmRingScreen(
+            alarm: payload.alarm,
+            startInWakeUpCheck: payload.isWakeUpCheck,
+            isPreview: false,
+            rawAlarmJson: payload.rawAlarmJson,
+            notifId: payload.notifId,
+          ),
+        ),
+      );
+    } finally {
+      _wakeRingScreenOpen = false;
+    }
+    if (mounted) {
+      await widget.storageService.applyFiredOneShotWakeAlarms();
+      setState(() {});
+    }
   }
 
   void _openFullScreenHabitAlert(String habitId, String? dateKey) {
@@ -258,8 +319,10 @@ class _MainNavigationShellState extends State<MainNavigationShell>
         onJumpToFocus: () => _onTabTapped(1),
       ),
       FocusHubScreen(
+        key: _focusHubKey,
         storageService: widget.storageService,
         focusController: widget.focusController,
+        isActiveTab: _currentIndex == 1,
       ),
       WellbeingScreen(wellbeingService: widget.wellbeingService),
       SettingsScreen(

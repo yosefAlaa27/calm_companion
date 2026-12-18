@@ -304,6 +304,7 @@ object WakeAlarmManager {
         obj.put("wakeUpCheckDelayMinutes", ((args["wakeUpCheckDelayMinutes"] as? Number)?.toInt() ?: 5).coerceIn(1, 30))
         obj.put("wakeUpCheckTimeoutSeconds", ((args["wakeUpCheckTimeoutSeconds"] as? Number)?.toInt() ?: 60).coerceIn(15, 180))
         obj.put("skipOnceDateKey", args["skipOnceDateKey"]?.toString() ?: "")
+        obj.put("wallpaperPath", args["wallpaperPath"]?.toString() ?: "")
         val missionsArr = JSONArray()
         val rawMissions = args["missions"] as? List<*>
         rawMissions?.forEach { item ->
@@ -313,7 +314,8 @@ object WakeAlarmManager {
                 mObj.put("rounds", ((item["rounds"] as? Number)?.toInt() ?: 3).coerceIn(1, 6))
                 mObj.put("targetPhrase", item["targetPhrase"]?.toString() ?: "")
                 mObj.put("problemCount", 2)
-                mObj.put("targetCount", ((item["targetCount"] as? Number)?.toInt() ?: 20).coerceIn(5, 100))
+                mObj.put("mathDifficulty", item["mathDifficulty"]?.toString() ?: "normal")
+                mObj.put("targetCount", ((item["targetCount"] as? Number)?.toInt() ?: 25).coerceIn(10, 100))
                 mObj.put("sensitivity", item["sensitivity"]?.toString() ?: "medium")
                 mObj.put("targetLabel", item["targetLabel"]?.toString() ?: "")
                 missionsArr.put(mObj)

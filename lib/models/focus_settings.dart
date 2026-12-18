@@ -43,8 +43,14 @@ class FocusSettings {
       case 'forest':
       case 'waves':
       case 'wind':
+      case 'thunder':
+      case 'night':
+      case 'birds':
+      case 'clock_tick':
       case 'none':
         return raw!;
+      case 'tick_clock':
+        return 'clock_tick';
       case 'fireplace':
         return 'fire';
       case 'ocean':
