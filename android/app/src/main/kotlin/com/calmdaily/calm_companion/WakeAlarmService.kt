@@ -152,7 +152,7 @@ class WakeAlarmService : Service() {
         // Launch MainActivity directly into the full Flutter WakeAlarmRingScreen
         // so real alarms execute the exact same mission engine as Preview (no bypass).
         val activityIntent = Intent(this, MainActivity::class.java).apply {
-            action = ACTION_OPEN_WAKE_RING
+            this.action = ACTION_OPEN_WAKE_RING
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
