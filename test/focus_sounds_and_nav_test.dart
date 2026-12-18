@@ -12,57 +12,96 @@ import 'package:calm_companion/widgets/animated_nav_icons.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Part A - Focus ambient sounds catalog, persistence & lifecycle', () {
-    test('All ambient sound assets exist, total size < 3MB, and have AR/EN labels', () {
+  group('Part B - Focus cloud-hosted CC0 nature sounds, persistence & lifecycle', () {
+    test('Catalog has exact 5 CC0 nature sounds + none, zero bundled WAVs, AR/EN labels, and LICENSES.md', () {
       final l10nEn = AppLocalizations(const Locale('en'));
       final l10nAr = AppLocalizations(const Locale('ar'));
-      int totalBytes = 0;
 
-      expect(FocusAmbientCatalog.all.first.id, FocusAmbientCatalog.noneId);
-      expect(FocusAmbientCatalog.all.length, greaterThanOrEqualTo(6));
+      expect(FocusAmbientCatalog.all.map((o) => o.id).toList(), [
+        'none',
+        'rain',
+        'fire',
+        'forest',
+        'waves',
+        'wind',
+      ]);
 
       for (final opt in FocusAmbientCatalog.all) {
         expect(l10nEn.translate(opt.l10nKey), isNot(opt.l10nKey));
         expect(l10nAr.translate(opt.l10nKey), isNot(opt.l10nKey));
-        if (opt.assetPath != null) {
-          final file = File('assets/${opt.assetPath}');
-          expect(file.existsSync(), isTrue, reason: 'Missing asset ${file.path}');
-          totalBytes += file.lengthSync();
+        if (opt.id != FocusAmbientCatalog.noneId) {
+          expect(opt.remotePath, 'nature_sounds/${opt.id}.mp3');
+          expect(opt.freesoundCc0Url, startsWith('https://freesound.org/'));
+          final uri = FocusAmbientCatalog.firebaseDownloadUri(
+            opt.remotePath!,
+            bucketOverride: 'mizan-test.appspot.com',
+          );
+          expect(uri.toString(), contains('firebasestorage.googleapis.com'));
+          expect(uri.toString(), contains('nature_sounds%2F${opt.id}.mp3'));
         }
       }
-      expect(totalBytes, lessThan(3 * 1024 * 1024));
+
+      // No ambient/nature sounds are bundled inside the APK assets directory
+      // (short UI feedback chimes like complete.wav are separate).
+      final soundsDir = Directory('assets/sounds');
+      final bundledNature = soundsDir
+          .listSync()
+          .whereType<File>()
+          .where((f) {
+            final name = f.uri.pathSegments.last.toLowerCase();
+            return name.startsWith('focus_') ||
+                name.startsWith('rain.') ||
+                name.startsWith('fire.') ||
+                name.startsWith('forest.') ||
+                name.startsWith('waves.') ||
+                name.startsWith('wind.');
+          })
+          .toList();
+      expect(bundledNature, isEmpty,
+          reason: 'Nature sounds must be cloud-hosted, not bundled in APK');
       expect(File('assets/sounds/LICENSES.md').existsSync(), isTrue);
     });
 
-    test('FocusSettings persists ambientSoundId and defaults safely to none', () {
+    test('FocusSettings persists ambientSoundId & ambientVolume and migrates legacy sound IDs', () {
       const defaults = FocusSettings();
       expect(defaults.ambientSoundId, 'none');
+      expect(defaults.ambientVolume, 0.7);
 
-      final migrated = FocusSettings.fromJson({'focusMin': 20});
-      expect(migrated.ambientSoundId, 'none');
+      expect(FocusSettings.migrateSoundId('fireplace'), 'fire');
+      expect(FocusSettings.migrateSoundId('ocean'), 'waves');
+      expect(FocusSettings.migrateSoundId('tick_clock'), 'none');
+      expect(FocusSettings.migrateSoundId('rain'), 'rain');
 
-      final custom = defaults.copyWith(ambientSoundId: 'rain');
+      final migrated = FocusSettings.fromJson({
+        'focusMin': 20,
+        'ambientSoundId': 'fireplace',
+      });
+      expect(migrated.ambientSoundId, 'fire');
+      expect(migrated.ambientVolume, 0.7);
+
+      final custom = defaults.copyWith(ambientSoundId: 'rain', ambientVolume: 0.45);
       final roundTrip = FocusSettings.fromJson(custom.toJson());
       expect(roundTrip.ambientSoundId, 'rain');
+      expect(roundTrip.ambientVolume, closeTo(0.45, 0.001));
     });
 
-    test('FocusController starts ambient loop on start and stops on pause/reset', () async {
+    test('FocusController syncs ambient sound ID on start and stops on pause/reset', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
       final storage = StorageService(prefs);
       final fc = FocusController(storage);
 
-      await fc.updateSettings(fc.settings.copyWith(ambientSoundId: 'tick_clock'));
+      await fc.updateSettings(fc.settings.copyWith(ambientSoundId: 'rain'));
       expect(FocusAmbientPlayer.instance.activeLoopId, isNull);
 
       fc.start();
-      expect(FocusAmbientPlayer.instance.activeLoopId, 'tick_clock');
+      expect(FocusAmbientPlayer.instance.activeLoopId, 'rain');
 
       fc.pause();
       expect(FocusAmbientPlayer.instance.activeLoopId, isNull);
 
       fc.start();
-      expect(FocusAmbientPlayer.instance.activeLoopId, 'tick_clock');
+      expect(FocusAmbientPlayer.instance.activeLoopId, 'rain');
 
       fc.reset();
       expect(FocusAmbientPlayer.instance.activeLoopId, isNull);

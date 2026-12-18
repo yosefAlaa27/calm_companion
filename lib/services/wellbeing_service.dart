@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/app_limit_rule.dart';
 import '../models/app_usage_info.dart';
 import 'permission_service.dart';
+import 'website_blocker_helper.dart';
 import 'wellbeing_buckets.dart';
 
 class WellbeingService {
@@ -18,6 +19,9 @@ class WellbeingService {
   static const String _keyExcludedPackages = 'mizan_excluded_packages_v1';
   static const String _keyLimitRulesV3 = 'mizan_limit_rules_v3';
   static const String _keyLimitsFilter = 'mizan_limits_filter_v1';
+  static const String _keyAppsSortMode = 'mizan_limits_apps_sort_v1';
+  static const String _keyWebsitesSortMode = 'mizan_limits_websites_sort_v1';
+  static const String _keyStrictBlockSession = 'mizan_strict_block_v1';
   static const String _keyNextGroupNumber = 'mizan_next_group_number_v1';
 
   final SharedPreferences _prefs;
@@ -78,6 +82,9 @@ class WellbeingService {
       _keyPauseSeconds,
       _keyExcludedPackages,
       _keyLimitRulesV3,
+      _keyAppsSortMode,
+      _keyWebsitesSortMode,
+      _keyStrictBlockSession,
     ]) {
       final guestKey = 'guest_$base';
       final userKey = '$targetPrefix$base';
@@ -98,6 +105,10 @@ class WellbeingService {
         'pauseSeconds': _loadPauseSeconds(),
         'excludedPackages': loadExcludedPackages().toList(),
         'limitRulesV3': loadLimitRules().map((k, v) => MapEntry(k, v.toJson())),
+        'appsSortMode': loadAppsSortMode(),
+        'websitesSortMode': loadWebsitesSortMode(),
+        if (loadStrictBlockSession() != null)
+          'strictBlockSession': loadStrictBlockSession()!.toJson(),
       };
 
   Future<void> importUserSettings(Map<String, dynamic> data) async {
@@ -157,6 +168,21 @@ class WellbeingService {
             debugPrint('setAppRule on import error: $e');
           }
         }
+      }
+    }
+    if (data['appsSortMode'] is String) {
+      await saveAppsSortMode(data['appsSortMode'] as String);
+    }
+    if (data['websitesSortMode'] is String) {
+      await saveWebsitesSortMode(data['websitesSortMode'] as String);
+    }
+    if (data['strictBlockSession'] is Map) {
+      final s = StrictBlockSession.fromJson(
+        Map<String, dynamic>.from(data['strictBlockSession'] as Map),
+      );
+      if (s.isActiveAt(DateTime.now().millisecondsSinceEpoch)) {
+        await _prefs.setString(_wk(_keyStrictBlockSession), jsonEncode(s.toJson()));
+        await _syncStrictBlockToNative(s);
       }
     }
   }
@@ -306,6 +332,7 @@ class WellbeingService {
   }
 
   Future<void> deleteLimitRule(String packageName) async {
+    if (isStrictBlockActive()) return;
     final rules = loadLimitRules();
     rules.remove(packageName);
     await _prefs.setString(
@@ -336,6 +363,82 @@ class WellbeingService {
     await _prefs.setString(_wk(_keyLimitsFilter), normalized);
   }
 
+  /// Separate persisted sort modes for Apps and Websites (`byUsage`, `blockedFirst`, `byName`).
+  String loadAppsSortMode() =>
+      LimitsSortMode.fromKey(_prefs.getString(_wk(_keyAppsSortMode))).name;
+
+  Future<void> saveAppsSortMode(String mode) async {
+    final normalized = LimitsSortMode.fromKey(mode).name;
+    await _prefs.setString(_wk(_keyAppsSortMode), normalized);
+    onDataChanged?.call();
+  }
+
+  String loadWebsitesSortMode() =>
+      LimitsSortMode.fromKey(_prefs.getString(_wk(_keyWebsitesSortMode))).name;
+
+  Future<void> saveWebsitesSortMode(String mode) async {
+    final normalized = LimitsSortMode.fromKey(mode).name;
+    await _prefs.setString(_wk(_keyWebsitesSortMode), normalized);
+    onDataChanged?.call();
+  }
+
+  StrictBlockSession? loadStrictBlockSession() {
+    final raw = _prefs.getString(_wk(_keyStrictBlockSession));
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return StrictBlockSession.fromJson(
+        Map<String, dynamic>.from(jsonDecode(raw) as Map),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool isStrictBlockActive({int? nowMs}) {
+    final session = loadStrictBlockSession();
+    if (session == null) return false;
+    return session.isActiveAt(nowMs ?? DateTime.now().millisecondsSinceEpoch);
+  }
+
+  bool isTargetLockedByStrictBlock(String targetKey, {int? nowMs}) {
+    final session = loadStrictBlockSession();
+    if (session == null) return false;
+    return session.locksTarget(
+      targetKey,
+      nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  Future<StrictBlockSession> activateStrictBlock({
+    required int durationMinutes,
+    required List<String> targets,
+    int? nowMs,
+  }) async {
+    final clampedMin = durationMinutes.clamp(1, 24 * 60);
+    final baseMs = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final cleanTargets = targets.map((t) => t.trim()).where((t) => t.isNotEmpty).toSet().toList();
+    final session = StrictBlockSession(
+      endTimestampMs: baseMs + clampedMin * 60 * 1000,
+      lockedTargets: cleanTargets,
+    );
+    await _prefs.setString(
+      _wk(_keyStrictBlockSession),
+      jsonEncode(session.toJson()),
+    );
+    onDataChanged?.call();
+    await _syncStrictBlockToNative(session);
+    return session;
+  }
+
+  Future<void> _syncStrictBlockToNative(StrictBlockSession session) async {
+    if (!isAndroidNative) return;
+    try {
+      await _channel.invokeMethod('setStrictBlock', session.toJson());
+    } catch (e) {
+      debugPrint('setStrictBlock error: $e');
+    }
+  }
+
   /// Allocates a stable sequential group number (1, 2, 3...) for newly created groups.
   Future<int> allocateGroupNumber() async {
     final existingMax = loadLimitRules()
@@ -352,6 +455,7 @@ class WellbeingService {
     int? pausedUntilMs,
     bool indefinitely = false,
   }) async {
+    if (isStrictBlockActive()) return;
     final rules = loadLimitRules();
     final existing = rules[packageName];
     if (existing == null) return;
@@ -398,6 +502,7 @@ class WellbeingService {
   }
 
   Future<void> toggleLimitRuleEnabled(String packageName, bool enabled) async {
+    if (!enabled && isStrictBlockActive()) return;
     final rules = loadLimitRules();
     final existing = rules[packageName];
     if (existing == null) return;

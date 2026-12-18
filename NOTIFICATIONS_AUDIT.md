@@ -1,9 +1,9 @@
 # Mizan 360 — Notifications Audit (`NOTIFICATIONS_AUDIT.md`)
 
-## Root Cause of the Empty Notification
-- **Source**: `WellbeingMonitorService.buildNotification()` (`android/app/src/main/kotlin/com/calmdaily/calm_companion/WellbeingMonitorService.kt`, channel `mizan_wellbeing_bg_silent`, ID `9201`).
-- **Cause**: The foreground service `NotificationCompat.Builder` set only `.setSmallIcon(...)`, `.setOngoing(true)`, `.setSilent(true)`, and `.setPriority(PRIORITY_MIN)` with **no `.setContentTitle(...)` and no `.setContentText(...)`**. On Android 12+, the OS still renders foreground-service notifications in the shade, resulting in a blank/empty notification row.
-- **Fix**: Added localized non-empty title (`"Mizan 360"` / `"ميزان 360"`), localized body (`"App limits protection is active"` / `"حماية حدود التطبيقات نشطة"`), and tap intent opening `MainActivity`.
+## Current Architecture (Minimal, Zero-Vibration, Zero Persistent Notifications)
+- App blocking, website blocking, and Strict Block run exclusively through `MizanAccessibilityService.kt` — **no foreground service** and **no persistent notification**.
+- Every remaining notification channel has **vibration disabled** (`enableVibration: false`) and the `VIBRATE` permission has been removed from `AndroidManifest.xml`.
+- On app startup (`MainActivity` + `NotificationService.init()`) and device reboot (`BootCompletedReceiver`), all removed notification IDs (`9001, 9002, 9101, 9103, 9201, 9202, 9203, 9204`) are cancelled and all 11 removed/legacy channels are deleted via `deleteNotificationChannel`.
 
 ---
 
@@ -11,14 +11,27 @@
 
 | # | Source | Channel ID | Notif ID | Trigger | Title (AR / EN) | Body (AR / EN) | Actions | Status |
 |---|---|---|---|---|---|---|---|---|
-| 1 | `WellbeingMonitorService.kt` (`buildNotification`) | `mizan_wellbeing_bg_silent` | `9201` | Foreground service running while any limit rule is active | `ميزان 360` / `Mizan 360` | `حماية حدود التطبيقات نشطة` / `App limits protection is active` | Tap -> open app | **Fixed** (was empty!) |
-| 2 | `WellbeingMonitorService.kt` (`showOneMinuteWarning`) | `mizan_wellbeing_warn` | `9204` | `useLimit` reaches <= 60s remaining | `تبقّت دقيقة واحدة` / `1 minute left` | `تبقّت دقيقة واحدة فقط لاستخدام «{app}» قبل بدء الحظر.` / `1 minute left for {app} before the block starts.` | None (auto-cancel) | **Localized AR/EN** |
-| 3 | `WellbeingMonitorService.kt` (`postOngoingIndicatorNotification`) | `mizan_wellbeing_session` | `9202` | Active limited app in foreground when overlay permission is missing | `ميزان 360 · {app}` / `Mizan 360 · {app}` | `{mm:ss} · {primaryLabel}` (non-empty fallback) | `إنهاء الجلسة` / `End session` (mindfulPause only) | **Localized AR/EN** |
-| 4 | `WellbeingMonitorService.kt` (`launchOverlay` FSI fallback) | `mizan_wellbeing_warn` | `9203` | Fallback only if `startActivity(WellbeingOverlayActivity)` throws | `وقفة تأمل: {app}` or `انتهى وقت {app}` / `Mindful pause: {app}` or `Time limit reached: {app}` | `unlockText` (non-empty fallback) | Full-screen intent | **Localized AR/EN** |
-| 5 | `notification_service.dart` (`AndroidNotificationScheduler`) | `mizan_habit_reminders` | FNV-1a per habit/date | Scheduled standard habit reminder (daily/weekly/everyXDays/once/snooze) | `{emoji} حان وقت «{habit}»` / `{emoji} Time for "{habit}"` | Rotating encouraging prompt (AR / EN) | `تمّت ✓` / `Mark as done`, `ذكّرني بعد X دقيقة/دقائق` / `Remind in X min` | **Active** (dynamic snooze, no Skip) |
-| 6 | ~~`notification_service.dart` fallback alarm~~ | ~~`mizan_habit_alarms_v3_sound_only`~~ | — | **REMOVED** (full-screen alarms run exclusively through native #7; channel deleted on startup) | — | — | — | **Removed** |
-| 7 | `HabitAlarmService.kt` (`buildAlarmNotification`) | `mizan_habit_alarms_v3` | `9400 + (alarmId % 50)` | Native full-screen habit alarm (sound only, no vibration) | Habit reminder title (non-empty fallback) | Habit reminder body (non-empty fallback) | `تمّت ✓` / `Mark as done`, `ذكّرني بعد X دقيقة/دقائق` / `Remind in X min` | **Active** (dynamic snooze, sound-only) |
-| 8 | ~~`FocusForegroundService.kt`~~ | ~~`mizan_focus_service`~~ | ~~`9101`~~ | **REMOVED** (focus state persisted without foreground notification; channel deleted on startup) | — | — | — | **Removed** |
-| 9 | ~~`FocusLeaveAlarmReceiver.kt`~~ | ~~`mizan_focus_alerts`~~ | ~~`9103`~~ | **REMOVED** (strict-mode failure recorded silently without notification; channel deleted on startup) | — | — | — | **Removed** |
-| 10 | `notification_service.dart` (`showTimerCompleteNotification` / `scheduleFocusEndNotification`) | `mizan_focus_notifications` | `9001` | Focus phase completed | `انتهت جلسة التركيز` or `انتهت الاستراحة` / `Focus session complete` or `Break complete` | `ميزان 360 • حان وقت الانتقال للفترة التالية` / `Mizan 360 • Ready for the next phase` | Tap -> open app | **Dedicated channel & Localized AR/EN** |
-| 11 | `notification_service.dart` (`showStayInAppWarningNotification`) | `mizan_focus_notifications` | `9002` | User leaves app in strict focus mode (5s grace warning) | `تنبيه التركيز` / `Focus warning` | `ارجع للتطبيق خلال 5 ثوانٍ وإلا ستفشل الجلسة` / `Return to the app within 5 seconds or the session will fail` | Tap -> open app | **Dedicated channel & Localized AR/EN** |
+| 1 | ~~`WellbeingMonitorService.kt`~~ | ~~`mizan_wellbeing_bg_silent`~~ | ~~`9201`~~ | **REMOVED** (Foreground service retired; blocking runs via Accessibility-only) | — | — | — | **Removed** |
+| 2 | ~~`WellbeingMonitorService.kt`~~ | ~~`mizan_wellbeing_warn`~~ | ~~`9204`~~ | **REMOVED** ("1 minute left" warning removed) | — | — | — | **Removed** |
+| 3 | ~~`WellbeingMonitorService.kt`~~ | ~~`mizan_wellbeing_session`~~ | ~~`9202`~~ | **REMOVED** (Ongoing indicator notification removed) | — | — | — | **Removed** |
+| 4 | ~~`WellbeingMonitorService.kt`~~ | ~~`mizan_wellbeing_warn`~~ | ~~`9203`~~ | **REMOVED** (FSI fallback notification removed) | — | — | — | **Removed** |
+| 5 | `notification_service.dart` (`AndroidNotificationScheduler`) | `mizan_habit_reminders_v2` | FNV-1a per habit/date | Scheduled standard habit reminder (daily / weekly / everyXDays / once / snooze) | `حان وقت «{habit}»` / `Time for "{habit}"` | Rotating encouraging prompt (AR / EN) | `تمّت ✓` / `Mark as done`, `ذكّرني بعد X دقيقة/دقائق` / `Remind in X min` (dynamic snooze, no Skip) | **Active** (no vibration) |
+| 6 | ~~`notification_service.dart` fallback alarm~~ | ~~`mizan_habit_alarms_v3_sound_only`~~ | — | **REMOVED** (Full-screen alarms run exclusively via native #7) | — | — | — | **Removed** |
+| 7 | `HabitAlarmService.kt` (`buildAlarmNotification`) | `mizan_habit_alarms_v3` | `9400 + (alarmId % 50)` | Native full-screen habit alarm (sound only, no vibration, shown only while ringing) | Habit reminder title (non-empty fallback) | Habit reminder body (non-empty fallback) | `تمّت ✓` / `Mark as done`, `ذكّرني بعد X دقيقة/دقائق` / `Remind in X min` (dynamic snooze, no Skip) | **Active** (sound-only, no vibration) |
+| 8 | ~~`FocusForegroundService.kt`~~ | ~~`mizan_focus_service`~~ | ~~`9101`~~ | **REMOVED** (Focus state persisted without foreground notification) | — | — | — | **Removed** |
+| 9 | ~~`FocusLeaveAlarmReceiver.kt`~~ | ~~`mizan_focus_alerts`~~ | ~~`9103`~~ | **REMOVED** (Strict-mode leave failure recorded silently without notification) | — | — | — | **Removed** |
+| 10 | ~~`notification_service.dart`~~ | ~~`mizan_focus_notifications`~~ | ~~`9001`~~ | **REMOVED** (Focus timer completion notification removed) | — | — | — | **Removed** |
+| 11 | ~~`notification_service.dart`~~ | ~~`mizan_focus_notifications`~~ | ~~`9002`~~ | **REMOVED** (Strict-mode leave warning notification removed) | — | — | — | **Removed** |
+
+### Deleted / Legacy Channels Cleaned Up on Startup & Boot
+1. `mizan_wellbeing_monitor`
+2. `mizan_wellbeing_bg_silent`
+3. `mizan_wellbeing_warn`
+4. `mizan_wellbeing_session`
+5. `mizan_focus_service`
+6. `mizan_focus_alerts`
+7. `mizan_focus_notifications`
+8. `mizan_habit_reminders` (migrated to `mizan_habit_reminders_v2` with vibration disabled)
+9. `mizan_habit_alarms`
+10. `mizan_habit_alarms_v2`
+11. `mizan_habit_alarms_v3_sound_only`

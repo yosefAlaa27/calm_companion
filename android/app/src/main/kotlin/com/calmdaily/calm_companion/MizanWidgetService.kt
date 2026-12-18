@@ -21,7 +21,8 @@ private data class WidgetHabitItem(
     val accentColor: Int?,
     val name: String,
     val done: Boolean,
-    val streak: Int
+    val streak: Int,
+    val orderIndex: Int
 )
 
 private class MizanWidgetRemoteViewsFactory(
@@ -90,10 +91,12 @@ private class MizanWidgetRemoteViewsFactory(
                         accentColor = accentObj,
                         name = obj.optString("name", ""),
                         done = obj.optBoolean("done", false),
-                        streak = obj.optInt("streak", 0)
+                        streak = obj.optInt("streak", 0),
+                        orderIndex = obj.optInt("orderIndex", i)
                     )
                 )
             }
+            items.sortWith(compareBy<WidgetHabitItem>({ it.done }, { it.orderIndex }))
         } catch (_: Exception) {
         }
     }

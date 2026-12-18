@@ -23,7 +23,6 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
   late bool _extraJoy;
   late bool _completionSound;
   late bool _allDoneSound;
-  late String _completedDisplayMode; // 'bottom', 'inline', 'custom'
   late String _sortMode; // 'period', 'custom'
   late List<Habit> _orderedHabits;
 
@@ -37,7 +36,6 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
     _extraJoy = widget.storageService.loadExtraJoy();
     _completionSound = widget.storageService.loadCompletionSound();
     _allDoneSound = widget.storageService.loadAllDoneSound();
-    _completedDisplayMode = widget.storageService.loadCompletedHabitsDisplayMode();
     _sortMode = widget.storageService.loadHabitSortMode();
 
     final habits = widget.storageService.loadHabits();
@@ -68,8 +66,7 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final showCustomOrderList =
-        _completedDisplayMode == 'custom' || _sortMode == 'custom';
+    final showCustomOrderList = _sortMode == 'custom';
 
     final content = Scaffold(
       appBar: AppBar(
@@ -194,91 +191,7 @@ class _MoreCustomizationScreenState extends State<MoreCustomizationScreen> {
             ),
             const SizedBox(height: 22),
 
-            // 2. Completed Habits Display Mode (Bottom, Inline, Custom)
-            _SectionHeader(title: l10n.translate('completed_habits_display_title')),
-            const SizedBox(height: 8),
-
-            Container(
-              decoration: BoxDecoration(
-                color: isDark ? MizanColors.cardDark : MizanColors.cardLight,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: isDark ? MizanColors.borderDark : MizanColors.borderLight,
-                ),
-              ),
-              child: Column(
-                children: [
-                  RadioListTile<String>(
-                    title: Text(
-                      l10n.translate('completed_display_bottom'),
-                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      l10n.translate('completed_display_bottom_desc'),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight,
-                      ),
-                    ),
-                    value: 'bottom',
-                    groupValue: _completedDisplayMode,
-                    onChanged: (val) async {
-                      if (val != null) {
-                        setState(() => _completedDisplayMode = val);
-                        await widget.storageService.saveCompletedHabitsDisplayMode(val);
-                      }
-                    },
-                  ),
-                  Divider(height: 1, color: isDark ? MizanColors.borderDark : MizanColors.borderLight),
-                  RadioListTile<String>(
-                    title: Text(
-                      l10n.translate('completed_display_inline'),
-                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      l10n.translate('completed_display_inline_desc'),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight,
-                      ),
-                    ),
-                    value: 'inline',
-                    groupValue: _completedDisplayMode,
-                    onChanged: (val) async {
-                      if (val != null) {
-                        setState(() => _completedDisplayMode = val);
-                        await widget.storageService.saveCompletedHabitsDisplayMode(val);
-                      }
-                    },
-                  ),
-                  Divider(height: 1, color: isDark ? MizanColors.borderDark : MizanColors.borderLight),
-                  RadioListTile<String>(
-                    title: Text(
-                      l10n.translate('sort_by_custom'),
-                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      l10n.translate('completed_display_custom_desc'),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight,
-                      ),
-                    ),
-                    value: 'custom',
-                    groupValue: _completedDisplayMode,
-                    onChanged: (val) async {
-                      if (val != null) {
-                        setState(() => _completedDisplayMode = val);
-                        await widget.storageService.saveCompletedHabitsDisplayMode(val);
-                      }
-                    },
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 22),
-
-            // 3. Sort Habits By (By time of day, Custom)
+            // 2. Sort Habits By (By time of day, Custom)
             _SectionHeader(title: l10n.translate('sort_habits_title')),
             const SizedBox(height: 8),
 

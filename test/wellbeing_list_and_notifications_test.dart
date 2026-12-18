@@ -259,18 +259,30 @@ void main() {
       }
     });
 
-    test('Focus notifications 9001/9002 use their own dedicated channel ID', () {
+    test('All 11 removed/legacy channels and IDs are cleaned up; standard channel uses v2 no-vibration', () {
       expect(
-        AndroidNotificationScheduler.channelFocusId,
-        isNot(AndroidNotificationScheduler.channelStandardId),
+        AndroidNotificationScheduler.channelStandardId,
+        'mizan_habit_reminders_v2',
       );
       expect(
         AndroidNotificationScheduler.deletedChannelIds,
         containsAll([
-          'mizan_habit_alarms_v3_sound_only',
+          'mizan_wellbeing_monitor',
+          'mizan_wellbeing_bg_silent',
+          'mizan_wellbeing_warn',
+          'mizan_wellbeing_session',
           'mizan_focus_service',
           'mizan_focus_alerts',
+          'mizan_focus_notifications',
+          'mizan_habit_reminders',
+          'mizan_habit_alarms',
+          'mizan_habit_alarms_v2',
+          'mizan_habit_alarms_v3_sound_only',
         ]),
+      );
+      expect(
+        AndroidNotificationScheduler.removedNotificationIds,
+        containsAll([9001, 9002, 9101, 9103, 9201, 9202, 9203, 9204]),
       );
     });
 
@@ -310,28 +322,26 @@ void main() {
 
       expect(first, isTrue);
       expect(second, isFalse);
-      expect(prefs.getBool('mizan_notif_reschedule_v3'), isTrue);
+      expect(prefs.getBool('mizan_notif_reschedule_v4'), isTrue);
     });
 
-    test('Native Kotlin notification builders all set non-empty setContentTitle and setContentText, and removed #8/#9 post none', () {
-      final activeKotlinFiles = [
-        'android/app/src/main/kotlin/com/calmdaily/calm_companion/WellbeingMonitorService.kt',
+    test('Only HabitAlarmService posts native notifications (with non-empty title/body & no vibration); WellbeingMonitorService and Focus services post none', () {
+      final alarmContent = File(
         'android/app/src/main/kotlin/com/calmdaily/calm_companion/HabitAlarmService.kt',
-      ];
-      for (final path in activeKotlinFiles) {
-        final content = File(path).readAsStringSync();
-        final builders = RegExp(r'NotificationCompat\.Builder\([\s\S]*?\.build\(\)')
-            .allMatches(content)
-            .toList();
-        expect(builders, isNotEmpty, reason: 'Expected NotificationCompat.Builder in $path');
-        for (final m in builders) {
-          final block = m.group(0)!;
-          expect(block.contains('.setContentTitle('), isTrue, reason: 'Missing setContentTitle in $path');
-          expect(block.contains('.setContentText('), isTrue, reason: 'Missing setContentText in $path');
-        }
+      ).readAsStringSync();
+      final builders = RegExp(r'NotificationCompat\.Builder\([\s\S]*?\.build\(\)')
+          .allMatches(alarmContent)
+          .toList();
+      expect(builders, isNotEmpty);
+      for (final m in builders) {
+        final block = m.group(0)!;
+        expect(block.contains('.setContentTitle('), isTrue);
+        expect(block.contains('.setContentText('), isTrue);
       }
+      expect(alarmContent.contains('enableVibration(false)'), isTrue);
 
       final removedNotifFiles = [
+        'android/app/src/main/kotlin/com/calmdaily/calm_companion/WellbeingMonitorService.kt',
         'android/app/src/main/kotlin/com/calmdaily/calm_companion/FocusForegroundService.kt',
         'android/app/src/main/kotlin/com/calmdaily/calm_companion/FocusLeaveAlarmReceiver.kt',
       ];
@@ -341,6 +351,8 @@ void main() {
             reason: 'Removed notification builder still present in $path');
         expect(content.contains('.notify('), isFalse,
             reason: 'Removed notification notify() call still present in $path');
+        expect(content.contains('startForeground('), isFalse,
+            reason: 'Foreground service notification still present in $path');
       }
     });
   });

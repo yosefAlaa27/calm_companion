@@ -2,10 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/app_localizations.dart';
@@ -232,13 +229,6 @@ class _MainNavigationShellState extends State<MainNavigationShell>
 
   void _onTabTapped(int index) {
     setState(() => _currentIndex = index);
-    // Focus tab animation is strictly visual only (no sound, no haptics).
-    if (index != 1 &&
-        !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS)) {
-      HapticFeedback.selectionClick();
-    }
     if (MediaQuery.disableAnimationsOf(context)) return;
     switch (index) {
       case 0:

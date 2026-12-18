@@ -97,17 +97,22 @@ void main() {
 
       await ns.scheduleHabitReminder(daily, now: DateTime(2026, 12, 17, 7, 0));
       await ns.scheduleHabitReminder(weekly, now: DateTime(2026, 12, 17, 7, 0));
+      // Focus end notification (#10) was intentionally removed; calling it must be a no-op.
       await ns.scheduleFocusEndNotification(
         title: 'Focus',
         body: 'Done',
         scheduledAt: DateTime.now().add(const Duration(minutes: 10)),
       );
 
-      expect(scheduler.scheduled.length, greaterThanOrEqualTo(4));
+      expect(scheduler.scheduled.length, greaterThanOrEqualTo(3));
+      expect(
+        scheduler.scheduled.containsKey(NotificationService.focusEndNotificationId),
+        isFalse,
+      );
 
       await ns.cancelAllHabitReminders(previousHabits: [daily, weekly]);
 
-      expect(scheduler.scheduled.keys, [NotificationService.focusEndNotificationId]);
+      expect(scheduler.scheduled, isEmpty);
     });
 
     test('rescheduleAllHabitReminders clears previous user reminders and schedules only active habits', () async {

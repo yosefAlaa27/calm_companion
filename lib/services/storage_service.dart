@@ -212,6 +212,24 @@ class StorageService extends ChangeNotifier {
       completedDisplayMode: loadCompletedHabitsDisplayMode(),
       customOrder: loadCustomHabitOrder(),
     );
+    // Assign stable pre-completion orderIndex based on custom/period order
+    final baseOrdered = List<Habit>.from(ordered);
+    final customOrder = loadCustomHabitOrder();
+    final sortMode = loadHabitSortMode();
+    baseOrdered.sort((a, b) {
+      if (sortMode == 'custom') {
+        final ia = customOrder.indexOf(a.id);
+        final ib = customOrder.indexOf(b.id);
+        if (ia != -1 && ib != -1) return ia.compareTo(ib);
+        if (ia != -1) return -1;
+        if (ib != -1) return 1;
+      }
+      final pc = a.earliestPeriod.priority.compareTo(b.earliestPeriod.priority);
+      return pc != 0 ? pc : a.title.compareTo(b.title);
+    });
+    final baseIdx = <String, int>{
+      for (int i = 0; i < baseOrdered.length; i++) baseOrdered[i].id: i,
+    };
     final snapshot = ordered
         .map((h) => {
               'id': h.id,
@@ -222,6 +240,7 @@ class StorageService extends ChangeNotifier {
               'period': h.periods.isNotEmpty ? h.periods.first.name : '',
               'periods': h.periods.map((p) => p.name).toList(),
               'done': h.isCompletedOn(today),
+              'orderIndex': baseIdx[h.id] ?? 0,
               'streak': calculateHabitStreak(
                 h,
                 asOf: today,
@@ -445,14 +464,12 @@ class StorageService extends ChangeNotifier {
     _notifyAndSync();
   }
 
-  String loadCompletedHabitsDisplayMode() {
-    final val = _prefs.getString(_k(_keyCompletedDisplayMode)) ?? 'bottom';
-    if (val == 'hide') return 'bottom';
-    return val;
-  }
+  /// Safe migration: completed habits always move immediately to the bottom
+  /// globally, regardless of any legacy saved value ('inline', 'custom', 'hide').
+  String loadCompletedHabitsDisplayMode() => 'bottom';
 
   Future<void> saveCompletedHabitsDisplayMode(String mode) async {
-    await _prefs.setString(_k(_keyCompletedDisplayMode), mode);
+    await _prefs.setString(_k(_keyCompletedDisplayMode), 'bottom');
     _notifyAndSync();
     await syncHomeWidget();
   }
