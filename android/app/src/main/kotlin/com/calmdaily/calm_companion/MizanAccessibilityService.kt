@@ -215,6 +215,9 @@ class MizanAccessibilityService : AccessibilityService() {
     private var blockWindowController: WellbeingBlockWindowController? = null
     private var currentForegroundPkg: String? = null
     private var currentBrowserDomain: String? = null
+    private var lastTrackedDomain: String? = null
+    private var lastTrackedDomainMs: Long = 0L
+    private var lastWebsitePruneDay: String = ""
     private var overlayVisible: Boolean = false
     private var overlayActivityLaunchMs: Long = 0L
     private var lastUrlScanMs: Long = 0L
@@ -561,9 +564,11 @@ class MizanAccessibilityService : AccessibilityService() {
                         shouldTick = true
                     }
                     webShowingPill = webRes.showingPill
-                } else if (hasAnyWebsiteRules()) {
+                } else {
                     shouldTick = true
                 }
+            } else {
+                shouldTick = true
             }
         } else if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             currentBrowserDomain = null
@@ -732,8 +737,59 @@ class MizanAccessibilityService : AccessibilityService() {
         val showingPill: Boolean = false
     )
 
+    private fun recordWebsiteDailyUsage(
+        domain: String,
+        isTick: Boolean,
+        domainChanged: Boolean
+    ) {
+        if (domain.isBlank()) return
+        try {
+            val prefs = getSharedPreferences(WellbeingMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
+            val today = WellbeingMonitorService.todayKey()
+            val storageKey = "web_daily_usage_$today"
+            val raw = prefs.getString(storageKey, null)
+            val root = try {
+                if (raw != null) JSONObject(raw) else JSONObject()
+            } catch (_: Exception) {
+                JSONObject()
+            }
+            val entry = root.optJSONObject(domain) ?: JSONObject()
+            var sec = entry.optLong("sec", 0L)
+            var opens = entry.optInt("opens", 0)
+            val now = System.currentTimeMillis()
+            if (domainChanged) {
+                val isRecentSame = domain == lastTrackedDomain && (now - lastTrackedDomainMs) < 10_000L
+                if (!isRecentSame || opens <= 0) {
+                    opens += 1
+                }
+            }
+            if (isTick) {
+                sec += 1L
+                if (opens <= 0) opens = 1
+            }
+            lastTrackedDomain = domain
+            lastTrackedDomainMs = now
+            entry.put("sec", sec)
+            entry.put("opens", opens)
+            entry.put("lastVisitMs", now)
+            root.put(domain, entry)
+
+            val ed = prefs.edit().putString(storageKey, root.toString())
+            if (lastWebsitePruneDay != today) {
+                lastWebsitePruneDay = today
+                for (k in prefs.all.keys) {
+                    if (k.startsWith("web_daily_usage_") && k != storageKey) {
+                        ed.remove(k)
+                    }
+                }
+            }
+            ed.apply()
+        } catch (_: Exception) {
+        }
+    }
+
     private fun checkBrowserWebsiteRules(browserPkg: String, isTick: Boolean): WebCheckResult {
-        val visitedDomain = extractBrowserDomain(browserPkg) ?: return WebCheckResult(false, false)
+        val visitedDomain = extractBrowserDomain(browserPkg) ?: return WebCheckResult(false, true)
         val domainChanged = currentBrowserDomain != visitedDomain
         currentBrowserDomain = visitedDomain
 
@@ -760,7 +816,7 @@ class MizanAccessibilityService : AccessibilityService() {
 
         val prefs = getSharedPreferences(WellbeingMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        var needsTick = hasAnyWebsiteRules()
+        var needsTick = true
         var showingPill = false
 
         for ((key, value) in prefs.all) {
@@ -830,6 +886,8 @@ class MizanAccessibilityService : AccessibilityService() {
                         needsTick = true
                         continue
                     }
+                    val groupId = rule.optString("groupId", "")
+                    val sharedGroup = rule.optBoolean("sharedGroupCounter", false) && groupId.isNotEmpty()
                     val allowedMins = readAllowedMinutes(rule)
                     val period = rule.optString("period", "day")
                     val periodKey = if (period == "hour") {
@@ -837,7 +895,11 @@ class MizanAccessibilityService : AccessibilityService() {
                     } else {
                         WellbeingMonitorService.todayKey()
                     }
-                    val usageKey = "web_used_${periodKey}_$ruleDomain"
+                    val usageKey = if (sharedGroup) {
+                        "web_used_${periodKey}_grp_$groupId"
+                    } else {
+                        "web_used_${periodKey}_$ruleDomain"
+                    }
                     var usedSec = prefs.getLong(usageKey, 0L)
                     if (isTick) {
                         usedSec += 1L
@@ -873,13 +935,15 @@ class MizanAccessibilityService : AccessibilityService() {
                     if (!isRuleScheduleActiveNow(rule)) continue
                     val maxLaunches = rule.optInt("allowedLaunches", 0)
                     if (maxLaunches <= 0) continue
+                    val groupId = rule.optString("groupId", "")
+                    val sharedGroup = rule.optBoolean("sharedGroupCounter", false) && groupId.isNotEmpty()
                     val period = rule.optString("period", "day")
                     val periodKey = if (period == "hour") {
                         WellbeingMonitorService.hourKey()
                     } else {
                         WellbeingMonitorService.todayKey()
                     }
-                    val stateKey = "state_v3_$targetKey"
+                    val stateKey = if (sharedGroup) "state_v3_group_$groupId" else "state_v3_$targetKey"
                     val state = loadState(prefs, stateKey)
                     var count = if (state.optString("launchPeriodKey", "") == periodKey) {
                         state.optInt("launchesInPeriod", 0)
@@ -977,6 +1041,11 @@ class MizanAccessibilityService : AccessibilityService() {
                 }
             }
         }
+        recordWebsiteDailyUsage(
+            domain = visitedDomain,
+            isTick = isTick,
+            domainChanged = domainChanged
+        )
         return WebCheckResult(false, needsTick, showingPill)
     }
 

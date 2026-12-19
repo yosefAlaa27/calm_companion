@@ -8,6 +8,7 @@ import 'package:calm_companion/models/app_limit_rule.dart';
 import 'package:calm_companion/models/app_usage_info.dart';
 import 'package:calm_companion/models/habit.dart';
 import 'package:calm_companion/screens/limit_rule_flow.dart';
+import 'package:calm_companion/screens/wellbeing_screen.dart';
 import 'package:calm_companion/services/limit_rule_engine.dart';
 import 'package:calm_companion/services/notification_action_handler.dart';
 import 'package:calm_companion/services/notification_service.dart';
@@ -436,4 +437,301 @@ void main() {
       expect(savedRule!.pausedUntilMs, 0);
     });
   });
+
+  group('Part D - Website daily usage, Websites UI parity, Website groups & Group password protection', () {
+    test('Per-day website usage returns only today websites ordered by usage and resets on a new day', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final wb = WellbeingService(prefs);
+
+      final day1 = DateTime(2026, 12, 19, 14, 0);
+      final day2 = DateTime(2026, 12, 20, 9, 0);
+
+      // Start of day with no visits -> empty
+      expect(await wb.getWebsiteUsageToday(now: day1), isEmpty);
+
+      await wb.recordWebsiteUsageLocal('https://www.reddit.com/r/flutter', addSeconds: 180, addOpens: 2, now: day1);
+      await wb.recordWebsiteUsageLocal('youtube.com', addSeconds: 900, addOpens: 5, now: day1);
+      await wb.recordWebsiteUsageLocal('x.com', addSeconds: 45, addOpens: 1, now: day1);
+
+      final day1List = await wb.getWebsiteUsageToday(now: day1);
+      expect(day1List.map((e) => e.appName).toList(), ['youtube.com', 'reddit.com', 'x.com']);
+      expect(day1List.first.usedMinutesToday, 15);
+      expect(day1List.first.launchCount, 5);
+
+      // New day -> zero unused websites from yesterday
+      expect(await wb.getWebsiteUsageToday(now: day2), isEmpty);
+    });
+
+    test('buildTodayWebsiteItems includes today-used + ruled websites and partitionBlockedItems groups website rules', () {
+      final todayUsage = [
+        AppUsageInfo(
+          packageName: 'web:youtube.com',
+          appName: 'youtube.com',
+          icon: Icons.language_rounded,
+          usedMinutesToday: 25,
+          usedSecondsToday: 1500,
+          launchCount: 4,
+        ),
+        AppUsageInfo(
+          packageName: 'web:reddit.com',
+          appName: 'reddit.com',
+          icon: Icons.language_rounded,
+          usedMinutesToday: 10,
+          usedSecondsToday: 600,
+          launchCount: 2,
+        ),
+      ];
+      final webRules = <String, AppLimitRule>{
+        'web:youtube.com': const AppLimitRule(
+          packageName: 'web:youtube.com',
+          method: LimitMethod.useLimit,
+          allowedMinutes: 30,
+          groupId: 'grp_web_1',
+          groupNumber: 1,
+          sharedGroupCounter: true,
+        ),
+        'web:reddit.com': const AppLimitRule(
+          packageName: 'web:reddit.com',
+          method: LimitMethod.useLimit,
+          allowedMinutes: 30,
+          groupId: 'grp_web_1',
+          groupNumber: 1,
+          sharedGroupCounter: true,
+        ),
+        'web:news.ycombinator.com': const AppLimitRule(
+          packageName: 'web:news.ycombinator.com',
+          method: LimitMethod.mindfulPause,
+          pauseSeconds: 5,
+        ),
+      };
+
+      final catalog = buildTodayWebsiteItems(
+        todayWebsiteUsage: todayUsage,
+        websiteRules: webRules,
+      );
+      expect(catalog.length, 3);
+
+      final usageByKey = {for (final w in catalog) w.packageName: w};
+      final part = partitionBlockedItems(
+        installedApps: catalog,
+        rules: webRules,
+        usageByPkg: usageByKey,
+      );
+      expect(part.groups.length, 1);
+      expect(part.groups.first.isWebsiteGroup, isTrue);
+      expect(part.groups.first.apps.map((a) => a.appName).toList(), ['youtube.com', 'reddit.com']);
+      expect(part.individualApps.map((a) => a.appName).toList(), ['news.ycombinator.com']);
+    });
+
+    test('Group password hashes storage, verifies, exports/imports, and cleans up on group delete', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final wb = WellbeingService(prefs);
+
+      expect(wb.hasGroupPassword('grp_1'), isFalse);
+      await wb.setGroupPassword('grp_1', 'secret123');
+      expect(wb.hasGroupPassword('grp_1'), isTrue);
+      expect(wb.verifyGroupPassword('grp_1', 'wrong'), isFalse);
+      expect(wb.verifyGroupPassword('grp_1', 'secret123'), isTrue);
+
+      // Raw password must never be stored in plaintext
+      final storedHash = wb.loadGroupPasswords()['grp_1']!;
+      expect(storedHash.contains('secret123'), isFalse);
+      expect(storedHash.length, 64);
+
+      // Export & import preserves password protection
+      final exported = wb.exportUserSettings();
+      SharedPreferences.setMockInitialValues({});
+      final prefs2 = await SharedPreferences.getInstance();
+      final wb2 = WellbeingService(prefs2);
+      await wb2.importUserSettings(exported);
+      expect(wb2.hasGroupPassword('grp_1'), isTrue);
+      expect(wb2.verifyGroupPassword('grp_1', 'secret123'), isTrue);
+
+      // Deleting the group removes its password
+      await wb2.saveLimitRule(const AppLimitRule(
+        packageName: 'web:youtube.com',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_1',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ));
+      await wb2.deleteGroupRules('grp_1');
+      expect(wb2.hasGroupPassword('grp_1'), isFalse);
+    });
+
+    testWidgets('Websites tab shows today usage, website group card, 4th Set Password action, and locks group behind password', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final wb = _LocalWellbeingService(prefs);
+
+      await wb.recordWebsiteUsageLocal('youtube.com', addSeconds: 1200, addOpens: 3);
+      await wb.recordWebsiteUsageLocal('reddit.com', addSeconds: 600, addOpens: 2);
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'web:youtube.com',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_web_1',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ), appName: 'youtube.com');
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'web:reddit.com',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_web_1',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ), appName: 'reddit.com');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          localizationsDelegates: const [
+            AppLocalizationsDelegate(),
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: WellbeingScreen(wellbeingService: wb),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Limits tab -> Websites segment
+      await tester.tap(find.text('الحدود'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('limits_selector_websites')));
+      await tester.pumpAndSettle();
+
+      // Group card and used websites render with parity
+      expect(find.byKey(const Key('wellbeing_group_card_1')), findsOneWidget);
+      expect(find.textContaining('2 مواقع'), findsOneWidget);
+      expect(find.text('youtube.com'), findsOneWidget);
+      expect(find.text('reddit.com'), findsOneWidget);
+
+      // Tap group card -> opens Group Management Modal with all 4 buttons
+      await tester.tap(find.byKey(const Key('wellbeing_group_card_1')));
+      await tester.pumpAndSettle();
+      expect(find.text('مواقع المجموعة 1'), findsOneWidget);
+      expect(find.byKey(const Key('group_sheet_pause_btn')), findsOneWidget);
+      expect(find.byKey(const Key('group_sheet_edit_btn')), findsOneWidget);
+      expect(find.byKey(const Key('group_sheet_delete_btn')), findsOneWidget);
+      expect(find.byKey(const Key('group_sheet_password_btn')), findsOneWidget);
+
+      // Tap 4th button (Set password) and set '1234'
+      await tester.tap(find.byKey(const Key('group_sheet_password_btn')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('group_password_input_field')), '1234');
+      await tester.enterText(find.byKey(const Key('group_password_confirm_field')), '1234');
+      await tester.tap(find.byKey(const Key('group_password_save_btn')));
+      await tester.pumpAndSettle();
+      expect(wb.hasGroupPassword('grp_web_1'), isTrue);
+
+      // Re-tap group card -> must prompt for password instead of opening group sheet directly
+      await tester.tap(find.byKey(const Key('wellbeing_group_card_1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('group_password_unlock_field')), findsOneWidget);
+      expect(find.text('مواقع المجموعة 1'), findsNothing);
+
+      // Wrong password rejected
+      await tester.enterText(find.byKey(const Key('group_password_unlock_field')), '0000');
+      await tester.tap(find.byKey(const Key('group_password_unlock_confirm_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('كلمة المرور غير صحيحة. حاول مرة أخرى.'), findsOneWidget);
+
+      // Correct password unlocks and opens Group Management Modal
+      await tester.enterText(find.byKey(const Key('group_password_unlock_field')), '1234');
+      await tester.tap(find.byKey(const Key('group_password_unlock_confirm_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('مواقع المجموعة 1'), findsOneWidget);
+    });
+
+    testWidgets('Forgot password allows deleting group without password in Normal mode, but blocks deletion when Strict Block is active', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final wb = _LocalWellbeingService(prefs);
+
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'web:youtube.com',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_web_1',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ), appName: 'youtube.com');
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'web:reddit.com',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_web_1',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ), appName: 'reddit.com');
+      await wb.setGroupPassword('grp_web_1', '9876');
+
+      // 1. Activate Strict Block -> Forgot password delete MUST be blocked
+      await wb.activateStrictBlock(
+        durationMinutes: 30,
+        targets: const ['web:youtube.com', 'web:reddit.com'],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          localizationsDelegates: const [
+            AppLocalizationsDelegate(),
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: WellbeingScreen(wellbeingService: wb),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('الحدود'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('limits_selector_websites')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('wellbeing_group_card_1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('group_password_forgot_delete_btn')));
+      await tester.pumpAndSettle();
+
+      // Strict block error shown; group rules and password remain intact
+      expect(find.textContaining('لا يمكن التعديل أو الإيقاف المؤقت أو الحذف'), findsWidgets);
+      expect(wb.loadLimitRules().length, 2);
+      expect(wb.hasGroupPassword('grp_web_1'), isTrue);
+
+      // Close unlock sheet and clear Strict Block (normal mode)
+      await tester.tap(find.byIcon(Icons.close_rounded).last);
+      await tester.pumpAndSettle();
+      await prefs.remove('guest_mizan_strict_block_v1');
+
+      // 2. Normal mode (Strict Block OFF) -> Forgot password delete succeeds without password
+      await tester.tap(find.byKey(const Key('wellbeing_group_card_1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('group_password_forgot_delete_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('group_forgot_delete_confirm_btn')));
+      await tester.pumpAndSettle();
+
+      expect(wb.loadLimitRules(), isEmpty);
+      expect(wb.hasGroupPassword('grp_web_1'), isFalse);
+      expect(find.byKey(const Key('wellbeing_group_card_1')), findsNothing);
+    });
+  });
+}
+
+class _LocalWellbeingService extends WellbeingService {
+  _LocalWellbeingService(super.prefs);
+
+  @override
+  bool get isAndroidNative => false;
 }
