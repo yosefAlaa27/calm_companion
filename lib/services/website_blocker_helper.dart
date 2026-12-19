@@ -24,6 +24,30 @@ String websiteDomainFromKey(String key) => isWebsiteRuleKey(key)
     ? key.substring(kWebsiteKeyPrefix.length)
     : key;
 
+/// Normalizes a website target key or URL variant (e.g. `www.example.com`,
+/// `m.example.com`, `https://example.com/`, `web:www.example.com`) into its
+/// canonical `web:<domain>` key. Non-website Android package names are returned
+/// trimmed as-is.
+String normalizeWellbeingTargetKey(String rawKey) {
+  final trimmed = rawKey.trim();
+  if (trimmed.isEmpty) return '';
+  final lower = trimmed.toLowerCase();
+  if (lower.startsWith(kWebsiteKeyPrefix)) {
+    final inner = trimmed.substring(kWebsiteKeyPrefix.length);
+    final dom = extractNormalizedDomain(inner);
+    return dom != null ? websiteRuleKey(dom) : lower;
+  }
+  if (lower.contains('://') ||
+      lower.contains('/') ||
+      lower.startsWith('www.') ||
+      lower.startsWith('m.') ||
+      lower.startsWith('mobile.')) {
+    final dom = extractNormalizedDomain(trimmed);
+    if (dom != null) return websiteRuleKey(dom);
+  }
+  return trimmed;
+}
+
 /// Extracts a clean, normalized domain from a URL or raw host input.
 /// Examples:
 /// - `https://www.youtube.com/watch?v=abc` -> `youtube.com`

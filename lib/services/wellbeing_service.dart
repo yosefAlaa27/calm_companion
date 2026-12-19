@@ -8,6 +8,7 @@ import '../models/app_usage_info.dart';
 import 'permission_service.dart';
 import 'website_blocker_helper.dart';
 import 'wellbeing_buckets.dart';
+import 'wellbeing_list_helper.dart';
 
 class WellbeingService {
   static const MethodChannel _channel =
@@ -53,6 +54,7 @@ class WellbeingService {
       loadExcludedPackages().contains(packageName);
 
   Future<void> excludePackage(String packageName) async {
+    if (isStrictBlockActive() || isInGroup(packageName)) return;
     final set = loadExcludedPackages();
     set.add(packageName);
     await _prefs.setStringList(
@@ -176,6 +178,7 @@ class WellbeingService {
           }
         }
       }
+      await sanitizeGroupedStandaloneConflicts();
     }
     if (data['appsSortMode'] is String) {
       await saveAppsSortMode(data['appsSortMode'] as String);
@@ -304,8 +307,20 @@ class WellbeingService {
   /// synced into Android native SharedPreferences so [MizanAccessibilityService]
   /// always enforces the latest rules immediately.
   Future<void> syncAllRulesToNative() async {
+    await sanitizeGroupedStandaloneConflicts();
     if (!isAndroidNative) return;
     final rules = loadLimitRules();
+    // Reconcile native prefs against Flutter's active rules so any previously
+    // deleted rule or deleted group is guaranteed to be completely removed.
+    try {
+      await _channel.invokeMethod('syncActiveRuleKeys', {
+        'activeKeys': rules.keys.toList(),
+        'legacyLimitKeys': _loadSavedLimits().keys.toList(),
+        'legacyLockKeys': _loadSavedLocks().toList(),
+      });
+    } catch (e) {
+      debugPrint('syncActiveRuleKeys error: $e');
+    }
     for (final rule in rules.values) {
       try {
         final ruleMap = rule.toJson();
@@ -353,18 +368,158 @@ class WellbeingService {
     }
   }
 
+  /// Cleans up any stale legacy standalone limits/locks/modes for items that
+  /// already belong to a group (e.g. migrated from versions before group isolation).
+  Future<bool> sanitizeGroupedStandaloneConflicts() async {
+    final rules = loadLimitRules();
+    final groupedKeys = extractGroupedItemKeys(rules);
+    if (groupedKeys.isEmpty) return false;
+
+    bool changed = false;
+    final limits = _loadSavedLimits();
+    for (final k in groupedKeys) {
+      if (limits.remove(k) != null) changed = true;
+    }
+    if (changed) {
+      await _prefs.setString(_wk(_keyAppLimits), jsonEncode(limits));
+    }
+
+    final locks = _loadSavedLocks();
+    final locksBefore = locks.length;
+    locks.removeAll(groupedKeys);
+    if (locks.length != locksBefore) {
+      changed = true;
+      await _prefs.setStringList(_wk(_keyFocusLocks), locks.toList());
+    }
+
+    final modes = _loadProtectionModes();
+    bool modesChanged = false;
+    for (final k in groupedKeys) {
+      if (modes.remove(k) != null) modesChanged = true;
+    }
+    if (modesChanged) {
+      changed = true;
+      await _prefs.setString(_wk(_keyProtectionModes), jsonEncode(modes));
+    }
+
+    final pauses = _loadPauseSeconds();
+    bool pausesChanged = false;
+    for (final k in groupedKeys) {
+      if (pauses.remove(k) != null) pausesChanged = true;
+    }
+    if (pausesChanged) {
+      changed = true;
+      await _prefs.setString(_wk(_keyPauseSeconds), jsonEncode(pauses));
+    }
+
+    return changed;
+  }
+
+  String _resolveLookupKey(String rawKey, Set<String> groupedKeys) {
+    final norm = normalizeWellbeingTargetKey(rawKey);
+    if (groupedKeys.contains(norm)) return norm;
+    if (!isWebsiteRuleKey(norm)) {
+      final dom = extractNormalizedDomain(rawKey);
+      if (dom != null) {
+        final webKey = websiteRuleKey(dom);
+        if (groupedKeys.contains(webKey)) return webKey;
+      }
+    }
+    return norm;
+  }
+
+  /// Returns the active groupId if [packageName] belongs to a rule group, else null.
+  /// Handles website URL/host variants (`www.`, `m.`, `https://.../`).
+  String? groupIdForItem(String packageName) {
+    final rules = loadLimitRules();
+    final groupedKeys = extractGroupedItemKeys(rules);
+    final resolved = _resolveLookupKey(packageName, groupedKeys);
+    if (!groupedKeys.contains(resolved)) return null;
+    final gid = rules[resolved]?.groupId?.trim();
+    return (gid != null && gid.isNotEmpty) ? gid : null;
+  }
+
+  /// Returns the active group number if [packageName] belongs to a rule group, else null.
+  int? groupNumberForItem(String packageName) {
+    final gid = groupIdForItem(packageName);
+    if (gid == null) return null;
+    final rules = loadLimitRules();
+    int num = 0;
+    for (final r in rules.values) {
+      if (r.groupId == gid && r.groupNumber > num) {
+        num = r.groupNumber;
+      }
+    }
+    return num > 0 ? num : 1;
+  }
+
+  /// True when [packageName] is isolated inside an active rule group.
+  bool isInGroup(String packageName) => groupIdForItem(packageName) != null;
+
+  /// Returns a map of `{packageName: groupNumber}` for any items already belonging
+  /// to a different group so the same item cannot be placed in two groups at once.
+  Map<String, int> findGroupedConflicts(
+    Iterable<String> packageNames, {
+    String? ignoreGroupId,
+  }) {
+    final rules = loadLimitRules();
+    final groupedKeys = extractGroupedItemKeys(rules);
+    final conflicts = <String, int>{};
+    for (final pkg in packageNames) {
+      final resolved = _resolveLookupKey(pkg, groupedKeys);
+      if (!groupedKeys.contains(resolved)) continue;
+      final existing = rules[resolved];
+      final gid = existing?.groupId?.trim();
+      if (gid == null || gid.isEmpty || gid == ignoreGroupId) continue;
+      conflicts[pkg] = groupNumberForItem(resolved) ?? 1;
+    }
+    return conflicts;
+  }
+
+  /// Removes a single app or website from its group, restoring it to the outer list.
+  /// Blocked while Strict Block is active. Cleans up the group password if empty.
+  Future<void> removeItemFromGroup(String groupId, String packageName) async {
+    if (isStrictBlockActive()) return;
+    final rules = loadLimitRules();
+    final resolved = _resolveLookupKey(packageName, extractGroupedItemKeys(rules));
+    final existing = rules[resolved];
+    if (existing == null || existing.groupId != groupId) return;
+    await deleteLimitRule(resolved);
+  }
+
   Future<void> saveLimitRule(AppLimitRule rule, {String? appName}) async {
     final rules = loadLimitRules();
-    rules[rule.packageName] = rule;
+    final groupedKeys = extractGroupedItemKeys(rules);
+    final canonicalPkg = normalizeWellbeingTargetKey(rule.packageName);
+    final normalizedRule = canonicalPkg != rule.packageName
+        ? rule.copyWith(packageName: canonicalPkg)
+        : rule;
+    final existing = rules[normalizedRule.packageName];
+    final existingGid = existing?.groupId?.trim();
+    final incomingGid = normalizedRule.groupId?.trim();
+    // Enforce group isolation at the data layer: an item inside a group cannot be
+    // overwritten with a standalone rule or silently duplicated into another group.
+    if (existingGid != null &&
+        existingGid.isNotEmpty &&
+        groupedKeys.contains(normalizedRule.packageName) &&
+        incomingGid != existingGid) {
+      return;
+    }
+    rules[normalizedRule.packageName] = normalizedRule;
     await _prefs.setString(
       _wk(_keyLimitRulesV3),
       jsonEncode(rules.map((k, v) => MapEntry(k, v.toJson()))),
     );
+    // Clear any legacy standalone limit/lock entries when saving a group member so
+    // the group is the single source of truth for its limits.
+    if (incomingGid != null && incomingGid.isNotEmpty) {
+      await sanitizeGroupedStandaloneConflicts();
+    }
     onDataChanged?.call();
 
     if (isAndroidNative) {
       try {
-        final ruleMap = rule.toJson();
+        final ruleMap = normalizedRule.toJson();
         await _channel.invokeMethod('setAppRule', {
           ...ruleMap,
           'ruleJson': jsonEncode(ruleMap),
@@ -379,11 +534,34 @@ class WellbeingService {
   Future<void> deleteLimitRule(String packageName) async {
     if (isStrictBlockActive()) return;
     final rules = loadLimitRules();
-    final removed = rules.remove(packageName);
+    final canonical = normalizeWellbeingTargetKey(packageName);
+    final keyToRemove = rules.containsKey(packageName)
+        ? packageName
+        : (rules.containsKey(canonical) ? canonical : canonical);
+    final removed = rules.remove(keyToRemove);
     await _prefs.setString(
       _wk(_keyLimitRulesV3),
       jsonEncode(rules.map((k, v) => MapEntry(k, v.toJson()))),
     );
+    // Also remove any legacy standalone entries for this target so deleting a rule
+    // never leaves behind a stale Focus Lock / daily limit that keeps blocking.
+    final limits = _loadSavedLimits();
+    if (limits.remove(keyToRemove) != null || limits.remove(packageName) != null) {
+      await _prefs.setString(_wk(_keyAppLimits), jsonEncode(limits));
+    }
+    final locks = _loadSavedLocks();
+    if (locks.remove(keyToRemove) || locks.remove(packageName)) {
+      await _prefs.setStringList(_wk(_keyFocusLocks), locks.toList());
+    }
+    final modes = _loadProtectionModes();
+    if (modes.remove(keyToRemove) != null || modes.remove(packageName) != null) {
+      await _prefs.setString(_wk(_keyProtectionModes), jsonEncode(modes));
+    }
+    final pauses = _loadPauseSeconds();
+    if (pauses.remove(keyToRemove) != null || pauses.remove(packageName) != null) {
+      await _prefs.setString(_wk(_keyPauseSeconds), jsonEncode(pauses));
+    }
+
     final removedGroupId = removed?.groupId;
     if (removedGroupId != null &&
         removedGroupId.isNotEmpty &&
@@ -395,7 +573,7 @@ class WellbeingService {
     if (isAndroidNative) {
       try {
         await _channel.invokeMethod('deleteAppRule', {
-          'packageName': packageName,
+          'packageName': keyToRemove,
         });
       } catch (e) {
         debugPrint('deleteAppRule error: $e');

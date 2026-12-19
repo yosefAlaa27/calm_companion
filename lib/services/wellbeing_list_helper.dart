@@ -86,6 +86,42 @@ List<AppUsageInfo> sortAppsByUsage(
   return list;
 }
 
+/// Returns the set of item keys (`packageName` or `web:<domain>`) that currently
+/// belong to any active rule group. These items are managed exclusively inside
+/// their group and must be hidden from the outer Apps/Websites lists.
+Set<String> extractGroupedItemKeys(Map<String, AppLimitRule> rules) {
+  final Map<String, List<AppLimitRule>> byGroupId = {};
+  for (final rule in rules.values) {
+    final gid = rule.groupId?.trim();
+    if (gid != null && gid.isNotEmpty) {
+      byGroupId.putIfAbsent(gid, () => []).add(rule);
+    }
+  }
+  final groupedKeys = <String>{};
+  for (final groupRules in byGroupId.values) {
+    final isGroup = groupRules.length > 1 ||
+        groupRules.first.sharedGroupCounter ||
+        groupRules.first.groupNumber > 0;
+    if (!isGroup) continue;
+    for (final r in groupRules) {
+      groupedKeys.add(r.packageName);
+    }
+  }
+  return groupedKeys;
+}
+
+/// Filters [items] to exclude every item that belongs to any group in [rules].
+List<AppUsageInfo> filterUngroupedItems(
+  List<AppUsageInfo> items,
+  Map<String, AppLimitRule> rules,
+) {
+  final groupedKeys = extractGroupedItemKeys(rules);
+  if (groupedKeys.isEmpty) return List<AppUsageInfo>.from(items);
+  return items
+      .where((item) => !groupedKeys.contains(item.packageName))
+      .toList();
+}
+
 /// Splits configured apps into:
 /// - `groups`: multi-app groups sorted by stable [groupNumber] ascending
 /// - `individualApps`: individually blocked apps (not in a multi-app group), sorted by usage
@@ -144,7 +180,9 @@ List<AppUsageInfo> sortAppsByUsage(
       if (app != null) memberApps.add(app);
     }
     if (memberApps.isEmpty) continue;
-    if (memberApps.length == 1 && !groupRules.first.sharedGroupCounter) {
+    if (memberApps.length == 1 &&
+        !groupRules.first.sharedGroupCounter &&
+        groupRules.first.groupNumber <= 0) {
       singles.add(memberApps.first);
       continue;
     }

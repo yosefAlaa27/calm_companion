@@ -397,4 +397,9 @@ class _FakeWellbeingService extends WellbeingService {
   @override
   Future<List<AppUsageInfo>> getWebsiteUsageToday({DateTime? now}) async =>
       const [];
+
+  @override
+  Future<void> syncAllRulesToNative() async {
+    await sanitizeGroupedStandaloneConflicts();
+  }
 }

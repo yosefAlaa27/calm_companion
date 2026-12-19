@@ -4,6 +4,8 @@ import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -25,6 +27,7 @@ import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.util.Locale
@@ -133,10 +136,36 @@ class WellbeingBlockWindowController(
                 }
             }
 
+            val isLandscape =
+                context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val outerCol = LinearLayout(uiContext).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutDirection =
+                    if (isArabic) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            }
+
+            val scrollView = ScrollView(uiContext).apply {
+                isFillViewport = true
+                isVerticalScrollBarEnabled = false
+            }
+
             val content = LinearLayout(uiContext).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(px(28), px(36), px(28), px(36))
+                val vPad = if (isLandscape) px(14) else px(28)
+                val hPad = if (isLandscape) px(32) else px(28)
+                setPadding(hPad, vPad, hPad, vPad)
+                layoutDirection =
+                    if (isArabic) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            }
+
+            val footer = LinearLayout(uiContext).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                val hPad = if (isLandscape) px(32) else px(28)
+                val topPad = if (isLandscape) px(8) else px(12)
+                val bottomPad = if (isLandscape) px(14) else px(24)
+                setPadding(hPad, topPad, hPad, bottomPad)
                 layoutDirection =
                     if (isArabic) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             }
@@ -144,6 +173,7 @@ class WellbeingBlockWindowController(
             if (mode == "pause") {
                 buildMindfulPauseContent(
                     root = content,
+                    footer = footer,
                     targetKey = targetKey,
                     isWebsite = isWebsite,
                     displayName = displayName,
@@ -158,6 +188,7 @@ class WellbeingBlockWindowController(
             } else {
                 buildBlockContent(
                     root = content,
+                    footer = footer,
                     targetKey = targetKey,
                     isWebsite = isWebsite,
                     displayName = displayName,
@@ -172,12 +203,34 @@ class WellbeingBlockWindowController(
                 )
             }
 
-            wrapper.addView(
+            scrollView.addView(
                 content,
                 FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.CENTER
+                )
+            )
+            outerCol.addView(
+                scrollView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                )
+            )
+            outerCol.addView(
+                footer,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            wrapper.addView(
+                outerCol,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
                 )
             )
 
@@ -250,6 +303,7 @@ class WellbeingBlockWindowController(
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.CENTER
+                screenOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     layoutInDisplayCutoutMode =
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -297,6 +351,7 @@ class WellbeingBlockWindowController(
 
     private fun buildBlockContent(
         root: LinearLayout,
+        footer: LinearLayout,
         targetKey: String,
         isWebsite: Boolean,
         displayName: String,
@@ -495,7 +550,7 @@ class WellbeingBlockWindowController(
             px = px,
             onClick = { handleExit(targetKey, isWebsite) }
         )
-        root.addView(
+        footer.addView(
             homeBtn,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -506,6 +561,7 @@ class WellbeingBlockWindowController(
 
     private fun buildMindfulPauseContent(
         root: LinearLayout,
+        footer: LinearLayout,
         targetKey: String,
         isWebsite: Boolean,
         displayName: String,
@@ -657,12 +713,12 @@ class WellbeingBlockWindowController(
         ).apply {
             isEnabled = false
         }
-        root.addView(
+        footer.addView(
             enterBtn,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = px(12) }
+            ).apply { bottomMargin = px(10) }
         )
 
         val exitBtn = buildActionButton(
@@ -673,7 +729,7 @@ class WellbeingBlockWindowController(
             px = px,
             onClick = { handleExit(targetKey, isWebsite) }
         )
-        root.addView(
+        footer.addView(
             exitBtn,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
