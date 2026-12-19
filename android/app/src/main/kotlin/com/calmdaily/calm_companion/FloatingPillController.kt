@@ -65,17 +65,18 @@ object MizanPillLogger {
 }
 
 /**
- * Compact dark floating session pill rendered directly via [WindowManager]
+ * Edge-docked floating session handle rendered directly via [WindowManager]
  * using `TYPE_ACCESSIBILITY_OVERLAY` (preferred when bound to [MizanAccessibilityService],
  * requiring no extra permission) with `TYPE_APPLICATION_OVERLAY` fallback.
  *
- * Design:
- * - Zero app/browser icons, zero emojis.
- * - Shows ONLY:
+ * Exact design:
+ * - Collapsed (`DOCKED_COLLAPSED`, default): ONLY a small flush edge tab (`22dp x 54dp`)
+ *   with a chevron arrow (`‹` / `›`) — NO clock, NO icon, NO text.
+ * - Expanded (`EXPANDED`, on tab tap): compact dark rounded pill beside the edge tab
+ *   containing ONLY:
  *   1. Remaining session countdown (e.g. `4:32`)
  *   2. Compact `Relock` / `Relock (+0.5)` action button
- * - Drag vertically and snap to either left or right screen edge; tap the countdown
- *   to collapse/expand the `Relock` button. Zero vibration.
+ * - Zero app/browser icons, zero emojis, zero vibration.
  */
 class FloatingPillController(
     private val context: Context,
@@ -106,6 +107,8 @@ class FloatingPillController(
         private set
 
     private var rootContainer: LinearLayout? = null
+    private var edgeTab: TextView? = null
+    private var expandedPanel: LinearLayout? = null
     private var timeTv: TextView? = null
     private var actionBtn: TextView? = null
     private var params: WindowManager.LayoutParams? = null
@@ -181,8 +184,8 @@ class FloatingPillController(
         }
 
         if (state == PillOverlayState.HIDDEN) {
-            // Default to EXPANDED so countdown + Relock (+0.5)/Relock are immediately visible.
-            transitionTo(PillOverlayState.EXPANDED, "show:$reason")
+            // Default to DOCKED_COLLAPSED: show ONLY the small edge tab with arrow.
+            transitionTo(PillOverlayState.DOCKED_COLLAPSED, "show:$reason")
         }
         return true
     }
@@ -239,7 +242,7 @@ class FloatingPillController(
             if (!isViewAttached || isDragging) return@runOnMain
             if (state == PillOverlayState.DOCKED_COLLAPSED || state == PillOverlayState.EXPANDED) {
                 lp.gravity = Gravity.TOP or (if (isDockedRight) Gravity.RIGHT else Gravity.LEFT)
-                lp.x = px(8)
+                lp.x = 0
                 lp.y = clampY(lp.y)
                 safeUpdateViewLayout(container, lp, "config_changed")
             }
@@ -261,6 +264,8 @@ class FloatingPillController(
             isViewAttached = false
             isDragging = false
             rootContainer = null
+            edgeTab = null
+            expandedPanel = null
             timeTv = null
             actionBtn = null
             params = null
@@ -298,7 +303,7 @@ class FloatingPillController(
             PillOverlayState.HIDDEN,
             PillOverlayState.BLOCKED_FULLSCREEN -> {
                 isDragging = false
-                actionBtn?.visibility = View.GONE
+                expandedPanel?.visibility = View.GONE
                 container.visibility = View.GONE
                 lp.width = 0
                 lp.height = 0
@@ -306,49 +311,33 @@ class FloatingPillController(
                 safeUpdateViewLayout(container, lp, "apply_hidden:$reason")
             }
             PillOverlayState.DOCKED_COLLAPSED -> {
-                actionBtn?.visibility = View.GONE
+                expandedPanel?.visibility = View.GONE
                 container.visibility = View.VISIBLE
-                applyContainerPadding(collapsed = true)
+                updateTabAppearance()
                 if (!isDragging) {
                     lp.width = WindowManager.LayoutParams.WRAP_CONTENT
                     lp.height = WindowManager.LayoutParams.WRAP_CONTENT
                     lp.flags = VISIBLE_WINDOW_FLAGS
                     lp.gravity = Gravity.TOP or (if (isDockedRight) Gravity.RIGHT else Gravity.LEFT)
-                    lp.x = px(8)
+                    lp.x = 0
                     lp.y = clampY(lp.y)
                     safeUpdateViewLayout(container, lp, "apply_collapsed:$reason")
                 }
             }
             PillOverlayState.EXPANDED -> {
-                actionBtn?.visibility = View.VISIBLE
+                expandedPanel?.visibility = View.VISIBLE
                 container.visibility = View.VISIBLE
-                applyContainerPadding(collapsed = false)
+                updateTabAppearance()
                 if (!isDragging) {
                     lp.width = WindowManager.LayoutParams.WRAP_CONTENT
                     lp.height = WindowManager.LayoutParams.WRAP_CONTENT
                     lp.flags = VISIBLE_WINDOW_FLAGS
                     lp.gravity = Gravity.TOP or (if (isDockedRight) Gravity.RIGHT else Gravity.LEFT)
-                    lp.x = px(8)
+                    lp.x = 0
                     lp.y = clampY(lp.y)
                     safeUpdateViewLayout(container, lp, "apply_expanded:$reason")
                 }
             }
-        }
-    }
-
-    private fun applyContainerPadding(collapsed: Boolean) {
-        val container = rootContainer ?: return
-        val time = timeTv ?: return
-        val timeLp = time.layoutParams as? LinearLayout.LayoutParams
-        if (collapsed) {
-            container.setPadding(px(14), px(8), px(14), px(8))
-            timeLp?.marginEnd = 0
-        } else {
-            container.setPadding(px(14), px(7), px(7), px(7))
-            timeLp?.marginEnd = px(10)
-        }
-        if (timeLp != null) {
-            time.layoutParams = timeLp
         }
     }
 
@@ -364,9 +353,26 @@ class FloatingPillController(
 
         isDockedRight = prefs.getBoolean(KEY_PILL_SIDE_RIGHT, true)
         val screenH = context.resources.displayMetrics.heightPixels
-        val savedY = clampY(prefs.getInt(KEY_PILL_Y, (screenH * 0.36f).toInt()))
+        val savedY = clampY(prefs.getInt(KEY_PILL_Y, (screenH * 0.40f).toInt()))
 
         val container = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            visibility = View.GONE
+        }
+
+        val tab = TextView(uiContext).apply {
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0B1220"))
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            elevation = px(6).toFloat()
+            layoutParams = LinearLayout.LayoutParams(px(22), px(54))
+        }
+
+        val panel = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -386,9 +392,8 @@ class FloatingPillController(
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             includeFontPadding = false
-            setPadding(px(2), px(4), px(2), px(4))
         }
-        container.addView(
+        panel.addView(
             time,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -421,7 +426,7 @@ class FloatingPillController(
                 onActionClicked(pkg, method)
             }
         }
-        container.addView(
+        panel.addView(
             btn,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -429,8 +434,7 @@ class FloatingPillController(
             )
         )
 
-        attachDragAndTapListener(time, container)
-        attachDragAndTapListener(container, container)
+        attachDragAndTapListener(tab, container)
 
         val typesToTry = mutableListOf<Int>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
@@ -450,6 +454,13 @@ class FloatingPillController(
             }
         }
 
+        rootContainer = container
+        edgeTab = tab
+        expandedPanel = panel
+        timeTv = time
+        actionBtn = btn
+        rebuildDockOrderAndStyle()
+
         for (winType in typesToTry) {
             val lp = WindowManager.LayoutParams(
                 0,
@@ -459,14 +470,11 @@ class FloatingPillController(
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or (if (isDockedRight) Gravity.RIGHT else Gravity.LEFT)
-                x = px(8)
+                x = 0
                 y = savedY
             }
             try {
                 wm.addView(container, lp)
-                rootContainer = container
-                timeTv = time
-                actionBtn = btn
                 params = lp
                 isViewAttached = true
                 MizanPillLogger.d(
@@ -478,24 +486,31 @@ class FloatingPillController(
                 MizanPillLogger.e("WindowManager.addView failed for winType=$winType", t)
             }
         }
+
+        rootContainer = null
+        edgeTab = null
+        expandedPanel = null
+        timeTv = null
+        actionBtn = null
+        params = null
         return false
     }
 
-    private fun attachDragAndTapListener(handle: View, container: LinearLayout) {
+    private fun attachDragAndTapListener(tab: TextView, container: LinearLayout) {
         var downRawX = 0f
         var downRawY = 0f
         var startLeftX = 0
         var startY = 0
 
-        handle.setOnTouchListener { _, event ->
+        tab.setOnTouchListener { _, event ->
             val lp = params ?: return@setOnTouchListener false
             if (!isViewAttached) return@setOnTouchListener false
             val screenW = context.resources.displayMetrics.widthPixels
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    val viewW = container.width.coerceAtLeast(px(64))
-                    startLeftX = if (isDockedRight) (screenW - viewW - px(8)).coerceAtLeast(0) else px(8)
+                    val viewW = container.width.coerceAtLeast(px(22))
+                    startLeftX = if (isDockedRight) (screenW - viewW).coerceAtLeast(0) else 0
                     startY = lp.y
                     downRawX = event.rawX
                     downRawY = event.rawY
@@ -509,7 +524,7 @@ class FloatingPillController(
                         isDragging = true
                     }
                     if (isDragging) {
-                        val viewW = container.width.coerceAtLeast(px(64))
+                        val viewW = container.width.coerceAtLeast(px(22))
                         lp.gravity = Gravity.TOP or Gravity.LEFT
                         lp.x = (startLeftX + dx).coerceIn(0, (screenW - viewW).coerceAtLeast(0))
                         lp.y = clampY(startY + dy)
@@ -524,12 +539,16 @@ class FloatingPillController(
                         } else {
                             PillOverlayState.EXPANDED
                         }
-                        transitionTo(next, "pill_tapped")
+                        transitionTo(next, "tab_tapped")
                     } else {
                         isDragging = false
-                        isDockedRight = event.rawX > (screenW / 2f)
+                        val nextDockedRight = event.rawX > (screenW / 2f)
+                        if (nextDockedRight != isDockedRight) {
+                            isDockedRight = nextDockedRight
+                            rebuildDockOrderAndStyle()
+                        }
                         lp.gravity = Gravity.TOP or (if (isDockedRight) Gravity.RIGHT else Gravity.LEFT)
-                        lp.x = px(8)
+                        lp.x = 0
                         lp.y = clampY(lp.y)
                         safeUpdateViewLayout(container, lp, "drag_snap")
                         prefs.edit()
@@ -543,7 +562,7 @@ class FloatingPillController(
                     if (isDragging) {
                         isDragging = false
                         lp.gravity = Gravity.TOP or (if (isDockedRight) Gravity.RIGHT else Gravity.LEFT)
-                        lp.x = px(8)
+                        lp.x = 0
                         lp.y = clampY(lp.y)
                         safeUpdateViewLayout(container, lp, "drag_cancel_snap")
                     }
@@ -551,6 +570,47 @@ class FloatingPillController(
                 }
                 else -> false
             }
+        }
+    }
+
+    private fun rebuildDockOrderAndStyle() {
+        val container = rootContainer ?: return
+        val tab = edgeTab ?: return
+        val panel = expandedPanel ?: return
+        container.removeAllViews()
+        val panelLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            if (isDockedRight) marginEnd = px(6) else marginStart = px(6)
+        }
+        if (isDockedRight) {
+            container.addView(panel, panelLp)
+            container.addView(tab)
+        } else {
+            container.addView(tab)
+            container.addView(panel, panelLp)
+        }
+        updateTabAppearance()
+    }
+
+    private fun updateTabAppearance() {
+        val tab = edgeTab ?: return
+        val r = px(12).toFloat()
+        val radii = if (isDockedRight) {
+            floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+        } else {
+            floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+        }
+        tab.background = GradientDrawable().apply {
+            setColor(Color.parseColor("#D96EA8FE"))
+            cornerRadii = radii
+        }
+        val expanded = state == PillOverlayState.EXPANDED
+        tab.text = if (isDockedRight) {
+            if (expanded) "›" else "‹"
+        } else {
+            if (expanded) "‹" else "›"
         }
     }
 
@@ -567,6 +627,8 @@ class FloatingPillController(
             if (t is IllegalArgumentException) {
                 isViewAttached = false
                 rootContainer = null
+                edgeTab = null
+                expandedPanel = null
                 timeTv = null
                 actionBtn = null
                 params = null
