@@ -393,4 +393,8 @@ class _FakeWellbeingService extends WellbeingService {
           usedMinutesToday: 45,
         ),
       ];
+
+  @override
+  Future<List<AppUsageInfo>> getWebsiteUsageToday({DateTime? now}) async =>
+      const [];
 }

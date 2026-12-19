@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../models/app_limit_rule.dart';
 import '../models/app_usage_info.dart';
+import '../services/website_blocker_helper.dart';
 import '../widgets/limit_rule_widgets.dart';
 
 /// Curvy/soft flow to create or edit an [AppLimitRule] for one app or a group of apps.
@@ -242,9 +243,11 @@ class _LimitRuleFlowScreenState extends State<LimitRuleFlowScreen> {
     final isAr = Localizations.localeOf(context).languageCode == 'ar';
     final scheme = Theme.of(context).colorScheme;
 
+    final isWebsiteGroup = _isGroupMode &&
+        widget.groupApps!.every((a) => isWebsiteRuleKey(a.packageName));
     final headerTitle = _isGroupMode
         ? l10n.translate(
-            'limit_multi_apply',
+            isWebsiteGroup ? 'limit_multi_apply_websites' : 'limit_multi_apply',
             params: {'count': '${widget.groupApps!.length}'},
           )
         : widget.app.appName;

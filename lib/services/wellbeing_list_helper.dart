@@ -1,8 +1,10 @@
+import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../models/app_limit_rule.dart';
 import '../models/app_usage_info.dart';
+import 'website_blocker_helper.dart';
 
-/// Represents a multi-app group sharing one rule in the Blocked list.
+/// Represents a multi-item (apps or websites) group sharing one rule in the Limits list.
 class WellbeingRuleGroup {
   final String groupId;
   final int groupNumber;
@@ -15,6 +17,49 @@ class WellbeingRuleGroup {
     required this.representativeRule,
     required this.apps,
   });
+
+  bool get isWebsiteGroup =>
+      apps.isNotEmpty && apps.every((a) => isWebsiteRuleKey(a.packageName));
+}
+
+/// Builds the daily website list for the Websites tab:
+/// - Includes every website actually used today (`usedSecondsToday > 0 || launchCount > 0`)
+/// - Includes every website that has a saved limit rule (merged with today's usage stats)
+/// - Never includes unused, unruled websites from previous days or hardcoded presets.
+List<AppUsageInfo> buildTodayWebsiteItems({
+  required List<AppUsageInfo> todayWebsiteUsage,
+  required Map<String, AppLimitRule> websiteRules,
+}) {
+  final byKey = <String, AppUsageInfo>{};
+  for (final item in todayWebsiteUsage) {
+    if (item.usedSecondsToday <= 0 && item.launchCount <= 0) continue;
+    final key = isWebsiteRuleKey(item.packageName)
+        ? item.packageName
+        : websiteRuleKey(item.appName);
+    byKey[key] = AppUsageInfo(
+      packageName: key,
+      appName: websiteDomainFromKey(key),
+      icon: Icons.language_rounded,
+      usedMinutesToday: item.usedMinutesToday,
+      usedSecondsToday: item.usedSecondsToday,
+      launchCount: item.launchCount,
+    );
+  }
+  for (final rule in websiteRules.values) {
+    if (!isWebsiteRuleKey(rule.packageName)) continue;
+    byKey.putIfAbsent(
+      rule.packageName,
+      () => AppUsageInfo(
+        packageName: rule.packageName,
+        appName: websiteDomainFromKey(rule.packageName),
+        icon: Icons.language_rounded,
+        usedMinutesToday: 0,
+        usedSecondsToday: 0,
+        launchCount: 0,
+      ),
+    );
+  }
+  return byKey.values.toList();
 }
 
 /// Sorts installed apps by today's usage (highest to lowest), tie-breaking by

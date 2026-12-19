@@ -29,6 +29,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
   List<AppUsageInfo> _usageApps = [];
   List<AppUsageInfo> _excludedApps = [];
   List<AppUsageInfo> _installedApps = [];
+  List<AppUsageInfo> _websiteUsageToday = [];
   List<double> _chartBuckets = List<double>.filled(48, 0.0);
   bool _isLoading = true;
   String _selectedRange = 'day'; // 'day', 'week', 'month'
@@ -95,6 +96,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     final rangeRes = await widget.wellbeingService.getUsageForRange(_selectedRange, _dateOffset);
     final buckets = await widget.wellbeingService.getUsageBuckets(_selectedRange, _dateOffset);
     final installed = await widget.wellbeingService.getInstalledApps();
+    final websiteUsage = await widget.wellbeingService.getWebsiteUsageToday();
 
     if (mounted) {
       setState(() {
@@ -110,6 +112,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
         _excludedApps = rangeRes.excludedApps;
         _chartBuckets = buckets;
         _installedApps = installed;
+        _websiteUsageToday = websiteUsage;
         _isLoading = false;
       });
     }
@@ -1510,7 +1513,129 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     );
   }
 
+  String _formatUsageDuration(int minutes, int seconds, {bool isAr = false}) {
+    if (minutes <= 0 && seconds > 0) {
+      return isAr ? '${_toArabicDigits('$seconds')} ث' : '${seconds}s';
+    }
+    return _formatMinutes(minutes);
+  }
+
+  Future<bool> _ensureNotStrictBlocked() async {
+    if (!widget.wellbeingService.isStrictBlockActive()) return true;
+    final l10n = AppLocalizations.of(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(l10n.translate('strict_block_locked_hint'))),
+    );
+    return false;
+  }
+
+  Future<bool> _requireGroupPasswordIfLocked(String? groupId) async {
+    if (groupId == null ||
+        groupId.isEmpty ||
+        !widget.wellbeingService.hasGroupPassword(groupId)) {
+      return true;
+    }
+    final strictActive = widget.wellbeingService.isStrictBlockActive();
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => _GroupPasswordUnlockSheet(
+        strictBlockActive: strictActive,
+        onVerify: (entered) =>
+            widget.wellbeingService.verifyGroupPassword(groupId, entered),
+      ),
+    );
+    if (result == 'forgot_delete') {
+      if (!mounted) return false;
+      if (!await _ensureNotStrictBlocked()) return false;
+      if (!mounted) return false;
+      final l10n = AppLocalizations.of(context);
+      final scheme = Theme.of(context).colorScheme;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            l10n.translate('wellbeing_group_password_forgot_delete_title'),
+          ),
+          content: Text(
+            l10n.translate('wellbeing_group_password_forgot_delete_desc'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(l10n.translate('cancel')),
+            ),
+            FilledButton(
+              key: const Key('group_forgot_delete_confirm_btn'),
+              style: FilledButton.styleFrom(
+                backgroundColor: scheme.error,
+                foregroundColor: scheme.onError,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(l10n.translate('wellbeing_delete_rule')),
+            ),
+          ],
+        ),
+      );
+      if (confirmed == true && mounted) {
+        if (!await _ensureNotStrictBlocked()) return false;
+        await widget.wellbeingService.deleteGroupRules(groupId);
+        await _loadAll();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.translate('wellbeing_group_password_deleted')),
+            ),
+          );
+        }
+      }
+      return false;
+    }
+    return result == 'unlocked';
+  }
+
+  Future<void> _showSetOrManageGroupPasswordSheet(
+    WellbeingRuleGroup group,
+  ) async {
+    final l10n = AppLocalizations.of(context);
+    final hasExisting = widget.wellbeingService.hasGroupPassword(group.groupId);
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => _GroupPasswordManageSheet(
+        hasExisting: hasExisting,
+        onSave: (pwd) =>
+            widget.wellbeingService.setGroupPassword(group.groupId, pwd),
+        onRemove: () =>
+            widget.wellbeingService.removeGroupPassword(group.groupId),
+      ),
+    );
+    if (!mounted || action == null) return;
+    await _loadAll();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          l10n.translate(
+            action == 'removed'
+                ? 'wellbeing_group_password_removed'
+                : 'wellbeing_group_password_saved',
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openCreateOrEditRule(AppUsageInfo app, {AppLimitRule? existing}) async {
+    if (existing != null && !await _ensureNotStrictBlocked()) return;
+    if (!await _requireGroupPasswordIfLocked(existing?.groupId)) return;
+    if (!mounted) return;
     final isFirstRule = _rules.isEmpty && existing == null;
     final result = await Navigator.of(context).push<AppLimitRule>(
       MaterialPageRoute(
@@ -1609,8 +1734,10 @@ class _WellbeingScreenState extends State<WellbeingScreen>
             totalMinutes > 0 ? totalMinutes : 1,
             isAr: isAr,
           );
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+          return SafeArea(
+            top: false,
+            child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1709,6 +1836,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                 ),
               ],
             ),
+            ),
           );
         },
       ),
@@ -1716,6 +1844,9 @@ class _WellbeingScreenState extends State<WellbeingScreen>
   }
 
   Future<void> _showManageRuleSheet(AppUsageInfo app, AppLimitRule rule) async {
+    if (!await _ensureNotStrictBlocked()) return;
+    if (!await _requireGroupPasswordIfLocked(rule.groupId)) return;
+    if (!mounted) return;
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -1726,8 +1857,10 @@ class _WellbeingScreenState extends State<WellbeingScreen>
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1780,6 +1913,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
             ),
           ],
         ),
+        ),
       ),
     );
   }
@@ -1789,6 +1923,8 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     Map<String, AppUsageInfo> usageByPkg,
     bool isDark,
   ) async {
+    if (!await _requireGroupPasswordIfLocked(group.groupId)) return;
+    if (!mounted) return;
     final l10n = AppLocalizations.of(context);
     final isAr = l10n.locale.languageCode == 'ar';
     final scheme = Theme.of(context).colorScheme;
@@ -1796,6 +1932,10 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     final rule = group.representativeRule;
     final isPaused = rule.isPausedAt(nowMs);
     final pauseLabel = formatRulePauseStatus(rule, l10n, nowMs);
+    final hasPassword = widget.wellbeingService.hasGroupPassword(group.groupId);
+    final sheetTitleKey = group.isWebsiteGroup
+        ? 'wellbeing_group_websites_sheet_title'
+        : 'wellbeing_group_apps_sheet_title';
 
     await showModalBottomSheet<void>(
       context: context,
@@ -1803,9 +1943,11 @@ class _WellbeingScreenState extends State<WellbeingScreen>
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (ctx) => DraggableScrollableSheet(
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: DraggableScrollableSheet(
         expand: false,
-        initialChildSize: 0.62,
+        initialChildSize: 0.65,
         minChildSize: 0.4,
         maxChildSize: 0.9,
         builder: (ctx, scrollCtrl) => Column(
@@ -1835,15 +1977,31 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              l10n.translate(
-                                'wellbeing_group_apps_sheet_title',
-                                params: {'number': '${group.groupNumber}'},
-                              ),
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                              ),
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    l10n.translate(
+                                      sheetTitleKey,
+                                      params: {'number': '${group.groupNumber}'},
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                if (hasPassword) ...[
+                                  const SizedBox(width: 6),
+                                  Icon(
+                                    Icons.lock_rounded,
+                                    size: 15,
+                                    color: scheme.primary,
+                                  ),
+                                ],
+                              ],
                             ),
                             Text(
                               pauseLabel ?? rule.summaryText(isAr: isAr),
@@ -1881,11 +2039,14 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                           },
                         ),
                       OutlinedButton.icon(
+                        key: const Key('group_sheet_pause_btn'),
                         icon: const Icon(Icons.pause_rounded, size: 17),
                         label: Text(l10n.translate('wellbeing_pause_rule')),
-                        onPressed: () {
+                        onPressed: () async {
+                          if (!await _ensureNotStrictBlocked()) return;
+                          if (!ctx.mounted || !mounted) return;
                           Navigator.of(ctx).pop();
-                          _showPausePickerSheet(
+                          await _showPausePickerSheet(
                             title: l10n.translate('wellbeing_pause_title'),
                             onTimedPause: (untilMs) => widget.wellbeingService
                                 .pauseGroupRules(
@@ -1901,9 +2062,12 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                         },
                       ),
                       OutlinedButton.icon(
+                        key: const Key('group_sheet_edit_btn'),
                         icon: const Icon(Icons.edit_rounded, size: 17),
                         label: Text(l10n.translate('wellbeing_edit_rule')),
                         onPressed: () async {
+                          if (!await _ensureNotStrictBlocked()) return;
+                          if (!ctx.mounted || !mounted) return;
                           Navigator.of(ctx).pop();
                           final updated = await Navigator.of(context)
                               .push<AppLimitRule>(
@@ -1930,16 +2094,47 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                         },
                       ),
                       OutlinedButton.icon(
+                        key: const Key('group_sheet_delete_btn'),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: scheme.error,
                         ),
                         icon: const Icon(Icons.delete_outline_rounded, size: 17),
                         label: Text(l10n.translate('wellbeing_delete_rule')),
                         onPressed: () async {
+                          if (!await _ensureNotStrictBlocked()) return;
+                          if (!ctx.mounted || !mounted) return;
                           Navigator.of(ctx).pop();
                           await widget.wellbeingService
                               .deleteGroupRules(group.groupId);
                           await _loadAll();
+                        },
+                      ),
+                      OutlinedButton.icon(
+                        key: const Key('group_sheet_password_btn'),
+                        style: hasPassword
+                            ? OutlinedButton.styleFrom(
+                                foregroundColor: scheme.primary,
+                                side: BorderSide(
+                                  color: scheme.primary.withValues(alpha: 0.6),
+                                ),
+                              )
+                            : null,
+                        icon: Icon(
+                          hasPassword
+                              ? Icons.lock_rounded
+                              : Icons.lock_outline_rounded,
+                          size: 17,
+                        ),
+                        label: Text(
+                          l10n.translate(
+                            hasPassword
+                                ? 'wellbeing_group_password_manage_btn'
+                                : 'wellbeing_group_password_btn',
+                          ),
+                        ),
+                        onPressed: () async {
+                          Navigator.of(ctx).pop();
+                          await _showSetOrManageGroupPasswordSheet(group);
                         },
                       ),
                     ],
@@ -1958,6 +2153,8 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                   final usage = usageByPkg[app.packageName];
                   final spentMinutes =
                       usage?.usedMinutesToday ?? app.usedMinutesToday;
+                  final spentSeconds =
+                      usage?.usedSecondsToday ?? app.usedSecondsToday;
                   final launches = usage?.launchCount ?? app.launchCount;
                   return Card(
                     margin: const EdgeInsets.only(bottom: 7),
@@ -1991,7 +2188,11 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                   l10n.translate(
                                     'wellbeing_spent_launches',
                                     params: {
-                                      'time': _formatMinutes(spentMinutes),
+                                      'time': _formatUsageDuration(
+                                        spentMinutes,
+                                        spentSeconds,
+                                        isAr: isAr,
+                                      ),
                                       'launches': '$launches',
                                     },
                                   ),
@@ -2012,29 +2213,47 @@ class _WellbeingScreenState extends State<WellbeingScreen>
             ),
           ],
         ),
+        ),
       ),
     );
   }
 
-  Future<void> _openGroupRuleFlow() async {
-    final selectedApps = _installedApps
+  Future<void> _openGroupRuleFlow(List<AppUsageInfo> sourceItems) async {
+    if (!await _ensureNotStrictBlocked()) return;
+    final selectedItems = sourceItems
         .where((a) => _selectedGroupPackages.contains(a.packageName))
         .toList();
-    if (selectedApps.isEmpty) return;
-    if (selectedApps.length == 1) {
-      final app = selectedApps.first;
+    if (selectedItems.isEmpty) return;
+
+    // Require unlocking any password-protected group that selected items belong to.
+    final lockedGroupIds = <String>{};
+    for (final item in selectedItems) {
+      final gid = _rules[item.packageName]?.groupId;
+      if (gid != null &&
+          gid.isNotEmpty &&
+          widget.wellbeingService.hasGroupPassword(gid)) {
+        lockedGroupIds.add(gid);
+      }
+    }
+    for (final gid in lockedGroupIds) {
+      if (!await _requireGroupPasswordIfLocked(gid)) return;
+    }
+    if (!mounted) return;
+
+    if (selectedItems.length == 1) {
+      final item = selectedItems.first;
       setState(() {
         _limitsMultiSelectMode = false;
         _selectedGroupPackages.clear();
       });
-      await _openCreateOrEditRule(app, existing: _rules[app.packageName]);
+      await _openCreateOrEditRule(item, existing: _rules[item.packageName]);
       return;
     }
     final template = await Navigator.of(context).push<AppLimitRule>(
       MaterialPageRoute(
         builder: (_) => LimitRuleFlowScreen(
-          app: selectedApps.first,
-          groupApps: selectedApps,
+          app: selectedItems.first,
+          groupApps: selectedItems,
         ),
       ),
     );
@@ -2043,14 +2262,14 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     final groupNum = await widget.wellbeingService.allocateGroupNumber();
     final groupId = template.groupId ??
         'grp_${DateTime.now().millisecondsSinceEpoch}';
-    for (final app in selectedApps) {
+    for (final item in selectedItems) {
       await widget.wellbeingService.saveLimitRule(
         template.copyWith(
-          packageName: app.packageName,
+          packageName: item.packageName,
           groupId: groupId,
           groupNumber: groupNum,
         ),
-        appName: app.appName,
+        appName: item.appName,
       );
     }
     if (!mounted) return;
@@ -2094,6 +2313,10 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     final rule = group.representativeRule;
     final isPaused = rule.isPausedAt(nowMs);
     final pauseLabel = formatRulePauseStatus(rule, l10n, nowMs);
+    final hasPassword = widget.wellbeingService.hasGroupPassword(group.groupId);
+    final countKey = group.isWebsiteGroup
+        ? 'wellbeing_group_websites_count'
+        : 'wellbeing_group_apps_count';
 
     final String? timeLimitText = rule.method == LimitMethod.useLimit
         ? l10n.translate(
@@ -2163,13 +2386,21 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              '· ${l10n.translate('wellbeing_group_apps_count', params: {'count': '${group.apps.length}'})}',
+                              '· ${l10n.translate(countKey, params: {'count': '${group.apps.length}'})}',
                               style: TextStyle(
                                 fontSize: 11.5,
                                 color: scheme.onSurfaceVariant,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
+                            if (hasPassword) ...[
+                              const SizedBox(width: 6),
+                              Icon(
+                                Icons.lock_rounded,
+                                size: 13.5,
+                                color: scheme.primary,
+                              ),
+                            ],
                           ],
                         ),
                         if (timeLimitText != null || launchLimitText != null) ...[
@@ -2195,6 +2426,9 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                       ),
                       onPressed: () async {
+                        if (!await _requireGroupPasswordIfLocked(group.groupId)) {
+                          return;
+                        }
                         await widget.wellbeingService
                             .resumeGroupRules(group.groupId);
                         await _loadAll();
@@ -2216,19 +2450,26 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                         color: scheme.onSurfaceVariant,
                       ),
                       tooltip: l10n.translate('wellbeing_pause_rule'),
-                      onPressed: () => _showPausePickerSheet(
-                        title: l10n.translate('wellbeing_pause_title'),
-                        onTimedPause: (untilMs) => widget.wellbeingService
-                            .pauseGroupRules(
-                          group.groupId,
-                          pausedUntilMs: untilMs,
-                        ),
-                        onIndefinitePause: () => widget.wellbeingService
-                            .pauseGroupRules(
-                          group.groupId,
-                          indefinitely: true,
-                        ),
-                      ),
+                      onPressed: () async {
+                        if (!await _ensureNotStrictBlocked()) return;
+                        if (!await _requireGroupPasswordIfLocked(group.groupId)) {
+                          return;
+                        }
+                        if (!mounted) return;
+                        await _showPausePickerSheet(
+                          title: l10n.translate('wellbeing_pause_title'),
+                          onTimedPause: (untilMs) => widget.wellbeingService
+                              .pauseGroupRules(
+                            group.groupId,
+                            pausedUntilMs: untilMs,
+                          ),
+                          onIndefinitePause: () => widget.wellbeingService
+                              .pauseGroupRules(
+                            group.groupId,
+                            indefinitely: true,
+                          ),
+                        );
+                      },
                     ),
                   Icon(
                     Directionality.of(context) == TextDirection.rtl
@@ -2284,6 +2525,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final usage = usageByPkg[app.packageName];
     final spentMinutes = usage?.usedMinutesToday ?? app.usedMinutesToday;
+    final spentSeconds = usage?.usedSecondsToday ?? app.usedSecondsToday;
     final launches = usage?.launchCount ?? app.launchCount;
     final rule = _rules[app.packageName];
     final isPaused = rule != null && rule.isPausedAt(nowMs);
@@ -2372,7 +2614,11 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                           l10n.translate(
                             'wellbeing_spent_launches',
                             params: {
-                              'time': _formatMinutes(spentMinutes),
+                              'time': _formatUsageDuration(
+                                spentMinutes,
+                                spentSeconds,
+                                isAr: isAr,
+                              ),
                               'launches': '$launches',
                             },
                           ),
@@ -2392,6 +2638,9 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                       ),
                       onPressed: () async {
+                        if (!await _requireGroupPasswordIfLocked(rule.groupId)) {
+                          return;
+                        }
                         await widget.wellbeingService
                             .resumeLimitRule(app.packageName);
                         await _loadAll();
@@ -2477,6 +2726,21 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                         color: scheme.onSurfaceVariant,
                       ),
                       onSelected: (val) async {
+                        if (val == 'delete') {
+                          if (!await _ensureNotStrictBlocked()) return;
+                          await widget.wellbeingService
+                              .deleteLimitRule(app.packageName);
+                          await _loadAll();
+                          return;
+                        }
+                        if (val != 'enable' &&
+                            !await _ensureNotStrictBlocked()) {
+                          return;
+                        }
+                        if (!await _requireGroupPasswordIfLocked(rule.groupId)) {
+                          return;
+                        }
+                        if (!mounted) return;
                         if (val == 'enable') {
                           await widget.wellbeingService
                               .resumeLimitRule(app.packageName);
@@ -2497,10 +2761,6 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                           );
                         } else if (val == 'edit') {
                           await _openCreateOrEditRule(app, existing: rule);
-                        } else if (val == 'delete') {
-                          await widget.wellbeingService
-                              .deleteLimitRule(app.packageName);
-                          await _loadAll();
                         }
                       },
                       itemBuilder: (_) => [
@@ -2562,25 +2822,25 @@ class _WellbeingScreenState extends State<WellbeingScreen>
   }
 
   Future<void> _openWebsiteRuleFlow(String domain) async {
-    final l10n = AppLocalizations.of(context);
-    if (widget.wellbeingService.isStrictBlockActive()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.translate('strict_block_locked_hint'))),
-      );
-      return;
-    }
+    if (!await _ensureNotStrictBlocked()) return;
     final key = websiteRuleKey(domain);
+    final existing = _rules[key];
+    if (!await _requireGroupPasswordIfLocked(existing?.groupId)) return;
+    if (!mounted) return;
+    final webUsage = _websiteUsageToday.where((w) => w.packageName == key).firstOrNull;
     final webApp = AppUsageInfo(
       packageName: key,
       appName: domain,
       icon: Icons.language_rounded,
-      usedMinutesToday: 0,
+      usedMinutesToday: webUsage?.usedMinutesToday ?? 0,
+      usedSecondsToday: webUsage?.usedSecondsToday ?? 0,
+      launchCount: webUsage?.launchCount ?? 0,
     );
     final saved = await Navigator.of(context).push<AppLimitRule>(
       MaterialPageRoute(
         builder: (_) => LimitRuleFlowScreen(
           app: webApp,
-          existingRule: _rules[key],
+          existingRule: existing,
         ),
       ),
     );
@@ -2590,83 +2850,6 @@ class _WellbeingScreenState extends State<WellbeingScreen>
       setState(() => _limitsSearchQuery = '');
       await _loadAll();
     }
-  }
-
-  Widget _buildWebsiteRuleRow(
-    AppLimitRule rule,
-    AppLocalizations l10n,
-    ColorScheme scheme,
-    bool strictLocked,
-  ) {
-    final domain = websiteDomainFromKey(rule.packageName);
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final isPaused = rule.isPausedAt(nowMs);
-    final isStrictTarget =
-        widget.wellbeingService.isTargetLockedByStrictBlock(rule.packageName);
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 7),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isStrictTarget || !isPaused
-              ? scheme.primary.withValues(alpha: 0.35)
-              : scheme.outline,
-        ),
-      ),
-      child: ListTile(
-        dense: true,
-        onTap: strictLocked ? null : () => _openWebsiteRuleFlow(domain),
-        leading: Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: scheme.primary.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(Icons.language_rounded, color: scheme.primary, size: 20),
-        ),
-        title: Text(
-          domain,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-        ),
-        subtitle: Text(
-          (isPaused ? formatRulePauseStatus(rule, l10n, nowMs) : null) ??
-              rule.summaryText(isAr: l10n.locale.languageCode == 'ar'),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-        ),
-        trailing: strictLocked
-            ? Icon(Icons.lock_rounded, size: 18, color: scheme.primary)
-            : PopupMenuButton<String>(
-                onSelected: (action) async {
-                  if (action == 'edit') {
-                    await _openWebsiteRuleFlow(domain);
-                  } else if (action == 'delete') {
-                    await widget.wellbeingService.deleteLimitRule(rule.packageName);
-                    await _loadAll();
-                  }
-                },
-                itemBuilder: (_) => [
-                  PopupMenuItem(
-                    value: 'edit',
-                    child: Text(l10n.translate('wellbeing_edit_rule')),
-                  ),
-                  PopupMenuItem(
-                    value: 'delete',
-                    child: Text(
-                      l10n.translate('wellbeing_delete_rule'),
-                      style: TextStyle(color: scheme.error),
-                    ),
-                  ),
-                ],
-              ),
-      ),
-    );
   }
 
   Widget _buildLimitsTab(AppLocalizations l10n, bool isDark) {
@@ -2720,13 +2903,28 @@ class _WellbeingScreenState extends State<WellbeingScreen>
       searchQuery: _limitsSearchQuery,
     );
 
-    final websiteRules = sortWebsitesByLimitsMode(
-      _rules.values.where((r) => isWebsiteRuleKey(r.packageName)).toList(),
+    final websiteRulesOnly = Map<String, AppLimitRule>.fromEntries(
+      _rules.entries.where((e) => isWebsiteRuleKey(e.key)),
+    );
+    final websiteCatalog = buildTodayWebsiteItems(
+      todayWebsiteUsage: _websiteUsageToday,
+      websiteRules: websiteRulesOnly,
+    );
+    final websiteUsageByKey = {for (final w in websiteCatalog) w.packageName: w};
+    final sortedWebsites = sortAppsByLimitsMode(
+      websiteCatalog,
+      websiteRulesOnly,
       _websitesSortMode,
-    ).where((r) {
+    ).where((site) {
       if (query.isEmpty) return true;
-      return websiteDomainFromKey(r.packageName).contains(query);
+      return site.appName.toLowerCase().contains(query);
     }).toList();
+    final websitePartition = partitionBlockedItems(
+      installedApps: websiteCatalog,
+      rules: websiteRulesOnly,
+      usageByPkg: websiteUsageByKey,
+      searchQuery: _limitsSearchQuery,
+    );
 
     final parsedWebsiteDomain =
         _limitsShowWebsites ? extractNormalizedDomain(_limitsSearchQuery) : null;
@@ -2837,8 +3035,11 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                 child: InkWell(
                                   key: const Key('limits_selector_apps'),
                                   borderRadius: BorderRadius.circular(10),
-                                  onTap: () =>
-                                      setState(() => _limitsShowWebsites = false),
+                                  onTap: () => setState(() {
+                                    _limitsShowWebsites = false;
+                                    _limitsMultiSelectMode = false;
+                                    _selectedGroupPackages.clear();
+                                  }),
                                   child: Container(
                                     padding:
                                         const EdgeInsets.symmetric(vertical: 8),
@@ -2866,8 +3067,11 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                 child: InkWell(
                                   key: const Key('limits_selector_websites'),
                                   borderRadius: BorderRadius.circular(10),
-                                  onTap: () =>
-                                      setState(() => _limitsShowWebsites = true),
+                                  onTap: () => setState(() {
+                                    _limitsShowWebsites = true;
+                                    _limitsMultiSelectMode = false;
+                                    _selectedGroupPackages.clear();
+                                  }),
                                   child: Container(
                                     padding:
                                         const EdgeInsets.symmetric(vertical: 8),
@@ -3045,7 +3249,9 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                             icon: const Icon(Icons.layers_rounded, size: 18),
                             label: Text(
                               l10n.translate(
-                                'limit_multi_apply',
+                                _limitsShowWebsites
+                                    ? 'limit_multi_apply_websites'
+                                    : 'limit_multi_apply',
                                 params: {
                                   'count': '${_selectedGroupPackages.length}'
                                 },
@@ -3055,7 +3261,11 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                             ),
                             onPressed: _selectedGroupPackages.isEmpty
                                 ? null
-                                : _openGroupRuleFlow,
+                                : () => _openGroupRuleFlow(
+                                      _limitsShowWebsites
+                                          ? websiteCatalog
+                                          : mergedInstalled,
+                                    ),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -3077,7 +3287,20 @@ class _WellbeingScreenState extends State<WellbeingScreen>
             ),
           ),
           if (_limitsShowWebsites) ...[
-            if (websiteRules.isEmpty)
+            if (websitePartition.groups.isNotEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverList.builder(
+                  itemCount: websitePartition.groups.length,
+                  itemBuilder: (context, index) => _buildGroupCard(
+                    websitePartition.groups[index],
+                    websiteUsageByKey,
+                    l10n,
+                    isDark,
+                  ),
+                ),
+              ),
+            if (sortedWebsites.isEmpty && websitePartition.groups.isEmpty)
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 28, 16, 28),
                 sliver: SliverToBoxAdapter(
@@ -3097,18 +3320,17 @@ class _WellbeingScreenState extends State<WellbeingScreen>
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 sliver: SliverList.builder(
-                  itemCount: websiteRules.length,
-                  itemBuilder: (context, index) => _buildWebsiteRuleRow(
-                    websiteRules[index],
+                  itemCount: sortedWebsites.length,
+                  itemBuilder: (context, index) => _buildAppLimitRow(
+                    sortedWebsites[index],
+                    websiteUsageByKey,
                     l10n,
-                    scheme,
-                    strictActive,
+                    isDark,
                   ),
                 ),
               ),
           ] else ...[
-            if (_appsSortMode == LimitsSortMode.blockedFirst &&
-                blockedPartition.groups.isNotEmpty)
+            if (blockedPartition.groups.isNotEmpty)
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 sliver: SliverList.builder(
@@ -3136,6 +3358,423 @@ class _WellbeingScreenState extends State<WellbeingScreen>
           ],
           const SliverPadding(padding: EdgeInsets.only(bottom: 108)),
         ],
+      ),
+    );
+  }
+}
+
+class _GroupPasswordUnlockSheet extends StatefulWidget {
+  final bool strictBlockActive;
+  final bool Function(String entered) onVerify;
+
+  const _GroupPasswordUnlockSheet({
+    required this.strictBlockActive,
+    required this.onVerify,
+  });
+
+  @override
+  State<_GroupPasswordUnlockSheet> createState() =>
+      _GroupPasswordUnlockSheetState();
+}
+
+class _GroupPasswordUnlockSheetState extends State<_GroupPasswordUnlockSheet> {
+  final TextEditingController _ctrl = TextEditingController();
+  bool _obscure = true;
+  String? _errorMsg;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final l10n = AppLocalizations.of(context);
+    if (widget.onVerify(_ctrl.text)) {
+      Navigator.of(context).pop('unlocked');
+    } else {
+      setState(() {
+        _errorMsg = l10n.translate('wellbeing_group_password_wrong');
+      });
+    }
+  }
+
+  void _onForgotDeleteTap() {
+    final l10n = AppLocalizations.of(context);
+    if (widget.strictBlockActive) {
+      setState(() {
+        _errorMsg = l10n.translate('strict_block_locked_hint');
+      });
+      return;
+    }
+    Navigator.of(context).pop('forgot_delete');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          18,
+          20,
+          20 + MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(
+                    Icons.lock_rounded,
+                    color: scheme.primary,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    l10n.translate('wellbeing_group_password_title_unlock'),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              l10n.translate('wellbeing_group_password_desc_unlock'),
+              style: TextStyle(
+                fontSize: 13,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              key: const Key('group_password_unlock_field'),
+              controller: _ctrl,
+              autofocus: true,
+              obscureText: _obscure,
+              onSubmitted: (_) => _submit(),
+              onChanged: (_) {
+                if (_errorMsg != null) {
+                  setState(() => _errorMsg = null);
+                }
+              },
+              decoration: InputDecoration(
+                hintText: l10n.translate('wellbeing_group_password_hint'),
+                prefixIcon: const Icon(Icons.password_rounded, size: 19),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscure
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 19,
+                  ),
+                  onPressed: () => setState(() => _obscure = !_obscure),
+                ),
+                errorText: _errorMsg,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: Text(l10n.translate('cancel')),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    key: const Key('group_password_unlock_confirm_btn'),
+                    style: FilledButton.styleFrom(
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    onPressed: _submit,
+                    child: Text(
+                      l10n.translate('wellbeing_group_password_unlock_btn'),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              key: const Key('group_password_forgot_delete_btn'),
+              style: TextButton.styleFrom(
+                foregroundColor: widget.strictBlockActive
+                    ? scheme.onSurfaceVariant.withValues(alpha: 0.6)
+                    : scheme.error,
+              ),
+              icon: Icon(
+                widget.strictBlockActive
+                    ? Icons.lock_clock_rounded
+                    : Icons.delete_outline_rounded,
+                size: 17,
+              ),
+              label: Text(
+                l10n.translate('wellbeing_group_password_forgot_delete_btn'),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              onPressed: _onForgotDeleteTap,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GroupPasswordManageSheet extends StatefulWidget {
+  final bool hasExisting;
+  final Future<void> Function(String password) onSave;
+  final Future<void> Function() onRemove;
+
+  const _GroupPasswordManageSheet({
+    required this.hasExisting,
+    required this.onSave,
+    required this.onRemove,
+  });
+
+  @override
+  State<_GroupPasswordManageSheet> createState() =>
+      _GroupPasswordManageSheetState();
+}
+
+class _GroupPasswordManageSheetState extends State<_GroupPasswordManageSheet> {
+  final TextEditingController _pwdCtrl = TextEditingController();
+  final TextEditingController _confirmCtrl = TextEditingController();
+  bool _obscure1 = true;
+  bool _obscure2 = true;
+  String? _errorMsg;
+
+  @override
+  void dispose() {
+    _pwdCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _savePassword() async {
+    final l10n = AppLocalizations.of(context);
+    final p1 = _pwdCtrl.text;
+    final p2 = _confirmCtrl.text;
+    if (p1.length < 4) {
+      setState(() {
+        _errorMsg = l10n.translate('wellbeing_group_password_too_short');
+      });
+      return;
+    }
+    if (p1 != p2) {
+      setState(() {
+        _errorMsg = l10n.translate('wellbeing_group_password_mismatch');
+      });
+      return;
+    }
+    await widget.onSave(p1);
+    if (mounted) Navigator.of(context).pop('saved');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          18,
+          20,
+          20 + MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(
+                    widget.hasExisting
+                        ? Icons.lock_rounded
+                        : Icons.lock_outline_rounded,
+                    color: scheme.primary,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    l10n.translate(
+                      widget.hasExisting
+                          ? 'wellbeing_group_password_title_manage'
+                          : 'wellbeing_group_password_title_set',
+                    ),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              l10n.translate('wellbeing_group_password_desc_set'),
+              style: TextStyle(
+                fontSize: 13,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              key: const Key('group_password_input_field'),
+              controller: _pwdCtrl,
+              obscureText: _obscure1,
+              onChanged: (_) {
+                if (_errorMsg != null) {
+                  setState(() => _errorMsg = null);
+                }
+              },
+              decoration: InputDecoration(
+                hintText: l10n.translate(
+                  widget.hasExisting
+                      ? 'wellbeing_group_password_new_hint'
+                      : 'wellbeing_group_password_hint',
+                ),
+                prefixIcon: const Icon(Icons.password_rounded, size: 19),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscure1
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 19,
+                  ),
+                  onPressed: () => setState(() => _obscure1 = !_obscure1),
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('group_password_confirm_field'),
+              controller: _confirmCtrl,
+              obscureText: _obscure2,
+              onSubmitted: (_) => _savePassword(),
+              onChanged: (_) {
+                if (_errorMsg != null) {
+                  setState(() => _errorMsg = null);
+                }
+              },
+              decoration: InputDecoration(
+                hintText: l10n.translate('wellbeing_group_password_confirm_hint'),
+                prefixIcon:
+                    const Icon(Icons.check_circle_outline_rounded, size: 19),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscure2
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 19,
+                  ),
+                  onPressed: () => setState(() => _obscure2 = !_obscure2),
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+            if (_errorMsg != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errorMsg!,
+                style: TextStyle(
+                  color: scheme.error,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              key: const Key('group_password_save_btn'),
+              style: FilledButton.styleFrom(
+                shape: const StadiumBorder(),
+                padding: const EdgeInsets.symmetric(vertical: 13),
+              ),
+              icon: const Icon(Icons.lock_rounded, size: 18),
+              label: Text(
+                l10n.translate('save'),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              onPressed: _savePassword,
+            ),
+            if (widget.hasExisting) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const Key('group_password_remove_btn'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: scheme.error,
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                ),
+                icon: const Icon(Icons.lock_open_rounded, size: 18),
+                label: Text(
+                  l10n.translate('wellbeing_group_password_remove_btn'),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                onPressed: () async {
+                  await widget.onRemove();
+                  if (context.mounted) Navigator.of(context).pop('removed');
+                },
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

@@ -240,6 +240,16 @@ class MainActivity : FlutterActivity() {
                                 val domain = pkg.removePrefix("web:")
                                 ed.remove("web_used_${today}_$domain")
                                 ed.remove("web_used_${hour}_$domain")
+                                val groupId = try {
+                                    org.json.JSONObject(json).optString("groupId", "")
+                                } catch (_: Exception) {
+                                    ""
+                                }
+                                if (groupId.isNotEmpty()) {
+                                    ed.remove("web_used_${today}_grp_$groupId")
+                                    ed.remove("web_used_${hour}_grp_$groupId")
+                                    ed.remove("state_v3_group_$groupId")
+                                }
                             }
                         }
                         ed.apply()
@@ -276,6 +286,9 @@ class MainActivity : FlutterActivity() {
                         val offset = call.argument<Int>("offset") ?: 0
                         val firstWeekday = call.argument<Int>("firstWeekday")
                         result.success(queryUsageEventsForRange(range, offset, firstWeekday))
+                    }
+                    "getWebsiteUsageToday" -> {
+                        result.success(queryWebsiteUsageToday())
                     }
                     "getForegroundApp" -> {
                         result.success(getCurrentForegroundPackage())
@@ -868,6 +881,35 @@ class MainActivity : FlutterActivity() {
             packageManager.resolveActivity(intent, 0)
         }
         return info?.activityInfo?.packageName
+    }
+
+    private fun queryWebsiteUsageToday(): List<Map<String, Any>> {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val today = WellbeingMonitorService.todayKey()
+        val raw = prefs.getString("web_daily_usage_$today", null) ?: return emptyList()
+        val out = mutableListOf<Map<String, Any>>()
+        try {
+            val root = org.json.JSONObject(raw)
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val domain = keys.next()
+                val entry = root.optJSONObject(domain) ?: continue
+                val sec = entry.optLong("sec", 0L).coerceAtLeast(0L)
+                val opens = entry.optInt("opens", 0).coerceAtLeast(0)
+                if (sec <= 0L && opens <= 0) continue
+                out.add(
+                    mapOf(
+                        "domain" to domain,
+                        "usedSeconds" to sec.toInt(),
+                        "usedMinutes" to (sec / 60L).toInt(),
+                        "launchCount" to opens
+                    )
+                )
+            }
+            out.sortByDescending { (it["usedSeconds"] as? Int) ?: 0 }
+        } catch (_: Exception) {
+        }
+        return out
     }
 
     private fun calendarDayOfWeekFromIso(isoWeekday: Int): Int = when (isoWeekday) {
