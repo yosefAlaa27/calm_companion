@@ -569,6 +569,7 @@ void main() {
 
       await wb.recordWebsiteUsageLocal('youtube.com', addSeconds: 1200, addOpens: 3);
       await wb.recordWebsiteUsageLocal('reddit.com', addSeconds: 600, addOpens: 2);
+      await wb.recordWebsiteUsageLocal('x.com', addSeconds: 300, addOpens: 1);
       await wb.saveLimitRule(const AppLimitRule(
         packageName: 'web:youtube.com',
         method: LimitMethod.useLimit,
@@ -607,16 +608,20 @@ void main() {
       await tester.tap(find.byKey(const Key('limits_selector_websites')));
       await tester.pumpAndSettle();
 
-      // Group card and used websites render with parity
+      // Group card renders; grouped websites are strictly hidden outside the group,
+      // while ungrouped websites (x.com) remain visible.
       expect(find.byKey(const Key('wellbeing_group_card_1')), findsOneWidget);
       expect(find.textContaining('2 مواقع'), findsOneWidget);
-      expect(find.text('youtube.com'), findsOneWidget);
-      expect(find.text('reddit.com'), findsOneWidget);
+      expect(find.text('youtube.com'), findsNothing);
+      expect(find.text('reddit.com'), findsNothing);
+      expect(find.text('x.com'), findsOneWidget);
 
-      // Tap group card -> opens Group Management Modal with all 4 buttons
+      // Tap group card -> opens Group Management Modal with all 4 buttons + grouped members inside
       await tester.tap(find.byKey(const Key('wellbeing_group_card_1')));
       await tester.pumpAndSettle();
       expect(find.text('مواقع المجموعة 1'), findsOneWidget);
+      expect(find.text('youtube.com'), findsOneWidget);
+      expect(find.text('reddit.com'), findsOneWidget);
       expect(find.byKey(const Key('group_sheet_pause_btn')), findsOneWidget);
       expect(find.byKey(const Key('group_sheet_edit_btn')), findsOneWidget);
       expect(find.byKey(const Key('group_sheet_delete_btn')), findsOneWidget);
@@ -630,6 +635,9 @@ void main() {
       await tester.tap(find.byKey(const Key('group_password_save_btn')));
       await tester.pumpAndSettle();
       expect(wb.hasGroupPassword('grp_web_1'), isTrue);
+
+      // External pause control must be hidden once password-locked
+      expect(find.byKey(const Key('wellbeing_group_pause_1')), findsNothing);
 
       // Re-tap group card -> must prompt for password instead of opening group sheet directly
       await tester.tap(find.byKey(const Key('wellbeing_group_card_1')));
@@ -725,6 +733,261 @@ void main() {
       expect(wb.loadLimitRules(), isEmpty);
       expect(wb.hasGroupPassword('grp_web_1'), isFalse);
       expect(find.byKey(const Key('wellbeing_group_card_1')), findsNothing);
+    });
+  });
+
+  group('Part E - Group isolation, conflict prevention, search & member restoration', () {
+    test('Data layer prevents overwriting grouped item with standalone rule or duplicating into another group', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final wb = _LocalWellbeingService(prefs);
+
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'com.whatsapp',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_1',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ));
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'com.google.android.youtube',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_1',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ));
+
+      expect(wb.isInGroup('com.whatsapp'), isTrue);
+      expect(wb.groupNumberForItem('com.whatsapp'), 1);
+      expect(wb.findGroupedConflicts(['com.whatsapp', 'com.gmail']), {'com.whatsapp': 1});
+
+      // Attempt standalone overwrite -> rejected
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'com.whatsapp',
+        method: LimitMethod.mindfulPause,
+        pauseSeconds: 10,
+      ));
+      expect(wb.loadLimitRules()['com.whatsapp']!.groupId, 'grp_1');
+      expect(wb.loadLimitRules()['com.whatsapp']!.method, LimitMethod.useLimit);
+
+      // Attempt putting into a second group -> rejected
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'com.whatsapp',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 15,
+        groupId: 'grp_2',
+        groupNumber: 2,
+        sharedGroupCounter: true,
+      ));
+      expect(wb.loadLimitRules()['com.whatsapp']!.groupId, 'grp_1');
+
+      // Attempt excluding grouped app -> rejected
+      await wb.excludePackage('com.whatsapp');
+      expect(wb.isPackageExcluded('com.whatsapp'), isFalse);
+      expect(wb.isInGroup('com.whatsapp'), isTrue);
+
+      // Removing member from group restores it out of the group
+      await wb.removeItemFromGroup('grp_1', 'com.whatsapp');
+      expect(wb.isInGroup('com.whatsapp'), isFalse);
+      expect(wb.loadLimitRules().containsKey('com.whatsapp'), isFalse);
+      expect(wb.isInGroup('com.google.android.youtube'), isTrue);
+    });
+
+    testWidgets('Apps & Websites group members are hidden outside, surface parent group on search, and return when removed', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final wb = _LocalWellbeingService(prefs);
+
+      // Group 1 (Apps): YouTube + WhatsApp (Instagram stays ungrouped)
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'com.google.android.youtube',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_apps_1',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ), appName: 'YouTube');
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'com.whatsapp',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_apps_1',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ), appName: 'WhatsApp');
+
+      // Group 2 (Websites): youtube.com + reddit.com (x.com stays ungrouped)
+      await wb.recordWebsiteUsageLocal('youtube.com', addSeconds: 900, addOpens: 3);
+      await wb.recordWebsiteUsageLocal('reddit.com', addSeconds: 600, addOpens: 2);
+      await wb.recordWebsiteUsageLocal('x.com', addSeconds: 300, addOpens: 1);
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'web:youtube.com',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 20,
+        groupId: 'grp_web_2',
+        groupNumber: 2,
+        sharedGroupCounter: true,
+      ), appName: 'youtube.com');
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'web:reddit.com',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 20,
+        groupId: 'grp_web_2',
+        groupNumber: 2,
+        sharedGroupCounter: true,
+      ), appName: 'reddit.com');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          localizationsDelegates: const [
+            AppLocalizationsDelegate(),
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: WellbeingScreen(wellbeingService: wb),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Apps tab: Group 1 shown, YouTube & WhatsApp hidden outside, Instagram visible
+      await tester.tap(find.text('الحدود'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('wellbeing_group_card_1')), findsOneWidget);
+      expect(find.text('YouTube'), findsNothing);
+      expect(find.text('WhatsApp'), findsNothing);
+      expect(find.text('Instagram'), findsOneWidget);
+
+      // Search for grouped app 'WhatsApp' -> shows Group 1 card ONLY, no standalone card
+      await tester.enterText(find.byKey(const Key('limits_search_field')), 'WhatsApp');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('wellbeing_group_card_1')), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(Card), matching: find.text('WhatsApp')),
+        findsNothing,
+      );
+      expect(find.text('Instagram'), findsNothing);
+
+      // Clear search, open Group 1, remove WhatsApp -> WhatsApp returns to outer list
+      await tester.enterText(find.byKey(const Key('limits_search_field')), '');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('wellbeing_group_card_1')));
+      await tester.pumpAndSettle();
+      expect(find.text('WhatsApp'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('group_member_remove_com.whatsapp')));
+      await tester.pumpAndSettle();
+      expect(find.text('WhatsApp'), findsOneWidget);
+      expect(find.text('YouTube'), findsNothing);
+
+      // 2. Websites tab: Group 2 shown, youtube.com & reddit.com hidden outside, x.com visible
+      await tester.tap(find.byKey(const Key('limits_selector_websites')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('wellbeing_group_card_2')), findsOneWidget);
+      expect(find.text('youtube.com'), findsNothing);
+      expect(find.text('reddit.com'), findsNothing);
+      expect(find.text('x.com'), findsOneWidget);
+
+      // Search/paste grouped website 'youtube.com' -> shows Group 2 card ONLY and hides Block URL button
+      await tester.enterText(find.byKey(const Key('limits_search_field')), 'youtube.com');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('wellbeing_group_card_2')), findsOneWidget);
+      expect(find.byKey(const Key('website_add_url_btn')), findsNothing);
+      expect(
+        find.descendant(of: find.byType(Card), matching: find.text('youtube.com')),
+        findsNothing,
+      );
+
+      // Clear search, open Group 2, delete group -> youtube.com & reddit.com return to outer list
+      await tester.enterText(find.byKey(const Key('limits_search_field')), '');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('wellbeing_group_card_2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('group_sheet_delete_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('wellbeing_group_card_2')), findsNothing);
+      expect(find.text('youtube.com'), findsOneWidget);
+      expect(find.text('reddit.com'), findsOneWidget);
+    });
+
+    test('Edge cases: legacy migration scrub on load, website variant normalization, and last-member auto-delete with password cleanup', () async {
+      // 1. Pre-populate stale legacy standalone entries alongside a v3 group rule
+      SharedPreferences.setMockInitialValues({
+        'guest_mizan_app_limits_v2': '{"com.whatsapp":45,"com.gmail":20}',
+        'guest_mizan_app_focus_locks_v2': ['com.whatsapp', 'com.gmail'],
+        'guest_mizan_app_protection_modes': '{"com.whatsapp":"strictBlock","com.gmail":"mindfulPause"}',
+        'guest_mizan_app_pause_seconds_v1': '{"com.whatsapp":10,"com.gmail":5}',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final wb = _LocalWellbeingService(prefs);
+
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'com.whatsapp',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_legacy',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ));
+      // Simulate pre-existing stale legacy keys written before this update
+      await prefs.setString('guest_mizan_app_limits_v2', '{"com.whatsapp":45,"com.gmail":20}');
+      await prefs.setStringList('guest_mizan_app_focus_locks_v2', ['com.whatsapp', 'com.gmail']);
+
+      // Running syncAllRulesToNative (called on app load) must scrub grouped item's stale standalone keys
+      // while preserving ungrouped app's (com.gmail) legacy keys.
+      await wb.syncAllRulesToNative();
+      final exported = wb.exportUserSettings();
+      expect((exported['appLimits'] as Map).containsKey('com.whatsapp'), isFalse);
+      expect((exported['appLimits'] as Map)['com.gmail'], 20);
+      expect((exported['focusLocks'] as List).contains('com.whatsapp'), isFalse);
+      expect((exported['focusLocks'] as List).contains('com.gmail'), isTrue);
+
+      // 3. Website normalization: variants cannot bypass isInGroup / findGroupedConflicts / saveLimitRule
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'web:example.com',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 25,
+        groupId: 'grp_web_norm',
+        groupNumber: 2,
+        sharedGroupCounter: true,
+      ));
+      await wb.setGroupPassword('grp_web_norm', '4321');
+
+      for (final variant in [
+        'example.com',
+        'www.example.com',
+        'm.example.com',
+        'https://example.com/',
+        'https://www.example.com/path?x=1',
+        'web:www.example.com',
+        'web:https://m.example.com/',
+      ]) {
+        expect(wb.isInGroup(variant), isTrue, reason: 'Variant bypassed isInGroup: $variant');
+        expect(wb.groupNumberForItem(variant), 2, reason: 'Variant wrong groupNumber: $variant');
+        expect(
+          wb.findGroupedConflicts([variant]),
+          {variant: 2},
+          reason: 'Variant bypassed findGroupedConflicts: $variant',
+        );
+      }
+
+      // Attempting standalone overwrite via a variant must also be rejected
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'web:www.example.com',
+        method: LimitMethod.mindfulPause,
+        pauseSeconds: 10,
+      ));
+      expect(wb.loadLimitRules()['web:example.com']!.groupId, 'grp_web_norm');
+      expect(wb.loadLimitRules().containsKey('web:www.example.com'), isFalse);
+
+      // 4. Empty group handling: removing the LAST item via removeItemFromGroup auto-deletes group + password
+      await wb.removeItemFromGroup('grp_web_norm', 'www.example.com');
+      expect(wb.loadLimitRules().containsKey('web:example.com'), isFalse);
+      expect(wb.isInGroup('example.com'), isFalse);
+      expect(wb.hasGroupPassword('grp_web_norm'), isFalse);
     });
   });
 }

@@ -225,6 +225,17 @@ class MainActivity : FlutterActivity() {
                         if (!appName.isNullOrBlank()) {
                             ed.putString("name_$pkg", appName)
                         }
+                        val ruleGroupId = try {
+                            org.json.JSONObject(json).optString("groupId", "")
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        if (ruleGroupId.isNotEmpty()) {
+                            // Always scrub legacy standalone keys for grouped items even on startup sync.
+                            ed.remove("limit_$pkg")
+                            ed.remove("pause_$pkg")
+                            ed.remove("lock_$pkg")
+                        }
                         if (resetState) {
                             val today = WellbeingMonitorService.todayKey()
                             val hour = WellbeingMonitorService.hourKey()
@@ -240,15 +251,10 @@ class MainActivity : FlutterActivity() {
                                 val domain = pkg.removePrefix("web:")
                                 ed.remove("web_used_${today}_$domain")
                                 ed.remove("web_used_${hour}_$domain")
-                                val groupId = try {
-                                    org.json.JSONObject(json).optString("groupId", "")
-                                } catch (_: Exception) {
-                                    ""
-                                }
-                                if (groupId.isNotEmpty()) {
-                                    ed.remove("web_used_${today}_grp_$groupId")
-                                    ed.remove("web_used_${hour}_grp_$groupId")
-                                    ed.remove("state_v3_group_$groupId")
+                                if (ruleGroupId.isNotEmpty()) {
+                                    ed.remove("web_used_${today}_grp_$ruleGroupId")
+                                    ed.remove("web_used_${hour}_grp_$ruleGroupId")
+                                    ed.remove("state_v3_group_$ruleGroupId")
                                 }
                             }
                         }
