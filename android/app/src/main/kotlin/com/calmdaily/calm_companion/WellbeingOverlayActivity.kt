@@ -22,6 +22,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.util.Locale
@@ -130,7 +131,18 @@ class WellbeingOverlayActivity : Activity() {
             )
         }
 
-        setContentView(root)
+        val scrollView = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.parseColor("#0D1017"))
+            addView(
+                root,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        setContentView(scrollView)
     }
 
     private fun renderCalmBlockScreen(

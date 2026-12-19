@@ -988,6 +988,22 @@ void main() {
       expect(wb.loadLimitRules().containsKey('web:example.com'), isFalse);
       expect(wb.isInGroup('example.com'), isFalse);
       expect(wb.hasGroupPassword('grp_web_norm'), isFalse);
+
+      // 5. Deleting a standalone rule or group permanently clears all v3 + legacy keys across fresh service reload
+      await wb.saveLimit('com.test.del', 15);
+      await wb.toggleFocusLock('com.test.del', true);
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'com.test.del',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 15,
+      ));
+      await wb.deleteLimitRule('com.test.del');
+
+      final wbReloaded = _LocalWellbeingService(prefs);
+      expect(wbReloaded.loadLimitRules().containsKey('com.test.del'), isFalse);
+      final expAfterDelete = wbReloaded.exportUserSettings();
+      expect((expAfterDelete['appLimits'] as Map).containsKey('com.test.del'), isFalse);
+      expect((expAfterDelete['focusLocks'] as List).contains('com.test.del'), isFalse);
     });
   });
 }

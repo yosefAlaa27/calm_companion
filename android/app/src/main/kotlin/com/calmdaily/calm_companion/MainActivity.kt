@@ -269,12 +269,104 @@ class MainActivity : FlutterActivity() {
                         val pkg = call.argument<String>("packageName")?.trim()
                         if (!pkg.isNullOrEmpty()) {
                             val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            prefs.edit()
+                            val prevRaw = prefs.getString("rule_v3_$pkg", null)
+                            val prevGroupId = if (!prevRaw.isNullOrBlank()) {
+                                try {
+                                    org.json.JSONObject(prevRaw).optString("groupId", "")
+                                } catch (_: Exception) {
+                                    ""
+                                }
+                            } else {
+                                ""
+                            }
+                            val today = WellbeingMonitorService.todayKey()
+                            val hour = WellbeingMonitorService.hourKey()
+                            val ed = prefs.edit()
                                 .remove("rule_v3_$pkg")
+                                .remove("state_v3_$pkg")
+                                .remove("pass_until_$pkg")
+                                .remove("dismiss_cooldown_until_$pkg")
                                 .remove("limit_$pkg")
                                 .remove("pause_$pkg")
-                                .apply()
+                                .remove("lock_$pkg")
+                                .remove("local_used_${today}_$pkg")
+                                .remove("local_used_${hour}_$pkg")
+                            if (pkg.startsWith("web:")) {
+                                val domain = pkg.removePrefix("web:")
+                                ed.remove("web_used_${today}_$domain")
+                                ed.remove("web_used_${hour}_$domain")
+                            }
+                            if (prevGroupId.isNotEmpty()) {
+                                // Only wipe shared group counters if no other rule remains in that group.
+                                val otherMemberExists = prefs.all.entries.any { (k, v) ->
+                                    k.startsWith("rule_v3_") &&
+                                        k != "rule_v3_$pkg" &&
+                                        v is String &&
+                                        try {
+                                            org.json.JSONObject(v).optString("groupId", "") == prevGroupId
+                                        } catch (_: Exception) {
+                                            false
+                                        }
+                                }
+                                if (!otherMemberExists) {
+                                    ed.remove("state_v3_group_$prevGroupId")
+                                    ed.remove("local_used_${today}_grp_$prevGroupId")
+                                    ed.remove("local_used_${hour}_grp_$prevGroupId")
+                                    ed.remove("web_used_${today}_grp_$prevGroupId")
+                                    ed.remove("web_used_${hour}_grp_$prevGroupId")
+                                }
+                            }
+                            ed.commit()
+                            MizanAccessibilityService.onRuleUpdated(pkg)
                             WellbeingMonitorService.startIfNeeded(this)
+                        }
+                        result.success(true)
+                    }
+                    "syncActiveRuleKeys" -> {
+                        val activeList = call.argument<List<*>>("activeKeys")
+                        val activeSet = activeList?.mapNotNull { it?.toString()?.trim() }?.toSet() ?: emptySet()
+                        val legacyLimits = call.argument<List<*>>("legacyLimitKeys")
+                            ?.mapNotNull { it?.toString()?.trim() }?.toSet() ?: emptySet()
+                        val legacyLocks = call.argument<List<*>>("legacyLockKeys")
+                            ?.mapNotNull { it?.toString()?.trim() }?.toSet() ?: emptySet()
+                        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        val ed = prefs.edit()
+                        var changed = false
+                        val removedTargets = mutableListOf<String>()
+                        for (k in prefs.all.keys) {
+                            when {
+                                k.startsWith("rule_v3_") -> {
+                                    val pkg = k.removePrefix("rule_v3_")
+                                    if (!activeSet.contains(pkg)) {
+                                        ed.remove(k)
+                                        ed.remove("state_v3_$pkg")
+                                        ed.remove("pass_until_$pkg")
+                                        removedTargets.add(pkg)
+                                        changed = true
+                                    }
+                                }
+                                k.startsWith("limit_") -> {
+                                    val pkg = k.removePrefix("limit_")
+                                    if (!legacyLimits.contains(pkg)) {
+                                        ed.remove(k)
+                                        ed.remove("pause_$pkg")
+                                        changed = true
+                                    }
+                                }
+                                k.startsWith("lock_") -> {
+                                    val pkg = k.removePrefix("lock_")
+                                    if (!legacyLocks.contains(pkg)) {
+                                        ed.remove(k)
+                                        changed = true
+                                    }
+                                }
+                            }
+                        }
+                        if (changed) {
+                            ed.commit()
+                            for (pkg in removedTargets) {
+                                MizanAccessibilityService.onRuleUpdated(pkg)
+                            }
                         }
                         result.success(true)
                     }

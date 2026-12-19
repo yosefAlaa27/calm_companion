@@ -310,6 +310,17 @@ class WellbeingService {
     await sanitizeGroupedStandaloneConflicts();
     if (!isAndroidNative) return;
     final rules = loadLimitRules();
+    // Reconcile native prefs against Flutter's active rules so any previously
+    // deleted rule or deleted group is guaranteed to be completely removed.
+    try {
+      await _channel.invokeMethod('syncActiveRuleKeys', {
+        'activeKeys': rules.keys.toList(),
+        'legacyLimitKeys': _loadSavedLimits().keys.toList(),
+        'legacyLockKeys': _loadSavedLocks().toList(),
+      });
+    } catch (e) {
+      debugPrint('syncActiveRuleKeys error: $e');
+    }
     for (final rule in rules.values) {
       try {
         final ruleMap = rule.toJson();
@@ -523,11 +534,34 @@ class WellbeingService {
   Future<void> deleteLimitRule(String packageName) async {
     if (isStrictBlockActive()) return;
     final rules = loadLimitRules();
-    final removed = rules.remove(packageName);
+    final canonical = normalizeWellbeingTargetKey(packageName);
+    final keyToRemove = rules.containsKey(packageName)
+        ? packageName
+        : (rules.containsKey(canonical) ? canonical : canonical);
+    final removed = rules.remove(keyToRemove);
     await _prefs.setString(
       _wk(_keyLimitRulesV3),
       jsonEncode(rules.map((k, v) => MapEntry(k, v.toJson()))),
     );
+    // Also remove any legacy standalone entries for this target so deleting a rule
+    // never leaves behind a stale Focus Lock / daily limit that keeps blocking.
+    final limits = _loadSavedLimits();
+    if (limits.remove(keyToRemove) != null || limits.remove(packageName) != null) {
+      await _prefs.setString(_wk(_keyAppLimits), jsonEncode(limits));
+    }
+    final locks = _loadSavedLocks();
+    if (locks.remove(keyToRemove) || locks.remove(packageName)) {
+      await _prefs.setStringList(_wk(_keyFocusLocks), locks.toList());
+    }
+    final modes = _loadProtectionModes();
+    if (modes.remove(keyToRemove) != null || modes.remove(packageName) != null) {
+      await _prefs.setString(_wk(_keyProtectionModes), jsonEncode(modes));
+    }
+    final pauses = _loadPauseSeconds();
+    if (pauses.remove(keyToRemove) != null || pauses.remove(packageName) != null) {
+      await _prefs.setString(_wk(_keyPauseSeconds), jsonEncode(pauses));
+    }
+
     final removedGroupId = removed?.groupId;
     if (removedGroupId != null &&
         removedGroupId.isNotEmpty &&
@@ -539,7 +573,7 @@ class WellbeingService {
     if (isAndroidNative) {
       try {
         await _channel.invokeMethod('deleteAppRule', {
-          'packageName': packageName,
+          'packageName': keyToRemove,
         });
       } catch (e) {
         debugPrint('deleteAppRule error: $e');
