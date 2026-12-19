@@ -1,11 +1,13 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:calm_companion/l10n/app_localizations.dart';
 import 'package:calm_companion/models/app_limit_rule.dart';
 import 'package:calm_companion/models/app_usage_info.dart';
 import 'package:calm_companion/models/habit.dart';
+import 'package:calm_companion/screens/limit_rule_flow.dart';
 import 'package:calm_companion/services/limit_rule_engine.dart';
 import 'package:calm_companion/services/notification_action_handler.dart';
 import 'package:calm_companion/services/notification_service.dart';
@@ -354,6 +356,84 @@ void main() {
         expect(content.contains('startForeground('), isFalse,
             reason: 'Foreground service notification still present in $path');
       }
+    });
+  });
+
+  group('Part C - Edit Rule flow starts on Step 1 and clears obsolete fields', () {
+    testWidgets('Editing an existing Quick Block rule starts on method picker and clears quickBlockEndMs when switched to Mindful Pause', (tester) async {
+      final existing = AppLimitRule(
+        packageName: 'com.brave.browser',
+        method: LimitMethod.quickBlock,
+        quickBlockEndMs: DateTime.now().add(const Duration(minutes: 30)).millisecondsSinceEpoch,
+        allowedMinutes: 90,
+        allowedLaunches: 12,
+        enabled: false,
+        pausedUntilMs: 9999999999999,
+      );
+      AppLimitRule? savedRule;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          localizationsDelegates: const [
+            AppLocalizationsDelegate(),
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () async {
+                  savedRule = await Navigator.of(ctx).push<AppLimitRule>(
+                    MaterialPageRoute(
+                      builder: (_) => LimitRuleFlowScreen(
+                        app: _app('com.brave.browser', 'Brave'),
+                        existingRule: existing,
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Open Edit'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open Edit'));
+      await tester.pumpAndSettle();
+
+      // Must start on Step 1 (Choose Restriction Method) with all methods visible including Wait Timer
+      expect(find.byKey(const Key('method_card_quickBlock')), findsOneWidget);
+      expect(find.byKey(const Key('method_card_mindfulPause')), findsOneWidget);
+      expect(find.byKey(const Key('method_card_waitTimer')), findsOneWidget);
+      expect(find.byKey(const Key('rule_flow_primary_btn')), findsNothing);
+
+      // Select Mindful Pause -> enters Step 2
+      await tester.tap(find.byKey(const Key('method_card_mindfulPause')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rule_flow_primary_btn')), findsOneWidget);
+
+      // Back button returns cleanly to Step 1
+      await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('method_card_mindfulPause')), findsOneWidget);
+
+      // Select Mindful Pause again and save
+      await tester.tap(find.byKey(const Key('method_card_mindfulPause')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('rule_flow_primary_btn')));
+      await tester.pumpAndSettle();
+
+      expect(savedRule, isNotNull);
+      expect(savedRule!.method, LimitMethod.mindfulPause);
+      expect(savedRule!.quickBlockEndMs, 0);
+      expect(savedRule!.allowedMinutes, 0);
+      expect(savedRule!.allowedLaunches, 0);
+      expect(savedRule!.enabled, isTrue);
+      expect(savedRule!.pausedUntilMs, 0);
     });
   });
 }

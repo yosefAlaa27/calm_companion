@@ -548,23 +548,6 @@ class WellbeingService {
     }
   }
 
-  Future<void> triggerShieldOverlay(
-    String packageName,
-    String appName,
-    ProtectionMode mode,
-  ) async {
-    if (!isAndroidNative || isPackageExcluded(packageName)) return;
-    try {
-      await _channel.invokeMethod('triggerShieldOverlay', {
-        'packageName': packageName,
-        'appName': appName,
-        'mode': mode.name,
-      });
-    } catch (e) {
-      debugPrint('triggerShieldOverlay error: $e');
-    }
-  }
-
   Map<String, int> _loadSavedIntMap(String key) {
     final raw = _prefs.getString(key);
     if (raw == null) return {};

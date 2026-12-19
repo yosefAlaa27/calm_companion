@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -42,14 +43,14 @@ class MizanAccessibilityService : AccessibilityService() {
         fun isRunning(): Boolean = instance != null
 
         private val BROWSER_URL_VIEW_IDS: Map<String, List<String>> = mapOf(
-            "com.android.chrome" to listOf("com.android.chrome:id/url_bar", "com.android.chrome:id/search_box_text"),
+            "com.android.chrome" to listOf("com.android.chrome:id/url_bar"),
             "com.chrome.beta" to listOf("com.chrome.beta:id/url_bar"),
             "com.chrome.dev" to listOf("com.chrome.dev:id/url_bar"),
             "com.chrome.canary" to listOf("com.chrome.canary:id/url_bar"),
             "com.brave.browser" to listOf("com.brave.browser:id/url_bar"),
             "com.brave.browser_beta" to listOf("com.brave.browser_beta:id/url_bar"),
             "com.brave.browser_nightly" to listOf("com.brave.browser_nightly:id/url_bar"),
-            "com.microsoft.emmx" to listOf("com.microsoft.emmx:id/url_bar", "com.microsoft.emmx:id/search_box_text"),
+            "com.microsoft.emmx" to listOf("com.microsoft.emmx:id/url_bar"),
             "com.microsoft.emmx.beta" to listOf("com.microsoft.emmx.beta:id/url_bar"),
             "org.mozilla.firefox" to listOf("org.mozilla.firefox:id/mozac_browser_toolbar_url_view", "org.mozilla.firefox:id/url_bar_title"),
             "org.mozilla.firefox_beta" to listOf("org.mozilla.firefox_beta:id/mozac_browser_toolbar_url_view", "org.mozilla.firefox_beta:id/url_bar_title"),
@@ -112,23 +113,14 @@ class MizanAccessibilityService : AccessibilityService() {
             }
         }
 
-        fun showTestOverlayIfRunning(
-            targetKey: String,
-            displayName: String,
-            mode: String
-        ): Boolean {
-            val svc = instance ?: return false
+        fun onRuleUpdated(targetKey: String) {
+            val svc = instance ?: return
             svc.handler.post {
-                val isAr = svc.isArabicLocale()
-                svc.launchBlockOverlay(
-                    mode = if (mode == "pause") "pause" else "block",
-                    targetKey = targetKey.ifBlank { "com.test.preview" },
-                    displayName = displayName.ifBlank { if (isAr) "اختبار الحظر" else "Block Test" },
-                    unlockText = if (isAr) "شاشة الحظر تعمل بنجاح" else "Blocking overlay is working",
-                    pauseSeconds = 3
-                )
+                svc.pillController?.hideImmediately("rule_updated:$targetKey")
+                if (svc.blockWindowController?.currentTargetKey == targetKey) {
+                    svc.blockWindowController?.dismiss()
+                }
             }
-            return true
         }
 
         fun onOverlayStateChanged(
@@ -152,20 +144,19 @@ class MizanAccessibilityService : AccessibilityService() {
             }
         }
 
+        private val BLOCKED_NON_WEB_SCHEMES = setOf(
+            "about", "chrome", "brave", "edge", "firefox", "opera",
+            "file", "javascript", "content", "data", "view-source", "chrome-native"
+        )
+
         fun normalizeDomain(raw: String?): String? {
             if (raw.isNullOrBlank()) return null
             val trimmed = raw.trim()
-            val direct = normalizeSingleDomainToken(trimmed)
-            if (direct != null) return direct
-            // Some browsers expose text/contentDescription with surrounding words
-            // (e.g. "https://m.youtube.com/watch?v=1 - Chrome" or "Search, youtube.com").
-            val tokens = trimmed.split(Regex("[\\s,;|()\\[\\]<>\"']+"))
-            for (tok in tokens) {
-                if (tok.isEmpty()) continue
-                val candidate = normalizeSingleDomainToken(tok)
-                if (candidate != null) return candidate
+            // Reject autocomplete strings, search queries, and multi-word labels.
+            if (trimmed.contains(' ') || trimmed.contains('\n') || trimmed.contains('\t')) {
+                return null
             }
-            return null
+            return normalizeSingleDomainToken(trimmed)
         }
 
         private fun normalizeSingleDomainToken(raw: String): String? {
@@ -176,6 +167,12 @@ class MizanAccessibilityService : AccessibilityService() {
                 val scheme = s.substring(0, schemeIdx)
                 if (scheme != "http" && scheme != "https") return null
                 s = s.substring(schemeIdx + 3)
+            } else {
+                val colonBeforeSlash = s.indexOf(':')
+                if (colonBeforeSlash > 0) {
+                    val maybeScheme = s.substring(0, colonBeforeSlash)
+                    if (BLOCKED_NON_WEB_SCHEMES.contains(maybeScheme)) return null
+                }
             }
             val atIdx = s.indexOf('@')
             if (atIdx >= 0 && atIdx < s.indexOf('/').let { if (it < 0) s.length else it }) {
@@ -330,29 +327,27 @@ class MizanAccessibilityService : AccessibilityService() {
         WellbeingMonitorService.cleanupRemovedNotifications(this)
         blockWindowController = WellbeingBlockWindowController(
             context = this,
-            onGoHome = { targetKey, isWebsite ->
+            onGoHome = { _, isWebsite ->
                 cancelBrowserWebsiteUpgradeProbe()
                 currentBrowserDomain = null
                 currentForegroundPkg = null
                 handler.removeCallbacks(tickRunnable)
                 tickScheduled = false
-                if (targetKey != "com.test.preview") {
-                    if (isWebsite) {
-                        try {
-                            performGlobalAction(GLOBAL_ACTION_BACK)
-                        } catch (_: Exception) {
-                        }
-                        handler.postDelayed({
-                            try {
-                                performGlobalAction(GLOBAL_ACTION_HOME)
-                            } catch (_: Exception) {
-                            }
-                        }, 120L)
-                    } else {
+                if (isWebsite) {
+                    try {
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                    } catch (_: Exception) {
+                    }
+                    handler.postDelayed({
                         try {
                             performGlobalAction(GLOBAL_ACTION_HOME)
                         } catch (_: Exception) {
                         }
+                    }, 120L)
+                } else {
+                    try {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    } catch (_: Exception) {
                     }
                 }
             },
@@ -370,13 +365,36 @@ class MizanAccessibilityService : AccessibilityService() {
                 overlayVisible = false
             }
         )
-        pillController = FloatingPillController(this) { pkg, method ->
+        pillController = FloatingPillController(this) { targetKey, method ->
             if (method == "mindfulPause") {
                 val prefs = getSharedPreferences(WellbeingMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
-                val st = loadState(prefs, "state_v3_$pkg")
+                val stateKey = "state_v3_$targetKey"
+                val st = loadState(prefs, stateKey)
+                val remSec = st.optInt("activeSessionRemainingSec", 0)
+                val totalSec = st.optInt("activeSessionTotalSec", 0)
+                // Refund +0.5 session when less than half of the session has elapsed.
+                if (totalSec > 0 && remSec * 2 > totalSec) {
+                    val used = st.optDouble("sessionsUsedToday", 0.0)
+                    st.put("sessionsUsedToday", (used - 0.5).coerceAtLeast(0.0))
+                }
                 st.put("activeSessionRemainingSec", 0)
-                prefs.edit().putString("state_v3_$pkg", st.toString()).apply()
-                evaluateAppRule(pkg, isTick = false)
+                prefs.edit()
+                    .putString(stateKey, st.toString())
+                    .putLong("pass_until_$targetKey", 0L)
+                    .apply()
+                if (targetKey.startsWith("web:")) {
+                    val browserPkg = currentForegroundPkg
+                    if (browserPkg != null && isSupportedBrowser(browserPkg)) {
+                        val webRes = checkBrowserWebsiteRules(browserPkg, isTick = false)
+                        if (!webRes.blocked) {
+                            performGlobalAction(GLOBAL_ACTION_HOME)
+                        }
+                    } else {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    }
+                } else {
+                    evaluateAppRule(targetKey, isTick = false)
+                }
             }
         }
     }
@@ -408,8 +426,7 @@ class MizanAccessibilityService : AccessibilityService() {
         val eventType = event.eventType
         if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
-            eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
-            eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+            eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
         ) {
             return
         }
@@ -481,23 +498,38 @@ class MizanAccessibilityService : AccessibilityService() {
 
         var shouldTick = false
 
-        // 2. Website blocking inside browsers (state, content & text changes, throttled)
+        // 2. Website blocking inside browsers (ignore actively focused editable input fields)
         if (isSupportedBrowser(pkg)) {
-            val now = System.currentTimeMillis()
-            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-                eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
-                now - lastUrlScanMs >= 250L
-            ) {
-                lastUrlScanMs = now
-                val webRes = checkBrowserWebsiteRules(pkg, isTick = false)
-                if (webRes.blocked) {
-                    return
+            val isEditingInput = try {
+                val src = event.source
+                if (src != null) {
+                    val focusedEditable = src.isFocused && src.isEditable
+                    @Suppress("DEPRECATION")
+                    src.recycle()
+                    focusedEditable
+                } else {
+                    false
                 }
-                if (webRes.needsTick) {
+            } catch (_: Exception) {
+                false
+            }
+            if (!isEditingInput) {
+                val now = System.currentTimeMillis()
+                if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                    eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+                    now - lastUrlScanMs >= 250L
+                ) {
+                    lastUrlScanMs = now
+                    val webRes = checkBrowserWebsiteRules(pkg, isTick = false)
+                    if (webRes.blocked) {
+                        return
+                    }
+                    if (webRes.needsTick) {
+                        shouldTick = true
+                    }
+                } else if (hasAnyWebsiteRules()) {
                     shouldTick = true
                 }
-            } else if (hasAnyWebsiteRules()) {
-                shouldTick = true
             }
         } else if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             currentBrowserDomain = null
@@ -622,7 +654,8 @@ class MizanAccessibilityService : AccessibilityService() {
             targetKey = "strict_settings_guard",
             displayName = if (isAr) "الحظر الصارم" else "Strict Block",
             unlockText = if (isAr) "الإعدادات مقفلة أثناء الحظر الصارم" else "Settings are locked during Strict Block",
-            unlockAtMs = strictEndMs
+            unlockAtMs = strictEndMs,
+            isStrictBlock = true
         )
         return true
     }
@@ -676,7 +709,8 @@ class MizanAccessibilityService : AccessibilityService() {
                         targetKey = target,
                         displayName = visitedDomain,
                         unlockText = if (isAr) "موقع مقفل بالحظر الصارم" else "Locked by Strict Block",
-                        unlockAtMs = strictEndMs
+                        unlockAtMs = strictEndMs,
+                        isStrictBlock = true
                     )
                     return WebCheckResult(true, false)
                 }
@@ -823,28 +857,46 @@ class MizanAccessibilityService : AccessibilityService() {
 
                 "mindfulPause" -> {
                     if (!isRuleScheduleActiveNow(rule)) continue
-                    val passUntil = prefs.getLong("pass_until_$targetKey", 0L)
-                    if (now < passUntil) {
-                        needsTick = true
-                        continue
-                    }
                     val state = loadState(prefs, "state_v3_$targetKey")
                     val today = WellbeingMonitorService.todayKey()
                     val sameDay = state.optString("sessionDateKey", "") == today
                     val remSec = if (sameDay) state.optInt("activeSessionRemainingSec", 0) else 0
+                    val totalSec = if (sameDay) {
+                        state.optInt("activeSessionTotalSec", readSessionMinutes(rule) * 60)
+                    } else {
+                        readSessionMinutes(rule) * 60
+                    }
                     if (remSec > 0) {
                         if (isTick) {
                             val nextRem = (remSec - 1).coerceAtLeast(0)
                             state.put("activeSessionRemainingSec", nextRem)
                             prefs.edit().putString("state_v3_$targetKey", state.toString()).apply()
                             if (nextRem > 0) {
+                                showActiveSessionPill(
+                                    targetKey = targetKey,
+                                    remSec = nextRem,
+                                    totalSec = totalSec,
+                                    isMindfulPause = true
+                                )
                                 needsTick = true
                                 continue
                             }
+                            pillController?.hideImmediately("session_ended:$targetKey")
                         } else {
+                            showActiveSessionPill(
+                                targetKey = targetKey,
+                                remSec = remSec,
+                                totalSec = totalSec,
+                                isMindfulPause = true
+                            )
                             needsTick = true
                             continue
                         }
+                    }
+                    val passUntil = prefs.getLong("pass_until_$targetKey", 0L)
+                    if (now < passUntil) {
+                        needsTick = true
+                        continue
                     }
                     if (isInDismissCooldown(targetKey)) return WebCheckResult(true, false)
                     val sessionsPerDay = rule.optInt("sessionsPerDay", 10).coerceAtLeast(1)
@@ -911,13 +963,26 @@ class MizanAccessibilityService : AccessibilityService() {
         try {
             val viewIds = BROWSER_URL_VIEW_IDS[browserPkg] ?: emptyList()
             for (root in roots) {
-                // 1. Exact known browser URL bar IDs
+                // 1. Exact known browser URL bar IDs (skip focused inputs while typing)
                 for (viewId in viewIds) {
                     val nodes = root.findAccessibilityNodeInfosByViewId(viewId)
                     if (!nodes.isNullOrEmpty()) {
                         for (node in nodes) {
-                            val domain = normalizeDomain(node.text?.toString())
-                                ?: normalizeDomain(node.contentDescription?.toString())
+                            val isFocused = try {
+                                node.isFocused
+                            } catch (_: Exception) {
+                                false
+                            }
+                            val domain = if (isFocused) {
+                                null
+                            } else {
+                                val rawText = node.text?.toString()
+                                if (!rawText.isNullOrBlank()) {
+                                    normalizeDomain(rawText)
+                                } else {
+                                    normalizeDomain(node.contentDescription?.toString())
+                                }
+                            }
                             @Suppress("DEPRECATION")
                             node.recycle()
                             if (domain != null) return domain
@@ -925,7 +990,7 @@ class MizanAccessibilityService : AccessibilityService() {
                     }
                 }
             }
-            // 2. Fallback: viewIdResourceName hints or EditText URL bar only (avoid body TextViews)
+            // 2. Fallback: viewIdResourceName hints only (never focused inputs or arbitrary EditTexts)
             for (root in roots) {
                 val found = findUrlBarNodeFallback(root, 0)
                 if (found != null) return found
@@ -947,13 +1012,15 @@ class MizanAccessibilityService : AccessibilityService() {
     private fun findUrlBarNodeFallback(node: AccessibilityNodeInfo, depth: Int): String? {
         if (depth > 8) return null
         val viewId = node.viewIdResourceName?.lowercase(Locale.US) ?: ""
-        val cls = node.className?.toString() ?: ""
-        val looksLikeUrlBar = URL_VIEW_ID_HINTS.any { viewId.contains(it) } ||
-            cls.contains("EditText", ignoreCase = true)
+        val looksLikeUrlBar = URL_VIEW_ID_HINTS.any { viewId.contains(it) }
 
-        if (looksLikeUrlBar) {
-            val domain = normalizeDomain(node.text?.toString())
-                ?: normalizeDomain(node.contentDescription?.toString())
+        if (looksLikeUrlBar && !node.isFocused) {
+            val rawText = node.text?.toString()
+            val domain = if (!rawText.isNullOrBlank()) {
+                normalizeDomain(rawText)
+            } else {
+                normalizeDomain(node.contentDescription?.toString())
+            }
             if (domain != null) return domain
         }
 
@@ -989,7 +1056,8 @@ class MizanAccessibilityService : AccessibilityService() {
                     targetKey = pkg,
                     displayName = appName,
                     unlockText = if (isAr) "مقفل بالحظر الصارم" else "Locked by Strict Block",
-                    unlockAtMs = strictEndMs
+                    unlockAtMs = strictEndMs,
+                    isStrictBlock = true
                 )
             }
             return false
@@ -1275,23 +1343,42 @@ class MizanAccessibilityService : AccessibilityService() {
                     pillController?.hideImmediately("schedule_inactive:$pkg")
                     return true
                 }
-                val passUntil = prefs.getLong("pass_until_$pkg", 0L)
-                if (now < passUntil) return true
-
                 val state = loadState(prefs, "state_v3_$pkg")
                 val today = WellbeingMonitorService.todayKey()
                 val sameDay = state.optString("sessionDateKey", "") == today
                 val remSec = if (sameDay) state.optInt("activeSessionRemainingSec", 0) else 0
+                val totalSec = if (sameDay) {
+                    state.optInt("activeSessionTotalSec", readSessionMinutes(rule) * 60)
+                } else {
+                    readSessionMinutes(rule) * 60
+                }
                 if (remSec > 0) {
                     if (isTick) {
                         val nextRem = (remSec - 1).coerceAtLeast(0)
                         state.put("activeSessionRemainingSec", nextRem)
                         prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
-                        if (nextRem > 0) return true
+                        if (nextRem > 0) {
+                            showActiveSessionPill(
+                                targetKey = pkg,
+                                remSec = nextRem,
+                                totalSec = totalSec,
+                                isMindfulPause = true
+                            )
+                            return true
+                        }
+                        pillController?.hideImmediately("session_ended:$pkg")
                     } else {
+                        showActiveSessionPill(
+                            targetKey = pkg,
+                            remSec = remSec,
+                            totalSec = totalSec,
+                            isMindfulPause = true
+                        )
                         return true
                     }
                 }
+                val passUntil = prefs.getLong("pass_until_$pkg", 0L)
+                if (now < passUntil) return true
 
                 if (!isInDismissCooldown(pkg)) {
                     val sessionsPerDay = rule.optInt("sessionsPerDay", 10).coerceAtLeast(1)
@@ -1358,6 +1445,54 @@ class MizanAccessibilityService : AccessibilityService() {
         return findActiveIntervalEndMs(intervals, activeDays) > 0L
     }
 
+    private fun formatSessionRemaining(remSec: Int): String {
+        val safe = remSec.coerceAtLeast(0)
+        val hours = safe / 3600
+        val mins = (safe % 3600) / 60
+        val secs = safe % 60
+        return if (hours > 0) {
+            String.format(Locale.US, "%dh %02dm", hours, mins)
+        } else {
+            String.format(Locale.US, "%d:%02d", mins, secs)
+        }
+    }
+
+    private fun showActiveSessionPill(
+        targetKey: String,
+        remSec: Int,
+        totalSec: Int,
+        isMindfulPause: Boolean
+    ) {
+        if (isAnyOverlayCurrentlyVisible()) return
+        val canRefundHalf = isMindfulPause && totalSec > 0 && (remSec * 2 > totalSec)
+        val isAr = isArabicLocale()
+        val actionText = if (canRefundHalf) {
+            if (isAr) "إعادة القفل (+0.5)" else "Relock (+0.5)"
+        } else {
+            if (isAr) "إعادة القفل" else "Relock"
+        }
+        pillController?.showOrUpdate(
+            pkg = targetKey,
+            method = "mindfulPause",
+            timeText = formatSessionRemaining(remSec),
+            actionText = actionText,
+            reason = "active_session"
+        )
+    }
+
+    private fun incrementDailyAttemptCount(targetKey: String): Int {
+        if (targetKey.isEmpty()) return 0
+        return try {
+            val prefs = getSharedPreferences(WellbeingMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
+            val key = "block_attempts_${WellbeingMonitorService.todayKey()}_$targetKey"
+            val next = prefs.getInt(key, 0) + 1
+            prefs.edit().putInt(key, next).apply()
+            next
+        } catch (_: Exception) {
+            0
+        }
+    }
+
     private fun launchBlockOverlay(
         mode: String,
         targetKey: String,
@@ -1369,7 +1504,8 @@ class MizanAccessibilityService : AccessibilityService() {
         sessionsPerDay: Int = 10,
         sessionsUsed: Double = 0.0,
         motivationalText: String = "",
-        isFocusLock: Boolean = false
+        isFocusLock: Boolean = false,
+        isStrictBlock: Boolean = false
     ) {
         val isWebsiteUpgrade = targetKey.startsWith("web:") && isShowingBrowserAppOverlay()
         if (isAnyOverlayCurrentlyVisible() && !isWebsiteUpgrade) return
@@ -1377,8 +1513,18 @@ class MizanAccessibilityService : AccessibilityService() {
         lastOverlayTarget = targetKey
         pillController?.hideImmediately("launch_overlay:$mode:$targetKey")
 
-        // Primary path: direct WindowManager TYPE_ACCESSIBILITY_OVERLAY (or TYPE_APPLICATION_OVERLAY).
-        // Completely immune to Android 10–15 Background Activity Launch (BAL) suppression!
+        val attemptCount = if (mode == "block" && !isWebsiteUpgrade) {
+            incrementDailyAttemptCount(targetKey)
+        } else {
+            try {
+                val prefs = getSharedPreferences(WellbeingMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getInt("block_attempts_${WellbeingMonitorService.todayKey()}_$targetKey", 0)
+            } catch (_: Exception) {
+                0
+            }
+        }
+
+        // Primary path: direct WindowManager overlay (TYPE_APPLICATION_OVERLAY / TYPE_ACCESSIBILITY_OVERLAY).
         val controller = blockWindowController
         if (controller != null) {
             val shown = controller.show(
@@ -1393,7 +1539,9 @@ class MizanAccessibilityService : AccessibilityService() {
                 sessionsPerDay = sessionsPerDay,
                 sessionsUsed = sessionsUsed,
                 motivationalText = motivationalText,
-                isFocusLock = isFocusLock
+                isFocusLock = isFocusLock,
+                attemptCount = attemptCount,
+                isStrictBlock = isStrictBlock
             )
             if (shown) {
                 if (isWebsiteUpgrade) {
@@ -1408,6 +1556,8 @@ class MizanAccessibilityService : AccessibilityService() {
                     cancelBrowserWebsiteUpgradeProbe()
                 }
                 return
+            } else {
+                Log.w("MizanBlockOverlay", "WindowManager overlay failed for targetKey=$targetKey; trying fallback Activity")
             }
         }
 
