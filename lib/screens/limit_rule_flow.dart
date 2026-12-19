@@ -33,6 +33,10 @@ class _LimitRuleFlowScreenState extends State<LimitRuleFlowScreen> {
   // Launch Limit
   late int _allowedLaunches;
 
+  // Wait Timer
+  late int _useMinutes;
+  late int _waitMinutes;
+
   // Mindful Pause
   late int _pauseSeconds;
   late int _sessionMinutes;
@@ -64,10 +68,10 @@ class _LimitRuleFlowScreenState extends State<LimitRuleFlowScreen> {
   void initState() {
     super.initState();
     final r = widget.existingRule;
-    _step = r != null ? 1 : 0;
-    _method = (r?.method == LimitMethod.waitTimer || r == null)
-        ? LimitMethod.useLimit
-        : r.method;
+    // Always start on Step 0 (Choose Restriction Method) for both new rules and edits
+    // so users can keep or switch to any restriction method cleanly.
+    _step = 0;
+    _method = r?.method ?? LimitMethod.useLimit;
 
     final totalMins = r?.allowedMinutes ?? 30;
     _limitHours = (totalMins ~/ 60).clamp(0, 23);
@@ -75,6 +79,9 @@ class _LimitRuleFlowScreenState extends State<LimitRuleFlowScreen> {
     _period = r?.period ?? LimitPeriod.day;
 
     _allowedLaunches = (r?.allowedLaunches ?? 20).clamp(1, 200);
+
+    _useMinutes = (r?.useMinutes ?? 30).clamp(1, 180);
+    _waitMinutes = (r?.waitMinutes ?? 30).clamp(1, 180);
 
     _pauseSeconds = (r?.pauseSeconds ?? 5).clamp(1, 120);
     _sessionMinutes = (r?.sessionMinutes ?? 5).clamp(1, 120);
@@ -117,13 +124,17 @@ class _LimitRuleFlowScreenState extends State<LimitRuleFlowScreen> {
   }
 
   void _selectMethod(LimitMethod method) {
+    final switchingMethod =
+        widget.existingRule == null || widget.existingRule!.method != method;
     setState(() {
       _method = method;
-      if (method == LimitMethod.specificIntervals && widget.existingRule == null) {
-        _fullDay = false;
-      } else if (method != LimitMethod.specificIntervals &&
-          widget.existingRule == null) {
-        _fullDay = true;
+      if (switchingMethod) {
+        if (method == LimitMethod.specificIntervals) {
+          _fullDay = false;
+        } else {
+          _fullDay = true;
+          _intervals = const [];
+        }
       }
       _step = 1;
     });
@@ -188,27 +199,38 @@ class _LimitRuleFlowScreenState extends State<LimitRuleFlowScreen> {
         (_method == LimitMethod.useLimit || _method == LimitMethod.launchCount) &&
         _sharedGroupCounter;
 
+    final bool switchedMethod =
+        widget.existingRule != null && widget.existingRule!.method != _method;
+
+    // Clear all obsolete fields belonging to other restriction methods so edited
+    // rules never retain stale parameters when switching method types.
     final rule = AppLimitRule(
       packageName: widget.app.packageName,
       method: _method,
-      allowedMinutes: computedMinutes,
-      allowedLaunches: _allowedLaunches,
-      period: _period,
-      pauseSeconds: _pauseSeconds,
-      sessionMinutes: _sessionMinutes,
-      sessionsPerDay: _sessionsPerDay,
-      activeDays: _activeDays.isEmpty ? {1, 2, 3, 4, 5, 6, 7} : _activeDays,
-      enabled: widget.existingRule?.enabled ?? true,
+      allowedMinutes: _method == LimitMethod.useLimit ? computedMinutes : 0,
+      allowedLaunches: _method == LimitMethod.launchCount ? _allowedLaunches : 0,
+      period: (_method == LimitMethod.useLimit || _method == LimitMethod.launchCount)
+          ? _period
+          : LimitPeriod.day,
+      useMinutes: _method == LimitMethod.waitTimer ? _useMinutes : 0,
+      waitMinutes: _method == LimitMethod.waitTimer ? _waitMinutes : 0,
+      pauseSeconds: _method == LimitMethod.mindfulPause ? _pauseSeconds : 5,
+      sessionMinutes: _method == LimitMethod.mindfulPause ? _sessionMinutes : 5,
+      sessionsPerDay: _method == LimitMethod.mindfulPause ? _sessionsPerDay : 10,
+      activeDays: _method == LimitMethod.quickBlock
+          ? const {1, 2, 3, 4, 5, 6, 7}
+          : (_activeDays.isEmpty ? {1, 2, 3, 4, 5, 6, 7} : _activeDays),
+      enabled: switchedMethod ? true : (widget.existingRule?.enabled ?? true),
       fullDay: _method == LimitMethod.quickBlock ? true : _fullDay,
       intervals: _method == LimitMethod.quickBlock ? const [] : _intervals,
-      quickBlockEndMs: quickEndMs,
+      quickBlockEndMs: _method == LimitMethod.quickBlock ? quickEndMs : 0,
       motivationalText: motivational.isEmpty
           ? l10n.translate('limit_motivational_default')
           : motivational,
       groupId: groupId,
       groupNumber: widget.existingRule?.groupNumber ?? 0,
       sharedGroupCounter: useShared,
-      pausedUntilMs: widget.existingRule?.pausedUntilMs ?? 0,
+      pausedUntilMs: switchedMethod ? 0 : (widget.existingRule?.pausedUntilMs ?? 0),
     );
 
     Navigator.of(context).pop(rule);
@@ -237,7 +259,7 @@ class _LimitRuleFlowScreenState extends State<LimitRuleFlowScreen> {
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () {
-            if (_step > 0 && widget.existingRule == null) {
+            if (_step > 0) {
               setState(() => _step = 0);
             } else {
               Navigator.of(context).pop();
@@ -337,6 +359,13 @@ class _LimitRuleFlowScreenState extends State<LimitRuleFlowScreen> {
         l10n.translate('limit_method_pause_title'),
         l10n.translate('limit_method_pause_desc'),
         scheme.secondary,
+      ),
+      (
+        LimitMethod.waitTimer,
+        Icons.hourglass_bottom_rounded,
+        l10n.translate('limit_method_wait_title'),
+        l10n.translate('limit_method_wait_desc'),
+        scheme.tertiary,
       ),
     ];
 
@@ -536,6 +565,39 @@ class _LimitRuleFlowScreenState extends State<LimitRuleFlowScreen> {
                   value: _allowedLaunches,
                   unit: l10n.translate('limit_unit_launches'),
                   onChanged: (v) => setState(() => _allowedLaunches = v),
+                ),
+              ],
+            ),
+          ),
+        ] else if (_method == LimitMethod.waitTimer) ...[
+          const SizedBox(height: 16),
+          RuleSectionCard(
+            title: l10n.translate('limit_wait_use_section'),
+            child: RuleWheelPickerRow(
+              height: 156,
+              columns: [
+                WheelSpec(
+                  min: 1,
+                  max: 180,
+                  value: _useMinutes,
+                  unit: l10n.translate('limit_unit_min'),
+                  onChanged: (v) => setState(() => _useMinutes = v),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          RuleSectionCard(
+            title: l10n.translate('limit_wait_break_section'),
+            child: RuleWheelPickerRow(
+              height: 156,
+              columns: [
+                WheelSpec(
+                  min: 1,
+                  max: 180,
+                  value: _waitMinutes,
+                  unit: l10n.translate('limit_unit_min'),
+                  onChanged: (v) => setState(() => _waitMinutes = v),
                 ),
               ],
             ),

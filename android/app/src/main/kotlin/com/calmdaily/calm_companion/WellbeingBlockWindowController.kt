@@ -14,12 +14,14 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.CountDownTimer
 import android.provider.Settings
+import android.util.Log
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -29,12 +31,12 @@ import java.util.Locale
 
 /**
  * Full-screen native blocking & Mindful Pause overlay drawn directly via
- * [WindowManager] using [WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY]
- * (with [WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY] fallback).
+ * [WindowManager] using `TYPE_APPLICATION_OVERLAY` (when granted) and
+ * `TYPE_ACCESSIBILITY_OVERLAY` (requiring zero extra permission when bound).
  *
- * Drawing directly from [MizanAccessibilityService] completely avoids Android 10–15
- * Background Activity Launch (BAL) suppression so the blocking screen appears
- * immediately over any blocked app or browser tab.
+ * Uses [ContextThemeWrapper] and plain [TextView] action buttons (instead of
+ * `android.widget.Button`) so view inflation never throws on raw
+ * `AccessibilityService` themes on Android 10–15 devices. Zero vibration.
  */
 class WellbeingBlockWindowController(
     private val context: Context,
@@ -42,6 +44,12 @@ class WellbeingBlockWindowController(
     private val onSessionEntered: (targetKey: String) -> Unit,
     private val onClosed: (targetKey: String) -> Unit
 ) {
+    companion object {
+        private const val TAG = "MizanBlockOverlay"
+    }
+
+    private val uiContext: Context =
+        ContextThemeWrapper(context, android.R.style.Theme_Material_NoActionBar)
     private val windowManager =
         context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
@@ -68,7 +76,9 @@ class WellbeingBlockWindowController(
         sessionsPerDay: Int = 10,
         sessionsUsed: Double = 0.0,
         motivationalText: String = "",
-        isFocusLock: Boolean = false
+        isFocusLock: Boolean = false,
+        attemptCount: Int = 0,
+        isStrictBlock: Boolean = false
     ): Boolean {
         if (rootContainer != null && activeTargetKey == targetKey) {
             return true
@@ -79,114 +89,134 @@ class WellbeingBlockWindowController(
         timer = null
         breathingAnim = null
 
-        val isWebsite = targetKey.startsWith("web:")
-        val dp = context.resources.displayMetrics.density
-        fun px(v: Int): Int = (v * dp).toInt()
+        return try {
+            val isWebsite = targetKey.startsWith("web:")
+            val dp = context.resources.displayMetrics.density
+            fun px(v: Int): Int = (v * dp).toInt()
 
-        val wrapper = object : FrameLayout(context) {
-            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                if (event.keyCode == KeyEvent.KEYCODE_BACK &&
-                    event.action == KeyEvent.ACTION_UP
-                ) {
-                    handleExit(targetKey, isWebsite)
-                    return true
+            val wrapper = object : FrameLayout(uiContext) {
+                override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                    if (event.keyCode == KeyEvent.KEYCODE_BACK &&
+                        event.action == KeyEvent.ACTION_UP
+                    ) {
+                        handleExit(targetKey, isWebsite)
+                        return true
+                    }
+                    return super.dispatchKeyEvent(event)
                 }
-                return super.dispatchKeyEvent(event)
+            }.apply {
+                setBackgroundColor(Color.parseColor("#0D1017"))
+                isFocusable = true
+                isFocusableInTouchMode = true
+                layoutDirection =
+                    if (isArabic) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+                setOnApplyWindowInsetsListener { v, insets ->
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            val top = insets.systemWindowInsetTop
+                            @Suppress("DEPRECATION")
+                            val bottom = insets.systemWindowInsetBottom
+                            v.setPadding(0, top, 0, bottom)
+                        }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "WindowInsets application skipped", t)
+                    }
+                    insets
+                }
             }
-        }.apply {
-            setBackgroundColor(Color.parseColor("#0D1017"))
-            isFocusable = true
-            isFocusableInTouchMode = true
-            layoutDirection = if (isArabic) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-            setOnApplyWindowInsetsListener { v, insets ->
-                @Suppress("DEPRECATION")
-                val top = insets.systemWindowInsetTop
-                @Suppress("DEPRECATION")
-                val bottom = insets.systemWindowInsetBottom
-                v.setPadding(0, top, 0, bottom)
-                insets
+
+            val content = LinearLayout(uiContext).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(px(28), px(36), px(28), px(36))
+                layoutDirection =
+                    if (isArabic) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             }
-        }
 
-        val content = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(px(28), px(36), px(28), px(36))
-            layoutDirection = if (isArabic) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-        }
+            if (mode == "pause") {
+                buildMindfulPauseContent(
+                    root = content,
+                    targetKey = targetKey,
+                    isWebsite = isWebsite,
+                    displayName = displayName,
+                    isArabic = isArabic,
+                    pauseSeconds = pauseSeconds.coerceAtLeast(1),
+                    sessionMinutes = sessionMinutes.coerceAtLeast(1),
+                    sessionsPerDay = sessionsPerDay.coerceAtLeast(1),
+                    sessionsUsed = sessionsUsed.coerceAtLeast(0.0),
+                    motivationalText = motivationalText.trim(),
+                    px = ::px
+                )
+            } else {
+                buildBlockContent(
+                    root = content,
+                    targetKey = targetKey,
+                    isWebsite = isWebsite,
+                    displayName = displayName,
+                    isArabic = isArabic,
+                    isFocusLock = isFocusLock,
+                    unlockText = unlockText,
+                    unlockAtMs = unlockAtMs,
+                    motivationalText = motivationalText.trim(),
+                    attemptCount = attemptCount,
+                    isStrictBlock = isStrictBlock,
+                    px = ::px
+                )
+            }
 
-        if (mode == "pause") {
-            buildMindfulPauseContent(
-                root = content,
-                targetKey = targetKey,
-                isWebsite = isWebsite,
-                displayName = displayName,
-                isArabic = isArabic,
-                pauseSeconds = pauseSeconds.coerceAtLeast(1),
-                sessionMinutes = sessionMinutes.coerceAtLeast(1),
-                sessionsPerDay = sessionsPerDay.coerceAtLeast(1),
-                sessionsUsed = sessionsUsed.coerceAtLeast(0.0),
-                motivationalText = motivationalText.trim(),
-                px = ::px
+            wrapper.addView(
+                content,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    Gravity.CENTER
+                )
             )
-        } else {
-            buildBlockContent(
-                root = content,
-                targetKey = targetKey,
-                isWebsite = isWebsite,
-                displayName = displayName,
-                isArabic = isArabic,
-                isFocusLock = isFocusLock,
-                unlockText = unlockText,
-                unlockAtMs = unlockAtMs,
-                motivationalText = motivationalText.trim(),
-                px = ::px
-            )
-        }
 
-        wrapper.addView(
-            content,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                Gravity.CENTER
-            )
-        )
+            val attached = attachWindow(wrapper)
+            if (!attached) {
+                timer?.cancel()
+                breathingAnim?.cancel()
+                timer = prevTimer
+                breathingAnim = prevAnim
+                return false
+            }
 
-        val attached = attachWindow(wrapper)
-        if (!attached) {
+            // Zero-flicker replacement: remove the previous overlay only AFTER the new
+            // overlay window is already attached above it.
+            prevTimer?.cancel()
+            prevAnim?.cancel()
+            rootContainer = wrapper
+            activeTargetKey = targetKey
+            wrapper.requestFocus()
+            if (oldView != null && oldView !== wrapper) {
+                try {
+                    windowManager.removeViewImmediate(oldView)
+                } catch (_: Throwable) {
+                    try {
+                        windowManager.removeView(oldView)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            Log.i(TAG, "Overlay displayed (mode=$mode, targetKey=$targetKey, strict=$isStrictBlock)")
+            true
+        } catch (t: Throwable) {
+            Log.e(TAG, "show() failed for targetKey=$targetKey", t)
             timer?.cancel()
             breathingAnim?.cancel()
             timer = prevTimer
             breathingAnim = prevAnim
-            return false
+            false
         }
-
-        // Zero-flicker replacement: remove the previous overlay only AFTER the new
-        // overlay window is already attached above it.
-        prevTimer?.cancel()
-        prevAnim?.cancel()
-        rootContainer = wrapper
-        activeTargetKey = targetKey
-        wrapper.requestFocus()
-        if (oldView != null && oldView !== wrapper) {
-            try {
-                windowManager.removeViewImmediate(oldView)
-            } catch (_: Throwable) {
-                try {
-                    windowManager.removeView(oldView)
-                } catch (_: Throwable) {
-                }
-            }
-        }
-        return true
     }
 
     private fun attachWindow(view: View): Boolean {
         val typesToTry = mutableListOf<Int>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
-            typesToTry.add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
-        }
         val canDraw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             Settings.canDrawOverlays(context)
         } else {
@@ -199,6 +229,9 @@ class WellbeingBlockWindowController(
                 @Suppress("DEPRECATION")
                 typesToTry.add(WindowManager.LayoutParams.TYPE_PHONE)
             }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+            typesToTry.add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
         }
 
         for (winType in typesToTry) {
@@ -218,12 +251,42 @@ class WellbeingBlockWindowController(
             }
             try {
                 windowManager.addView(view, params)
+                Log.i(TAG, "windowManager.addView succeeded (winType=$winType)")
                 return true
-            } catch (_: Throwable) {
-                // Try next supported window type
+            } catch (t: Throwable) {
+                Log.e(TAG, "addView failed for winType=$winType", t)
             }
         }
+        Log.e(TAG, "All overlay window types failed (canDraw=$canDraw)")
         return false
+    }
+
+    private fun buildActionButton(
+        label: String,
+        bgColor: Int,
+        textColor: Int,
+        strokeColor: Int? = null,
+        px: (Int) -> Int,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(uiContext).apply {
+            text = label
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textColor)
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            background = GradientDrawable().apply {
+                setColor(bgColor)
+                if (strokeColor != null) {
+                    setStroke(px(1), strokeColor)
+                }
+                cornerRadius = px(28).toFloat()
+            }
+            setPadding(px(24), px(16), px(24), px(16))
+            setOnClickListener { onClick() }
+        }
     }
 
     private fun buildBlockContent(
@@ -236,13 +299,18 @@ class WellbeingBlockWindowController(
         unlockText: String,
         unlockAtMs: Long,
         motivationalText: String,
+        attemptCount: Int,
+        isStrictBlock: Boolean,
         px: (Int) -> Int
     ) {
-        val iconFrame = FrameLayout(context).apply {
+        val iconFrame = FrameLayout(uiContext).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#1D2233"))
-                setStroke(px(2), Color.parseColor("#4F46E5"))
+                setStroke(
+                    px(2),
+                    if (isStrictBlock) Color.parseColor("#F59E0B") else Color.parseColor("#4F46E5")
+                )
             }
             setPadding(px(18), px(18), px(18), px(18))
         }
@@ -256,25 +324,50 @@ class WellbeingBlockWindowController(
             null
         }
         if (appDrawable != null) {
-            val iconImg = ImageView(context).apply {
+            val iconImg = ImageView(uiContext).apply {
                 setImageDrawable(appDrawable)
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
             iconFrame.addView(iconImg, FrameLayout.LayoutParams(px(54), px(54), Gravity.CENTER))
         } else {
-            val fallbackIcon = TextView(context).apply {
-                text = if (isWebsite) "🌐" else "🔒"
-                textSize = 32f
+            val glyph = TextView(uiContext).apply {
+                text = if (isWebsite) "WWW" else "LOCK"
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#C7D2FE"))
                 gravity = Gravity.CENTER
             }
-            iconFrame.addView(fallbackIcon, FrameLayout.LayoutParams(px(54), px(54), Gravity.CENTER))
+            iconFrame.addView(glyph, FrameLayout.LayoutParams(px(58), px(58), Gravity.CENTER))
         }
         root.addView(
             iconFrame,
-            LinearLayout.LayoutParams(px(92), px(92)).apply { bottomMargin = px(22) }
+            LinearLayout.LayoutParams(px(92), px(92)).apply { bottomMargin = px(20) }
         )
 
-        val title = TextView(context).apply {
+        if (isStrictBlock) {
+            val strictBadge = TextView(uiContext).apply {
+                text = if (isArabic) "الحظر الصارم نشط" else "Strict Block Active"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FDE68A"))
+                gravity = Gravity.CENTER
+                setPadding(px(14), px(5), px(14), px(5))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#2B2415"))
+                    setStroke(px(1), Color.parseColor("#785A1D"))
+                    cornerRadius = px(16).toFloat()
+                }
+            }
+            root.addView(
+                strictBadge,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = px(12) }
+            )
+        }
+
+        val title = TextView(uiContext).apply {
             text = when {
                 isWebsite && isArabic -> "موقع «$displayName» محظور الآن"
                 isWebsite -> "«$displayName» is blocked"
@@ -292,14 +385,15 @@ class WellbeingBlockWindowController(
         root.addView(title)
 
         val defaultUnlock = if (isArabic) "هذا التطبيق محظور حاليًا" else "Blocked right now"
-        val unlockTv = TextView(context).apply {
+        val unlockTv = TextView(uiContext).apply {
             text = if (unlockText.isNotBlank()) unlockText else defaultUnlock
             textSize = 15f
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#CBD5E1"))
             gravity = Gravity.CENTER
             setPadding(px(18), px(10), px(18), px(10))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#171C28"))
+                setStroke(px(1), Color.parseColor("#2A3245"))
                 cornerRadius = px(20).toFloat()
             }
         }
@@ -308,11 +402,38 @@ class WellbeingBlockWindowController(
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = if (motivationalText.isNotEmpty()) px(18) else px(32) }
+            ).apply {
+                bottomMargin = if (attemptCount > 0 || motivationalText.isNotEmpty()) px(12) else px(32)
+            }
         )
 
+        if (attemptCount > 0) {
+            val attemptsTv = TextView(uiContext).apply {
+                text = if (isArabic) {
+                    "محاولات الفتح اليوم: $attemptCount"
+                } else {
+                    "Attempts today: $attemptCount"
+                }
+                textSize = 13f
+                setTextColor(Color.parseColor("#94A3B8"))
+                gravity = Gravity.CENTER
+                setPadding(px(14), px(6), px(14), px(6))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#121722"))
+                    cornerRadius = px(16).toFloat()
+                }
+            }
+            root.addView(
+                attemptsTv,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = if (motivationalText.isNotEmpty()) px(16) else px(28) }
+            )
+        }
+
         if (motivationalText.isNotEmpty()) {
-            val quoteTv = TextView(context).apply {
+            val quoteTv = TextView(uiContext).apply {
                 text = motivationalText
                 textSize = 15f
                 setTextColor(Color.parseColor("#CBD5E1"))
@@ -361,18 +482,13 @@ class WellbeingBlockWindowController(
             }.start()
         }
 
-        val homeBtn = Button(context).apply {
-            text = if (isArabic) "العودة إلى الرئيسية" else "Return to Home"
-            textSize = 16f
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#7C6AF2"))
-                cornerRadius = px(28).toFloat()
-            }
-            setPadding(px(24), px(16), px(24), px(16))
-            setOnClickListener { handleExit(targetKey, isWebsite) }
-        }
+        val homeBtn = buildActionButton(
+            label = if (isArabic) "العودة إلى الرئيسية" else "Return to Home",
+            bgColor = Color.parseColor("#7C6AF2"),
+            textColor = Color.WHITE,
+            px = px,
+            onClick = { handleExit(targetKey, isWebsite) }
+        )
         root.addView(
             homeBtn,
             LinearLayout.LayoutParams(
@@ -395,7 +511,7 @@ class WellbeingBlockWindowController(
         motivationalText: String,
         px: (Int) -> Int
     ) {
-        val title = TextView(context).apply {
+        val title = TextView(uiContext).apply {
             text = if (isArabic) {
                 "خذ نفسًا قبل فتح «$displayName»"
             } else {
@@ -410,7 +526,7 @@ class WellbeingBlockWindowController(
         root.addView(title)
 
         if (motivationalText.isNotEmpty()) {
-            val quoteTv = TextView(context).apply {
+            val quoteTv = TextView(uiContext).apply {
                 text = motivationalText
                 textSize = 14.5f
                 setTextColor(Color.parseColor("#CBD5E1"))
@@ -421,12 +537,13 @@ class WellbeingBlockWindowController(
         }
 
         val remainingSessions = (sessionsPerDay.toDouble() - sessionsUsed).coerceAtLeast(0.0)
-        val remFormatted = if (kotlin.math.abs(remainingSessions - remainingSessions.toInt()) < 0.05) {
-            "${remainingSessions.toInt()}"
-        } else {
-            String.format(Locale.US, "%.1f", remainingSessions)
-        }
-        val quietSessions = TextView(context).apply {
+        val remFormatted =
+            if (kotlin.math.abs(remainingSessions - remainingSessions.toInt()) < 0.05) {
+                "${remainingSessions.toInt()}"
+            } else {
+                String.format(Locale.US, "%.1f", remainingSessions)
+            }
+        val quietSessions = TextView(uiContext).apply {
             text = if (isArabic) {
                 "$remFormatted/$sessionsPerDay متبقية · $sessionMinutes د"
             } else {
@@ -439,7 +556,7 @@ class WellbeingBlockWindowController(
         }
         root.addView(quietSessions)
 
-        val dotsRow = LinearLayout(context).apply {
+        val dotsRow = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -454,7 +571,7 @@ class WellbeingBlockWindowController(
                 else -> 0
             }
             dotsRow.addView(
-                SessionDotView(context, fillType),
+                SessionDotView(uiContext, fillType),
                 LinearLayout.LayoutParams(px(10), px(10)).apply {
                     marginStart = px(3)
                     marginEnd = px(3)
@@ -469,22 +586,22 @@ class WellbeingBlockWindowController(
             ).apply { bottomMargin = px(20) }
         )
 
-        val circleHost = FrameLayout(context).apply { clipChildren = false }
-        val haloView = View(context).apply {
+        val circleHost = FrameLayout(uiContext).apply { clipChildren = false }
+        val haloView = View(uiContext).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#338A76F9"))
                 setStroke(px(2), Color.parseColor("#6E5AE6"))
             }
         }
-        val innerCircle = View(context).apply {
+        val innerCircle = View(uiContext).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#1D1B30"))
                 setStroke(px(2), Color.parseColor("#9D8BF8"))
             }
         }
-        val countdownTv = TextView(context).apply {
+        val countdownTv = TextView(uiContext).apply {
             text = pauseSeconds.toString()
             textSize = 40f
             setTypeface(null, Typeface.BOLD)
@@ -499,7 +616,7 @@ class WellbeingBlockWindowController(
             LinearLayout.LayoutParams(px(196), px(196)).apply { bottomMargin = px(18) }
         )
 
-        val breathHint = TextView(context).apply {
+        val breathHint = TextView(uiContext).apply {
             text = if (isArabic) "شهيق هادئ... وزفير بطيء" else "Breathe in slowly... and out"
             textSize = 14f
             setTextColor(Color.parseColor("#A5B4FC"))
@@ -520,17 +637,19 @@ class WellbeingBlockWindowController(
             start()
         }
 
-        val enterBtn = Button(context).apply {
-            text = if (isArabic) "دخول ($pauseSeconds)" else "Enter ($pauseSeconds)"
-            isEnabled = false
-            isAllCaps = false
-            textSize = 16f
-            setTextColor(Color.parseColor("#94A3B8"))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#232838"))
-                cornerRadius = px(28).toFloat()
+        var enterEnabled = false
+        val enterBtn = buildActionButton(
+            label = if (isArabic) "دخول ($pauseSeconds)" else "Enter ($pauseSeconds)",
+            bgColor = Color.parseColor("#232838"),
+            textColor = Color.parseColor("#94A3B8"),
+            px = px,
+            onClick = {
+                if (enterEnabled) {
+                    recordMindfulSessionAndDismiss(targetKey, sessionMinutes)
+                }
             }
-            setPadding(px(24), px(15), px(24), px(15))
+        ).apply {
+            isEnabled = false
         }
         root.addView(
             enterBtn,
@@ -540,22 +659,14 @@ class WellbeingBlockWindowController(
             ).apply { bottomMargin = px(12) }
         )
 
-        enterBtn.setOnClickListener {
-            recordMindfulSessionAndDismiss(targetKey, sessionMinutes)
-        }
-
-        val exitBtn = Button(context).apply {
-            text = if (isArabic) "خروج" else "Exit"
-            isAllCaps = false
-            textSize = 16f
-            setTextColor(Color.parseColor("#E2E8F0"))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#181C26"))
-                cornerRadius = px(28).toFloat()
-            }
-            setPadding(px(24), px(15), px(24), px(15))
-            setOnClickListener { handleExit(targetKey, isWebsite) }
-        }
+        val exitBtn = buildActionButton(
+            label = if (isArabic) "خروج" else "Exit",
+            bgColor = Color.parseColor("#181C26"),
+            textColor = Color.parseColor("#E2E8F0"),
+            strokeColor = Color.parseColor("#2E3446"),
+            px = px,
+            onClick = { handleExit(targetKey, isWebsite) }
+        )
         root.addView(
             exitBtn,
             LinearLayout.LayoutParams(
@@ -572,6 +683,7 @@ class WellbeingBlockWindowController(
             }
 
             override fun onFinish() {
+                enterEnabled = true
                 countdownTv.text = "✓"
                 breathHint.text = if (isArabic) {
                     "هل ما زلت ترغب في المتابعة؟"

@@ -442,6 +442,8 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
     final timeStr = formatAlarmTime(now.hour, now.minute, isAr: isAr);
     final wallpaperProvider =
         AlarmWallpaperStorage.imageProviderFor(widget.alarm.wallpaperPath);
+    final showLockScreenWallpaper =
+        wallpaperProvider != null && !_missionStarted && !_inWakeUpCheck;
 
     return PopScope(
       canPop: widget.isPreview,
@@ -451,8 +453,9 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
           body: Stack(
             fit: StackFit.expand,
             children: [
-              if (wallpaperProvider != null) ...[
+              if (showLockScreenWallpaper) ...[
                 Image(
+                  key: const Key('alarm_ring_wallpaper_image'),
                   image: wallpaperProvider,
                   fit: BoxFit.cover,
                   errorBuilder: (_, _, _) => const SizedBox.shrink(),
@@ -462,9 +465,12 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.28, 0.68, 1.0],
                       colors: [
-                        Colors.black.withValues(alpha: 0.48),
-                        Colors.black.withValues(alpha: 0.68),
+                        Colors.black.withValues(alpha: 0.28),
+                        Colors.transparent,
+                        Colors.transparent,
+                        Colors.black.withValues(alpha: 0.36),
                       ],
                     ),
                   ),
@@ -503,7 +509,12 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
                         child: _inWakeUpCheck
                             ? _buildWakeUpCheckView(l10n, scheme)
                             : !_missionStarted
-                                ? _buildRingingEntryView(timeStr, l10n, scheme)
+                                ? _buildRingingEntryView(
+                                    timeStr,
+                                    l10n,
+                                    scheme,
+                                    hasCustomWallpaper: showLockScreenWallpaper,
+                                  )
                                 : _currentMission == null
                                     ? _buildSimpleDismissView(timeStr, l10n)
                                     : _buildMissionBody(
@@ -523,11 +534,20 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
   Widget _buildRingingEntryView(
     String timeStr,
     AppLocalizations l10n,
-    ColorScheme scheme,
-  ) {
+    ColorScheme scheme, {
+    required bool hasCustomWallpaper,
+  }) {
     final hasLabel = widget.alarm.label.trim().isNotEmpty;
     final showSnooze =
         !_hasMissions && !_inWakeUpCheck && widget.alarm.snoozeEnabled;
+
+    const lockTextShadows = [
+      Shadow(
+        color: Colors.black54,
+        blurRadius: 18,
+        offset: Offset(0, 2),
+      ),
+    ];
 
     return Column(
       children: [
@@ -536,7 +556,12 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
             alignment: AlignmentDirectional.centerEnd,
             child: IconButton(
               key: const Key('preview_ring_close_btn'),
-              icon: const Icon(Icons.close_rounded, color: Colors.white70),
+              style: hasCustomWallpaper
+                  ? IconButton.styleFrom(
+                      backgroundColor: Colors.black.withValues(alpha: 0.35),
+                    )
+                  : null,
+              icon: const Icon(Icons.close_rounded, color: Colors.white),
               onPressed: () {
                 _muteAlarmAudio();
                 Navigator.of(context).pop(false);
@@ -545,47 +570,75 @@ class _WakeAlarmRingScreenState extends State<WakeAlarmRingScreen>
           )
         else
           const SizedBox(height: 16),
-        const Spacer(),
-        Container(
-          width: 82,
-          height: 82,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: MizanColors.alarmCyanAccent.withValues(alpha: 0.16),
-            border: Border.all(
-              color: MizanColors.alarmCyanAccent.withValues(alpha: 0.5),
-              width: 2,
-            ),
-          ),
-          child: const Icon(
-            Icons.alarm_rounded,
-            size: 42,
-            color: MizanColors.alarmCyanAccent,
-          ),
-        ),
-        const SizedBox(height: 24),
-        Text(
-          timeStr,
-          style: const TextStyle(
-            fontSize: 54,
-            fontWeight: FontWeight.w800,
-            color: Colors.white,
-            letterSpacing: -1,
-          ),
-        ),
-        if (hasLabel) ...[
-          const SizedBox(height: 8),
+        if (hasCustomWallpaper) ...[
+          const SizedBox(height: 36),
           Text(
-            widget.alarm.label.trim(),
+            timeStr,
             style: const TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w600,
-              color: Colors.white70,
+              fontSize: 66,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+              letterSpacing: -1.5,
+              shadows: lockTextShadows,
             ),
-            textAlign: TextAlign.center,
           ),
+          if (hasLabel) ...[
+            const SizedBox(height: 8),
+            Text(
+              widget.alarm.label.trim(),
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+                shadows: lockTextShadows,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+          const Spacer(),
+        ] else ...[
+          const Spacer(),
+          Container(
+            width: 82,
+            height: 82,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: MizanColors.alarmCyanAccent.withValues(alpha: 0.16),
+              border: Border.all(
+                color: MizanColors.alarmCyanAccent.withValues(alpha: 0.5),
+                width: 2,
+              ),
+            ),
+            child: const Icon(
+              Icons.alarm_rounded,
+              size: 42,
+              color: MizanColors.alarmCyanAccent,
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text(
+            timeStr,
+            style: const TextStyle(
+              fontSize: 54,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+              letterSpacing: -1,
+            ),
+          ),
+          if (hasLabel) ...[
+            const SizedBox(height: 8),
+            Text(
+              widget.alarm.label.trim(),
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+                color: Colors.white70,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+          const Spacer(),
         ],
-        const Spacer(),
         SizedBox(
           width: double.infinity,
           height: 58,

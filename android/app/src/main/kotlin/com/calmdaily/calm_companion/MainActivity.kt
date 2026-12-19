@@ -226,9 +226,26 @@ class MainActivity : FlutterActivity() {
                             ed.putString("name_$pkg", appName)
                         }
                         if (resetState) {
+                            val today = WellbeingMonitorService.todayKey()
+                            val hour = WellbeingMonitorService.hourKey()
                             ed.remove("state_v3_$pkg")
+                            ed.remove("pass_until_$pkg")
+                            ed.remove("dismiss_cooldown_until_$pkg")
+                            ed.remove("limit_$pkg")
+                            ed.remove("pause_$pkg")
+                            ed.remove("lock_$pkg")
+                            ed.remove("local_used_${today}_$pkg")
+                            ed.remove("local_used_${hour}_$pkg")
+                            if (pkg.startsWith("web:")) {
+                                val domain = pkg.removePrefix("web:")
+                                ed.remove("web_used_${today}_$domain")
+                                ed.remove("web_used_${hour}_$domain")
+                            }
                         }
                         ed.apply()
+                        if (resetState) {
+                            MizanAccessibilityService.onRuleUpdated(pkg)
+                        }
                         WellbeingMonitorService.startIfNeeded(this)
                         result.success(true)
                     }
@@ -343,28 +360,6 @@ class MainActivity : FlutterActivity() {
                     }
                     "stopWellbeingService" -> {
                         WellbeingMonitorService.stop(this)
-                        result.success(true)
-                    }
-                    "triggerShieldOverlay" -> {
-                        val pkg = call.argument<String>("packageName") ?: ""
-                        val appName = call.argument<String>("appName") ?: ""
-                        val mode = call.argument<String>("mode") ?: "block"
-                        val shownViaService = MizanAccessibilityService.showTestOverlayIfRunning(
-                            targetKey = pkg,
-                            displayName = appName,
-                            mode = mode
-                        )
-                        if (!shownViaService) {
-                            val intent = Intent(this, WellbeingOverlayActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                putExtra(WellbeingOverlayActivity.EXTRA_PACKAGE, pkg)
-                                putExtra(WellbeingOverlayActivity.EXTRA_APP_NAME, appName)
-                                putExtra(WellbeingOverlayActivity.EXTRA_MODE, mode)
-                                putExtra(WellbeingOverlayActivity.EXTRA_CAN_EXTEND, call.argument<Boolean>("canExtend") ?: false)
-                                putExtra(WellbeingOverlayActivity.EXTRA_IS_FOCUS_LOCK, call.argument<Boolean>("isFocusLock") ?: false)
-                            }
-                            startActivity(intent)
-                        }
                         result.success(true)
                     }
                     else -> result.notImplemented()

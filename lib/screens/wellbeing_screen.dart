@@ -623,52 +623,31 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                   ),
                   const SizedBox(height: 18),
 
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () {
-                            Navigator.of(ctx).pop();
-                            if (mode == ProtectionMode.strictBlock) {
-                              _showStrictBlockPreview(app.appName);
-                            } else {
-                              _showScreenZenPausePreview(app.appName, pauseSeconds);
-                            }
-                          },
-                          child: Text(
-                            l10n.translate('preview_shield_btn'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: ElevatedButton(
-                          onPressed: () async {
-                            if ((mode == ProtectionMode.strictBlock || mode == ProtectionMode.both) &&
-                                totalLimitMins == 0) {
-                              setSheetState(() {
-                                errorMsg = l10n.translate('set_limit_first_error');
-                              });
-                              return;
-                            }
-                            await widget.wellbeingService.saveAppRule(
-                              packageName: app.packageName,
-                              appName: app.appName,
-                              limitMinutes: totalLimitMins,
-                              pauseSeconds: pauseSeconds,
-                              focusLocked: isLocked,
-                              mode: mode,
-                              allowExtension: allowExtension,
-                            );
-                            if (ctx.mounted) Navigator.of(ctx).pop();
-                            if (mounted) _loadAll();
-                          },
-                          child: Text(l10n.translate('save')),
-                        ),
-                      ),
-                    ],
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () async {
+                        if ((mode == ProtectionMode.strictBlock || mode == ProtectionMode.both) &&
+                            totalLimitMins == 0) {
+                          setSheetState(() {
+                            errorMsg = l10n.translate('set_limit_first_error');
+                          });
+                          return;
+                        }
+                        await widget.wellbeingService.saveAppRule(
+                          packageName: app.packageName,
+                          appName: app.appName,
+                          limitMinutes: totalLimitMins,
+                          pauseSeconds: pauseSeconds,
+                          focusLocked: isLocked,
+                          mode: mode,
+                          allowExtension: allowExtension,
+                        );
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        if (mounted) _loadAll();
+                      },
+                      child: Text(l10n.translate('save')),
+                    ),
                   ),
                 ],
               ),
@@ -676,89 +655,6 @@ class _WellbeingScreenState extends State<WellbeingScreen>
           );
         },
       ),
-    );
-  }
-
-  void _showScreenZenPausePreview(String appName, int seconds) {
-    showGeneralDialog(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: 'Dismiss',
-      pageBuilder: (ctx, anim1, anim2) {
-        return _ScreenZenPauseDialog(appName: appName, initialSeconds: seconds);
-      },
-    );
-  }
-
-  void _showStrictBlockPreview(String appName) {
-    final l10n = AppLocalizations.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    showGeneralDialog(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: 'Dismiss',
-      pageBuilder: (ctx, anim1, anim2) {
-        return Scaffold(
-          backgroundColor: isDark
-              ? MizanColors.darkBg.withValues(alpha: 0.96)
-              : MizanColors.lightBg.withValues(alpha: 0.98),
-          body: Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 68,
-                    height: 68,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: MizanColors.clayTerracotta.withValues(alpha: 0.15),
-                    ),
-                    child: const Icon(
-                      Icons.shield_outlined,
-                      size: 36,
-                      color: MizanColors.clayTerracotta,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Text(
-                    'Mizan 360',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: Theme.of(context).colorScheme.primary,
-                      letterSpacing: 1.1,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    l10n.translate('overlay_title', params: {'app': appName}),
-                    textAlign: TextAlign.center,
-                    style: GoogleFonts.elMessiri(fontSize: 22, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    l10n.translate('overlay_body'),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 14,
-                      height: 1.5,
-                      color: isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight,
-                    ),
-                  ),
-                  const SizedBox(height: 32),
-                  ElevatedButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    child: Text(l10n.translate('return_to_mizan')),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 
@@ -2855,89 +2751,6 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                 children: [
                   if (widget.wellbeingService.isAndroidNative)
                     _buildPermissionsCard(l10n, isDark),
-                  if (widget.wellbeingService.isAndroidNative)
-                    Container(
-                      key: const Key('blocking_engine_status_card'),
-                      margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _hasAccessibilityPerm
-                            ? (isDark
-                                    ? MizanColors.oliveSageDark
-                                    : MizanColors.oliveSagePrimary)
-                                .withValues(alpha: 0.14)
-                            : scheme.errorContainer.withValues(alpha: 0.45),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: _hasAccessibilityPerm
-                              ? (isDark
-                                      ? MizanColors.oliveSageDark
-                                      : MizanColors.oliveSagePrimary)
-                                  .withValues(alpha: 0.45)
-                              : scheme.error.withValues(alpha: 0.45),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            _hasAccessibilityPerm
-                                ? Icons.verified_user_rounded
-                                : Icons.gpp_bad_rounded,
-                            color: _hasAccessibilityPerm
-                                ? (isDark
-                                    ? MizanColors.oliveSageDark
-                                    : MizanColors.oliveSagePrimary)
-                                : scheme.error,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              l10n.translate(
-                                _hasAccessibilityPerm
-                                    ? 'blocking_status_active'
-                                    : 'blocking_status_inactive',
-                              ),
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          FilledButton.tonal(
-                            style: FilledButton.styleFrom(
-                              shape: const StadiumBorder(),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            onPressed: _hasAccessibilityPerm
-                                ? () => widget.wellbeingService.triggerShieldOverlay(
-                                      'com.test.preview',
-                                      l10n.translate('blocking_test_title'),
-                                      ProtectionMode.strictBlock,
-                                    )
-                                : () => widget.wellbeingService
-                                    .requestAccessibilityPermission(),
-                            child: Text(
-                              l10n.translate(
-                                _hasAccessibilityPerm
-                                    ? 'blocking_status_test_btn'
-                                    : 'blocking_status_enable_btn',
-                              ),
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   if (strictActive)
                     Container(
                       key: const Key('strict_block_active_banner'),
@@ -3374,115 +3187,6 @@ class _DurationCounter extends StatelessWidget {
             onPressed: value + step <= max ? () => onChanged(value + step) : null,
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _ScreenZenPauseDialog extends StatefulWidget {
-  final String appName;
-  final int initialSeconds;
-
-  const _ScreenZenPauseDialog({
-    required this.appName,
-    this.initialSeconds = 5,
-  });
-
-  @override
-  State<_ScreenZenPauseDialog> createState() => _ScreenZenPauseDialogState();
-}
-
-class _ScreenZenPauseDialogState extends State<_ScreenZenPauseDialog> {
-  late int _secondsLeft;
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _secondsLeft = widget.initialSeconds;
-    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (_secondsLeft > 1) {
-        setState(() => _secondsLeft--);
-      } else {
-        _timer?.cancel();
-        setState(() => _secondsLeft = 0);
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return Scaffold(
-      backgroundColor: isDark
-          ? MizanColors.darkBg.withValues(alpha: 0.96)
-          : MizanColors.lightBg.withValues(alpha: 0.98),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 900),
-                width: _secondsLeft > 0 ? 100 : 70,
-                height: _secondsLeft > 0 ? 100 : 70,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: MizanColors.oliveSagePrimary.withValues(alpha: 0.18),
-                  border: Border.all(color: MizanColors.oliveSagePrimary, width: 2),
-                ),
-                child: Center(
-                  child: Text(
-                    _secondsLeft > 0 ? '$_secondsLeft' : '✓',
-                    style: GoogleFonts.cairo(
-                      fontSize: 30,
-                      fontWeight: FontWeight.w700,
-                      color: MizanColors.oliveSagePrimary,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 22),
-              Text(
-                _secondsLeft > 0
-                    ? l10n.translate('breathe_deeply_title')
-                    : l10n.translate('mindful_open_ready', params: {'app': widget.appName}),
-                textAlign: TextAlign.center,
-                style: GoogleFonts.elMessiri(fontSize: 21, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                l10n.translate('screenzen_pause_desc'),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  height: 1.5,
-                  color: isDark ? MizanColors.textSecondaryDark : MizanColors.textSecondaryLight,
-                ),
-              ),
-              const SizedBox(height: 28),
-              if (_secondsLeft == 0)
-                ElevatedButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text(l10n.translate('proceed_to_app', params: {'app': widget.appName})),
-                ),
-              const SizedBox(height: 10),
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: Text(l10n.translate('cancel_return_mizan')),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

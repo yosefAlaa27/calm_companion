@@ -396,6 +396,42 @@ void main() {
   });
 
   testWidgets(
+      'WakeAlarmRingScreen shows lock-screen wallpaper while ringing and unmounts it during missions',
+      (tester) async {
+    WakeAlarmService.instance.testHandler = (m, [a]) async => true;
+    // Valid 1x1 transparent PNG data URI
+    const png1x1 =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const alarm = WakeAlarm(
+      id: 'ring_wp_1',
+      hour: 6,
+      minute: 45,
+      label: 'Fajr',
+      wallpaperPath: png1x1,
+      missions: [AlarmMission(type: AlarmMissionType.math)],
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    );
+
+    await tester.pumpWidget(
+      _wrap(const WakeAlarmRingScreen(alarm: alarm, isPreview: true)),
+    );
+    await tester.pump();
+
+    // Ringing with custom wallpaper: full-bleed wallpaper visible, alarm icon hidden
+    expect(find.byKey(const Key('alarm_ring_wallpaper_image')), findsOneWidget);
+    expect(find.byIcon(Icons.alarm_rounded), findsNothing);
+    expect(find.text('Fajr'), findsOneWidget);
+    expect(find.byKey(const Key('start_mission_btn')), findsOneWidget);
+
+    // Entering mission screen unmounts wallpaper completely (single solid dark background)
+    await tester.tap(find.byKey(const Key('start_mission_btn')));
+    await tester.pump();
+    expect(find.byKey(const Key('alarm_ring_wallpaper_image')), findsNothing);
+    expect(find.byKey(const Key('mission_10s_progress_bar')), findsOneWidget);
+  });
+
+  testWidgets(
       'AlarmEditorScreen uses 12h wheel, clean menu rows, Mission sheet (no badges) & 3s sound preview',
       (tester) async {
     SharedPreferences.setMockInitialValues({
