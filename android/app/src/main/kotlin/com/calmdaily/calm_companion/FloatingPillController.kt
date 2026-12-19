@@ -98,8 +98,11 @@ class FloatingPillController(
     private val uiContext: Context =
         ContextThemeWrapper(context, android.R.style.Theme_Material_NoActionBar)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val windowManager: WindowManager? =
+    private val serviceWindowManager: WindowManager? =
         context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    private val appWindowManager: WindowManager? =
+        context.applicationContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    private var activeWindowManager: WindowManager? = null
     private val prefs: SharedPreferences =
         context.getSharedPreferences(WellbeingMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -254,13 +257,15 @@ class FloatingPillController(
             cancelPendingHide("destroy:$reason")
             state = PillOverlayState.HIDDEN
             val container = rootContainer
+            val wm = activeWindowManager ?: serviceWindowManager
             if (container != null && isViewAttached) {
                 try {
-                    windowManager?.removeViewImmediate(container)
+                    wm?.removeViewImmediate(container)
                 } catch (t: Throwable) {
                     MizanPillLogger.w(context, "removeViewImmediate failed during destroy($reason)", t)
                 }
             }
+            activeWindowManager = null
             isViewAttached = false
             isDragging = false
             rootContainer = null
@@ -322,6 +327,8 @@ class FloatingPillController(
                     lp.x = 0
                     lp.y = clampY(lp.y)
                     safeUpdateViewLayout(container, lp, "apply_collapsed:$reason")
+                    container.requestLayout()
+                    container.invalidate()
                 }
             }
             PillOverlayState.EXPANDED -> {
@@ -336,6 +343,8 @@ class FloatingPillController(
                     lp.x = 0
                     lp.y = clampY(lp.y)
                     safeUpdateViewLayout(container, lp, "apply_expanded:$reason")
+                    container.requestLayout()
+                    container.invalidate()
                 }
             }
         }
@@ -345,8 +354,7 @@ class FloatingPillController(
         if (isViewAttached && rootContainer != null && params != null) {
             return true
         }
-        val wm = windowManager
-        if (wm == null) {
+        if (serviceWindowManager == null && appWindowManager == null) {
             MizanPillLogger.e("WindowManager unavailable; cannot attach pill")
             return false
         }
@@ -359,7 +367,7 @@ class FloatingPillController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            visibility = View.GONE
+            visibility = View.VISIBLE
         }
 
         val tab = TextView(uiContext).apply {
@@ -436,21 +444,23 @@ class FloatingPillController(
 
         attachDragAndTapListener(tab, container)
 
-        val typesToTry = mutableListOf<Int>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
-            typesToTry.add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        val candidates = mutableListOf<Pair<Int, WindowManager>>()
+        val svcWm = serviceWindowManager
+        val appWm = appWindowManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1 && svcWm != null) {
+            candidates.add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY to svcWm)
         }
         val canDraw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             Settings.canDrawOverlays(context)
         } else {
             true
         }
-        if (canDraw) {
+        if (canDraw && appWm != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                typesToTry.add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+                candidates.add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY to appWm)
             } else {
                 @Suppress("DEPRECATION")
-                typesToTry.add(WindowManager.LayoutParams.TYPE_PHONE)
+                candidates.add(WindowManager.LayoutParams.TYPE_PHONE to appWm)
             }
         }
 
@@ -461,12 +471,12 @@ class FloatingPillController(
         actionBtn = btn
         rebuildDockOrderAndStyle()
 
-        for (winType in typesToTry) {
+        for ((winType, wm) in candidates) {
             val lp = WindowManager.LayoutParams(
-                0,
-                0,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
                 winType,
-                HIDDEN_WINDOW_FLAGS,
+                VISIBLE_WINDOW_FLAGS,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or (if (isDockedRight) Gravity.RIGHT else Gravity.LEFT)
@@ -475,10 +485,15 @@ class FloatingPillController(
             }
             try {
                 wm.addView(container, lp)
+                activeWindowManager = wm
                 params = lp
                 isViewAttached = true
-                MizanPillLogger.d(
-                    context,
+                state = PillOverlayState.DOCKED_COLLAPSED
+                updateTabAppearance()
+                container.requestLayout()
+                container.invalidate()
+                Log.i(
+                    MizanPillLogger.TAG,
                     "WindowManager.addView succeeded (winType=$winType, dockedRight=$isDockedRight, y=$savedY)"
                 )
                 return true
@@ -487,6 +502,7 @@ class FloatingPillController(
             }
         }
 
+        activeWindowManager = null
         rootContainer = null
         edgeTab = null
         expandedPanel = null
@@ -620,11 +636,13 @@ class FloatingPillController(
         reason: String
     ) {
         if (!isViewAttached) return
+        val wm = activeWindowManager ?: serviceWindowManager ?: return
         try {
-            windowManager?.updateViewLayout(view, lp)
+            wm.updateViewLayout(view, lp)
         } catch (t: Throwable) {
             MizanPillLogger.e("updateViewLayout failed ($reason)", t)
             if (t is IllegalArgumentException) {
+                activeWindowManager = null
                 isViewAttached = false
                 rootContainer = null
                 edgeTab = null

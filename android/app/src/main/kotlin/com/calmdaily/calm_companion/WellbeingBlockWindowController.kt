@@ -50,9 +50,12 @@ class WellbeingBlockWindowController(
 
     private val uiContext: Context =
         ContextThemeWrapper(context, android.R.style.Theme_Material_NoActionBar)
-    private val windowManager =
+    private val serviceWindowManager =
         context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val appWindowManager =
+        context.applicationContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
+    private var activeWindowManager: WindowManager? = null
     private var rootContainer: FrameLayout? = null
     private var timer: CountDownTimer? = null
     private var breathingAnim: ObjectAnimator? = null
@@ -84,6 +87,7 @@ class WellbeingBlockWindowController(
             return true
         }
         val oldView = rootContainer
+        val prevWm = activeWindowManager
         val prevTimer = timer
         val prevAnim = breathingAnim
         timer = null
@@ -177,8 +181,8 @@ class WellbeingBlockWindowController(
                 )
             )
 
-            val attached = attachWindow(wrapper)
-            if (!attached) {
+            val attachedWm = attachWindow(wrapper)
+            if (attachedWm == null) {
                 timer?.cancel()
                 breathingAnim?.cancel()
                 timer = prevTimer
@@ -190,15 +194,17 @@ class WellbeingBlockWindowController(
             // overlay window is already attached above it.
             prevTimer?.cancel()
             prevAnim?.cancel()
+            activeWindowManager = attachedWm
             rootContainer = wrapper
             activeTargetKey = targetKey
             wrapper.requestFocus()
             if (oldView != null && oldView !== wrapper) {
+                val removeWm = prevWm ?: attachedWm
                 try {
-                    windowManager.removeViewImmediate(oldView)
+                    removeWm.removeViewImmediate(oldView)
                 } catch (_: Throwable) {
                     try {
-                        windowManager.removeView(oldView)
+                        removeWm.removeView(oldView)
                     } catch (_: Throwable) {
                     }
                 }
@@ -215,26 +221,26 @@ class WellbeingBlockWindowController(
         }
     }
 
-    private fun attachWindow(view: View): Boolean {
-        val typesToTry = mutableListOf<Int>()
+    private fun attachWindow(view: View): WindowManager? {
+        val candidates = mutableListOf<Pair<Int, WindowManager>>()
         val canDraw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             Settings.canDrawOverlays(context)
         } else {
             true
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+            candidates.add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY to serviceWindowManager)
+        }
         if (canDraw) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                typesToTry.add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+                candidates.add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY to appWindowManager)
             } else {
                 @Suppress("DEPRECATION")
-                typesToTry.add(WindowManager.LayoutParams.TYPE_PHONE)
+                candidates.add(WindowManager.LayoutParams.TYPE_PHONE to appWindowManager)
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
-            typesToTry.add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
-        }
 
-        for (winType in typesToTry) {
+        for ((winType, wm) in candidates) {
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -250,15 +256,15 @@ class WellbeingBlockWindowController(
                 }
             }
             try {
-                windowManager.addView(view, params)
+                wm.addView(view, params)
                 Log.i(TAG, "windowManager.addView succeeded (winType=$winType)")
-                return true
+                return wm
             } catch (t: Throwable) {
                 Log.e(TAG, "addView failed for winType=$winType", t)
             }
         }
         Log.e(TAG, "All overlay window types failed (canDraw=$canDraw)")
-        return false
+        return null
     }
 
     private fun buildActionButton(
@@ -760,14 +766,16 @@ class WellbeingBlockWindowController(
         breathingAnim = null
         val prevTarget = activeTargetKey
         val view = rootContainer
+        val wm = activeWindowManager ?: serviceWindowManager
         rootContainer = null
+        activeWindowManager = null
         activeTargetKey = ""
         if (view != null) {
             try {
-                windowManager.removeViewImmediate(view)
+                wm.removeViewImmediate(view)
             } catch (_: Throwable) {
                 try {
-                    windowManager.removeView(view)
+                    wm.removeView(view)
                 } catch (_: Throwable) {
                 }
             }

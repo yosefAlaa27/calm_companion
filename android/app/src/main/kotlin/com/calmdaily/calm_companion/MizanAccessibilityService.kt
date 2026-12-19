@@ -307,12 +307,14 @@ class MizanAccessibilityService : AccessibilityService() {
                 return
             }
             var keepTicking = false
+            var preserveWebsitePill = false
             if (isSupportedBrowser(pkg)) {
                 val webKeep = checkBrowserWebsiteRules(pkg, isTick = true)
                 if (webKeep.blocked) return
                 if (webKeep.needsTick) keepTicking = true
+                preserveWebsitePill = webKeep.showingPill
             }
-            if (evaluateAppRule(pkg, isTick = true)) {
+            if (evaluateAppRule(pkg, isTick = true, preserveWebsitePill = preserveWebsitePill)) {
                 keepTicking = true
             }
             if (keepTicking) {
@@ -357,6 +359,11 @@ class MizanAccessibilityService : AccessibilityService() {
                     val keep = evaluateAppRule(targetKey, isTick = false)
                     if (keep) scheduleTick()
                 } else {
+                    currentForegroundPkg?.let {
+                        if (isSupportedBrowser(it)) {
+                            checkBrowserWebsiteRules(it, isTick = false)
+                        }
+                    }
                     scheduleTick()
                 }
             },
@@ -394,6 +401,24 @@ class MizanAccessibilityService : AccessibilityService() {
                     }
                 } else {
                     evaluateAppRule(targetKey, isTick = false)
+                }
+            } else {
+                if (targetKey.startsWith("web:")) {
+                    try {
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                    } catch (_: Exception) {
+                    }
+                    handler.postDelayed({
+                        try {
+                            performGlobalAction(GLOBAL_ACTION_HOME)
+                        } catch (_: Exception) {
+                        }
+                    }, 120L)
+                } else {
+                    try {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    } catch (_: Exception) {
+                    }
                 }
             }
         }
@@ -497,6 +522,14 @@ class MizanAccessibilityService : AccessibilityService() {
         }
 
         var shouldTick = false
+        var webShowingPill = false
+        val pkgChanged = currentForegroundPkg != pkg
+
+        if (isSupportedBrowser(pkg) && pkgChanged) {
+            recordLeftForeground(currentForegroundPkg)
+            currentForegroundPkg = pkg
+            recordAppLaunch(pkg)
+        }
 
         // 2. Website blocking inside browsers (ignore actively focused editable input fields)
         if (isSupportedBrowser(pkg)) {
@@ -527,6 +560,7 @@ class MizanAccessibilityService : AccessibilityService() {
                     if (webRes.needsTick) {
                         shouldTick = true
                     }
+                    webShowingPill = webRes.showingPill
                 } else if (hasAnyWebsiteRules()) {
                     shouldTick = true
                 }
@@ -536,14 +570,17 @@ class MizanAccessibilityService : AccessibilityService() {
         }
 
         // 3. App-level foreground transitions & rule enforcement
-        val pkgChanged = currentForegroundPkg != pkg
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || pkgChanged) {
-            if (pkgChanged) {
+            if (pkgChanged && !isSupportedBrowser(pkg)) {
                 recordLeftForeground(currentForegroundPkg)
                 currentForegroundPkg = pkg
                 recordAppLaunch(pkg)
             }
-            val appNeedsTick = evaluateAppRule(pkg, isTick = false)
+            val appNeedsTick = evaluateAppRule(
+                pkg,
+                isTick = false,
+                preserveWebsitePill = webShowingPill
+            )
             if (appNeedsTick || shouldTick) {
                 scheduleTick()
             } else {
@@ -689,7 +726,11 @@ class MizanAccessibilityService : AccessibilityService() {
 
     // ──────────────────── Website Blocking ────────────────────
 
-    private data class WebCheckResult(val blocked: Boolean, val needsTick: Boolean)
+    private data class WebCheckResult(
+        val blocked: Boolean,
+        val needsTick: Boolean,
+        val showingPill: Boolean = false
+    )
 
     private fun checkBrowserWebsiteRules(browserPkg: String, isTick: Boolean): WebCheckResult {
         val visitedDomain = extractBrowserDomain(browserPkg) ?: return WebCheckResult(false, false)
@@ -720,6 +761,7 @@ class MizanAccessibilityService : AccessibilityService() {
         val prefs = getSharedPreferences(WellbeingMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         var needsTick = hasAnyWebsiteRules()
+        var showingPill = false
 
         for ((key, value) in prefs.all) {
             if (!key.startsWith("rule_v3_web:") || value !is String) continue
@@ -801,7 +843,8 @@ class MizanAccessibilityService : AccessibilityService() {
                         usedSec += 1L
                         prefs.edit().putLong(usageKey, usedSec).apply()
                     }
-                    if (allowedMins <= 0 || usedSec >= allowedMins * 60L) {
+                    val limitSec = allowedMins * 60L
+                    if (allowedMins <= 0 || usedSec >= limitSec) {
                         if (isInDismissCooldown(targetKey)) return WebCheckResult(true, false)
                         launchBlockOverlay(
                             mode = "block",
@@ -816,6 +859,13 @@ class MizanAccessibilityService : AccessibilityService() {
                         )
                         return WebCheckResult(true, false)
                     }
+                    showActiveSessionPill(
+                        targetKey = targetKey,
+                        remSec = (limitSec - usedSec).toInt(),
+                        totalSec = limitSec.toInt(),
+                        isMindfulPause = false
+                    )
+                    showingPill = true
                     needsTick = true
                 }
 
@@ -878,6 +928,7 @@ class MizanAccessibilityService : AccessibilityService() {
                                     totalSec = totalSec,
                                     isMindfulPause = true
                                 )
+                                showingPill = true
                                 needsTick = true
                                 continue
                             }
@@ -889,6 +940,7 @@ class MizanAccessibilityService : AccessibilityService() {
                                 totalSec = totalSec,
                                 isMindfulPause = true
                             )
+                            showingPill = true
                             needsTick = true
                             continue
                         }
@@ -925,7 +977,7 @@ class MizanAccessibilityService : AccessibilityService() {
                 }
             }
         }
-        return WebCheckResult(false, needsTick)
+        return WebCheckResult(false, needsTick, showingPill)
     }
 
     private fun extractBrowserDomain(browserPkg: String): String? {
@@ -1040,7 +1092,11 @@ class MizanAccessibilityService : AccessibilityService() {
 
     // ──────────────────── App Rules & Strict Block Evaluation ────────────────────
 
-    private fun evaluateAppRule(pkg: String, isTick: Boolean): Boolean {
+    private fun evaluateAppRule(
+        pkg: String,
+        isTick: Boolean,
+        preserveWebsitePill: Boolean = false
+    ): Boolean {
         val now = System.currentTimeMillis()
         val prefs = getSharedPreferences(WellbeingMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
         val appName = resolveAppName(prefs, pkg)
@@ -1118,7 +1174,9 @@ class MizanAccessibilityService : AccessibilityService() {
                 }
                 return false
             }
-            pillController?.hideImmediately("no_rule:$pkg")
+            if (!preserveWebsitePill) {
+                pillController?.hideImmediately("no_rule:$pkg")
+            }
             return false
         }
 
@@ -1129,12 +1187,16 @@ class MizanAccessibilityService : AccessibilityService() {
         }
 
         if (!rule.optBoolean("enabled", true)) {
-            pillController?.hideImmediately("rule_disabled:$pkg")
+            if (!preserveWebsitePill) {
+                pillController?.hideImmediately("rule_disabled:$pkg")
+            }
             return false
         }
         val pausedUntilMs = rule.optLong("pausedUntilMs", 0L)
         if (pausedUntilMs > now) {
-            pillController?.hideImmediately("rule_paused:$pkg")
+            if (!preserveWebsitePill) {
+                pillController?.hideImmediately("rule_paused:$pkg")
+            }
             return false
         }
 
@@ -1198,7 +1260,9 @@ class MizanAccessibilityService : AccessibilityService() {
 
             "useLimit" -> {
                 if (!isRuleScheduleActiveNow(rule)) {
-                    pillController?.hideImmediately("schedule_inactive:$pkg")
+                    if (!preserveWebsitePill) {
+                        pillController?.hideImmediately("schedule_inactive:$pkg")
+                    }
                     return true
                 }
                 val groupId = rule.optString("groupId", "")
@@ -1245,6 +1309,14 @@ class MizanAccessibilityService : AccessibilityService() {
                             )
                         }
                         return false
+                    }
+                    if (!preserveWebsitePill) {
+                        showActiveSessionPill(
+                            targetKey = pkg,
+                            remSec = (limitSec - usedSec).toInt(),
+                            totalSec = limitSec.toInt(),
+                            isMindfulPause = false
+                        )
                     }
                 }
                 return true
@@ -1335,12 +1407,23 @@ class MizanAccessibilityService : AccessibilityService() {
                         prefs.edit().putString(stateKey, state.toString()).apply()
                     }
                 }
+                val totalUseSec = useMin * 60
+                if (usedSec < totalUseSec && !preserveWebsitePill) {
+                    showActiveSessionPill(
+                        targetKey = pkg,
+                        remSec = totalUseSec - usedSec,
+                        totalSec = totalUseSec,
+                        isMindfulPause = false
+                    )
+                }
                 return true
             }
 
             "mindfulPause" -> {
                 if (!isRuleScheduleActiveNow(rule)) {
-                    pillController?.hideImmediately("schedule_inactive:$pkg")
+                    if (!preserveWebsitePill) {
+                        pillController?.hideImmediately("schedule_inactive:$pkg")
+                    }
                     return true
                 }
                 val state = loadState(prefs, "state_v3_$pkg")
@@ -1358,22 +1441,28 @@ class MizanAccessibilityService : AccessibilityService() {
                         state.put("activeSessionRemainingSec", nextRem)
                         prefs.edit().putString("state_v3_$pkg", state.toString()).apply()
                         if (nextRem > 0) {
+                            if (!preserveWebsitePill) {
+                                showActiveSessionPill(
+                                    targetKey = pkg,
+                                    remSec = nextRem,
+                                    totalSec = totalSec,
+                                    isMindfulPause = true
+                                )
+                            }
+                            return true
+                        }
+                        if (!preserveWebsitePill) {
+                            pillController?.hideImmediately("session_ended:$pkg")
+                        }
+                    } else {
+                        if (!preserveWebsitePill) {
                             showActiveSessionPill(
                                 targetKey = pkg,
-                                remSec = nextRem,
+                                remSec = remSec,
                                 totalSec = totalSec,
                                 isMindfulPause = true
                             )
-                            return true
                         }
-                        pillController?.hideImmediately("session_ended:$pkg")
-                    } else {
-                        showActiveSessionPill(
-                            targetKey = pkg,
-                            remSec = remSec,
-                            totalSec = totalSec,
-                            isMindfulPause = true
-                        )
                         return true
                     }
                 }
@@ -1473,7 +1562,7 @@ class MizanAccessibilityService : AccessibilityService() {
         }
         pillController?.showOrUpdate(
             pkg = targetKey,
-            method = "mindfulPause",
+            method = if (isMindfulPause) "mindfulPause" else "relock_exit",
             timeText = formatSessionRemaining(remSec),
             actionText = actionText,
             reason = "active_session"
