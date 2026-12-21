@@ -160,6 +160,7 @@ class AppLimitRule {
   final int groupNumber;
   final bool sharedGroupCounter;
   final int pausedUntilMs;
+  final int updatedAtMs;
 
   const AppLimitRule({
     required this.packageName,
@@ -182,6 +183,7 @@ class AppLimitRule {
     this.groupNumber = 0,
     this.sharedGroupCounter = false,
     this.pausedUntilMs = 0,
+    this.updatedAtMs = 0,
   });
 
   bool isActiveOnWeekday(int weekday) => activeDays.contains(weekday);
@@ -281,6 +283,7 @@ class AppLimitRule {
     int? groupNumber,
     bool? sharedGroupCounter,
     int? pausedUntilMs,
+    int? updatedAtMs,
   }) {
     return AppLimitRule(
       packageName: packageName ?? this.packageName,
@@ -303,6 +306,7 @@ class AppLimitRule {
       groupNumber: groupNumber ?? this.groupNumber,
       sharedGroupCounter: sharedGroupCounter ?? this.sharedGroupCounter,
       pausedUntilMs: pausedUntilMs ?? this.pausedUntilMs,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
     );
   }
 
@@ -327,6 +331,7 @@ class AppLimitRule {
         if (groupNumber > 0) 'groupNumber': groupNumber,
         'sharedGroupCounter': sharedGroupCounter,
         'pausedUntilMs': pausedUntilMs,
+        if (updatedAtMs > 0) 'updatedAtMs': updatedAtMs,
       };
 
   factory AppLimitRule.fromJson(Map<String, dynamic> json) {
@@ -363,6 +368,7 @@ class AppLimitRule {
       groupNumber: (json['groupNumber'] as num?)?.toInt() ?? 0,
       sharedGroupCounter: json['sharedGroupCounter'] as bool? ?? false,
       pausedUntilMs: (json['pausedUntilMs'] as num?)?.toInt() ?? 0,
+      updatedAtMs: (json['updatedAtMs'] as num?)?.toInt() ?? 0,
     );
   }
 }

@@ -125,6 +125,20 @@ class StorageService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Removes ALL local SharedPreferences keys belonging to [uid] (`u_<uid>_*`).
+  /// Used on sign-out so the signed-out user's local data is completely cleared
+  /// while their Firestore server data remains intact for future logins.
+  Future<void> clearUserLocalData(String uid) async {
+    if (uid.isEmpty) return;
+    final prefix = 'u_${uid}_';
+    final keysToRemove =
+        _prefs.getKeys().where((k) => k.startsWith(prefix)).toList();
+    for (final k in keysToRemove) {
+      await _prefs.remove(k);
+    }
+    notifyListeners();
+  }
+
   Future<void> reloadFromPrefs() async {
     await _prefs.reload();
     notifyListeners();
