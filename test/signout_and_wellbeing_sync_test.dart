@@ -260,4 +260,188 @@ void main() {
       expect(wb2.isPackageExcluded('com.other.app'), isTrue);
     });
   });
+
+  group('Part C - Deleted groups never resurrect (online, offline, restart, logout/login)', () {
+    test('Online delete -> cold start sync (>15m later) keeps group permanently gone', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final backend = _InMemoryCloudBackend();
+      final storage = StorageService(prefs);
+      final wb = _NoNativeWellbeingService(prefs);
+      final sync = CloudSyncService(storage: storage, wellbeing: wb, backend: backend);
+      sync.attachAutoPush();
+
+      await storage.setCurrentUserUid('u_test');
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'com.whatsapp',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_1',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ));
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'com.youtube',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_1',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ));
+      await sync.pushCurrentUserSnapshot();
+      expect((backend.docs['u_test']!['wellbeing']['limitRulesV3'] as Map).length, 2);
+
+      // Delete group online -> full overwrite removes keys from server + writes tombstone
+      await wb.deleteGroupRules('grp_1');
+      await sync.pushCurrentUserSnapshot();
+      expect(wb.loadLimitRules(), isEmpty);
+      expect((backend.docs['u_test']!['wellbeing']['limitRulesV3'] as Map), isEmpty);
+      expect(wb.loadDeletedGroupTombstones().containsKey('grp_1'), isTrue);
+
+      // Simulate app closed >15m -> fresh process cold start calls syncOnSignIn
+      final storage2 = StorageService(prefs);
+      final wb2 = _NoNativeWellbeingService(prefs);
+      final sync2 = CloudSyncService(storage: storage2, wellbeing: wb2, backend: backend);
+      await sync2.syncOnSignIn('u_test');
+
+      expect(wb2.loadLimitRules(), isEmpty);
+    });
+
+    test('Offline delete -> reopen online heals stale server snapshot via tombstones and never resurrects group', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final backend = _InMemoryCloudBackend();
+      final storage = StorageService(prefs);
+      final wb = _NoNativeWellbeingService(prefs);
+      final sync = CloudSyncService(storage: storage, wellbeing: wb, backend: backend);
+
+      await storage.setCurrentUserUid('u_offline');
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'web:youtube.com',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 20,
+        groupId: 'grp_ghost',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ));
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'web:reddit.com',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 20,
+        groupId: 'grp_ghost',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ));
+      await wb.setGroupPassword('grp_ghost', '1234');
+      await sync.pushCurrentUserSnapshot();
+
+      // Go offline: server still has grp_ghost, user deletes grp_ghost locally
+      backend.offline = true;
+      await wb.deleteGroupRules('grp_ghost');
+      await sync.pushCurrentUserSnapshot(); // fails silently (offline)
+      expect((backend.docs['u_offline']!['wellbeing']['limitRulesV3'] as Map).length, 2);
+      expect(wb.loadLimitRules(), isEmpty);
+
+      // Reconnect & simulate cold start (>15m later) -> tombstones MUST suppress server's stale grp_ghost
+      // AND push the healed snapshot back to the server!
+      backend.offline = false;
+      final wb2 = _NoNativeWellbeingService(prefs);
+      final sync2 = CloudSyncService(storage: StorageService(prefs), wellbeing: wb2, backend: backend);
+      await sync2.syncOnSignIn('u_offline');
+
+      expect(wb2.loadLimitRules(), isEmpty);
+      expect(wb2.hasGroupPassword('grp_ghost'), isFalse);
+      expect((backend.docs['u_offline']!['wellbeing']['limitRulesV3'] as Map), isEmpty);
+    });
+
+    test('Logout clears all local user data and stops blocking while keeping server data; re-login restores only valid groups', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final backend = _InMemoryCloudBackend();
+      final storage = StorageService(prefs);
+      final wb = _NoNativeWellbeingService(prefs);
+      final sync = CloudSyncService(storage: storage, wellbeing: wb, backend: backend);
+
+      await storage.setCurrentUserUid('u_auth');
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'com.whatsapp',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_keep',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ));
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'com.instagram',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_keep',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ));
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'com.tiktok',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 15,
+        groupId: 'grp_del',
+        groupNumber: 2,
+        sharedGroupCounter: true,
+      ));
+      await sync.pushCurrentUserSnapshot();
+
+      // Delete grp_del before logout
+      await wb.deleteGroupRules('grp_del');
+      await sync.pushCurrentUserSnapshot();
+
+      // Logout -> clears ALL u_auth_* local keys + calls clearAllNativeRules, keeps server snapshot intact
+      await sync.handleSignOut();
+      expect(wb.clearedNativeCount, 1);
+      expect(storage.currentUid, isNull);
+      expect(prefs.getKeys().where((k) => k.startsWith('u_u_auth_')), isEmpty);
+      expect(backend.docs['u_auth'], isNotNull);
+
+      // Re-login -> restores grp_keep ONLY; grp_del stays permanently deleted
+      await sync.syncOnSignIn('u_auth');
+      final restored = wb.loadLimitRules();
+      expect(restored.keys.toSet(), {'com.whatsapp', 'com.instagram'});
+      expect(restored.containsKey('com.tiktok'), isFalse);
+    });
+  });
+}
+
+class _InMemoryCloudBackend implements CloudSyncBackend {
+  final Map<String, Map<String, dynamic>> docs = {};
+  bool offline = false;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Map<String, dynamic>?> fetchUserSnapshot(String uid) async {
+    if (offline) throw Exception('offline');
+    final raw = docs[uid];
+    if (raw == null) return null;
+    return jsonDecode(jsonEncode(raw)) as Map<String, dynamic>;
+  }
+
+  @override
+  Future<void> saveUserSnapshot(String uid, Map<String, dynamic> data) async {
+    if (offline) throw Exception('offline');
+    // Matches full document overwrite `.set(data)` (NOT merge: true)
+    docs[uid] = jsonDecode(jsonEncode(data)) as Map<String, dynamic>;
+  }
+}
+
+class _NoNativeWellbeingService extends WellbeingService {
+  int clearedNativeCount = 0;
+
+  _NoNativeWellbeingService(super.prefs);
+
+  @override
+  bool get isAndroidNative => false;
+
+  @override
+  Future<void> clearAllNativeRules() async {
+    clearedNativeCount++;
+  }
 }

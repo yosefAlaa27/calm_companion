@@ -51,10 +51,13 @@ class FirestoreSyncBackend implements CloudSyncBackend {
   Future<void> saveUserSnapshot(String uid, Map<String, dynamic> data) async {
     if (Firebase.apps.isEmpty) return;
     await init();
+    // Full document overwrite (NOT merge: true) so deleted keys inside nested
+    // maps like `wellbeing.limitRulesV3` and `wellbeing.groupPasswords` are
+    // permanently removed from Firestore instead of lingering and resurrecting.
     await FirebaseFirestore.instance
         .collection('users')
         .doc(uid)
-        .set(data, SetOptions(merge: true));
+        .set(data);
   }
 }
 
@@ -200,12 +203,15 @@ class CloudSyncService {
           );
           await backend.saveUserSnapshot(uid, buildLocalSnapshot());
         } else {
-          await applySnapshotToLocal(
+          final needsPush = await applySnapshotToLocal(
             remote,
             themeModeNotifier: themeModeNotifier,
             localeNotifier: localeNotifier,
             paletteNotifier: paletteNotifier,
           );
+          if (needsPush) {
+            await backend.saveUserSnapshot(uid, buildLocalSnapshot());
+          }
         }
       } else {
         // First time this account has no cloud snapshot yet — upload local state
@@ -227,11 +233,17 @@ class CloudSyncService {
     await storage.syncHomeWidget();
   }
 
-  /// Clears active user uid so in-memory/UI state immediately switches back
-  /// to the `guest_` namespace (empty by default) and refreshes the widget.
+  /// Stops all blocking, cancels all alarms & notifications, clears ALL local
+  /// data for the signed-out user (`u_<uid>_*`), and switches back to `guest_`
+  /// while keeping their Firestore server data intact for future logins.
   Future<void> handleSignOut() async {
+    final previousUid = storage.currentUid;
     final previousHabits = storage.loadHabits();
+    await wellbeing.clearAllNativeRules();
     await storage.setCurrentUserUid(null);
+    if (previousUid != null && previousUid.isNotEmpty) {
+      await storage.clearUserLocalData(previousUid);
+    }
     await NotificationService.instance.rescheduleAllHabitReminders(
       storage.loadHabits(),
       previousHabits: previousHabits,
@@ -293,12 +305,13 @@ class CloudSyncService {
     }
   }
 
-  Future<void> applySnapshotToLocal(
+  Future<bool> applySnapshotToLocal(
     Map<String, dynamic> data, {
     ValueNotifier<ThemeMode>? themeModeNotifier,
     ValueNotifier<Locale>? localeNotifier,
     ValueNotifier<MizanPaletteId>? paletteNotifier,
   }) async {
+    bool needsCloudPush = false;
     _isApplyingRemote = true;
     try {
       // Habits & completions/history
@@ -439,7 +452,7 @@ class CloudSyncService {
 
       // Wellbeing settings
       if (data['wellbeing'] is Map<String, dynamic>) {
-        await wellbeing.importUserSettings(
+        needsCloudPush = await wellbeing.importUserSettings(
             data['wellbeing'] as Map<String, dynamic>);
       }
     } finally {
@@ -447,5 +460,6 @@ class CloudSyncService {
     }
 
     await storage.syncHomeWidget();
+    return needsCloudPush;
   }
 }

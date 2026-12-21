@@ -370,6 +370,33 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(true)
                     }
+                    "clearAllWellbeingRules" -> {
+                        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        val ed = prefs.edit()
+                        for (k in prefs.all.keys) {
+                            if (k.startsWith("rule_v3_") ||
+                                k.startsWith("state_v3_") ||
+                                k.startsWith("limit_") ||
+                                k.startsWith("lock_") ||
+                                k.startsWith("pause_") ||
+                                k.startsWith("pass_until_") ||
+                                k.startsWith("dismiss_cooldown_") ||
+                                k.startsWith("local_used_") ||
+                                k.startsWith("web_used_") ||
+                                k.startsWith("block_attempts_") ||
+                                k.startsWith("name_") ||
+                                k.startsWith("ext_allow_") ||
+                                k == WellbeingMonitorService.KEY_STRICT_END_MS ||
+                                k == WellbeingMonitorService.KEY_STRICT_TARGETS
+                            ) {
+                                ed.remove(k)
+                            }
+                        }
+                        ed.commit()
+                        MizanAccessibilityService.onAllRulesCleared()
+                        WellbeingMonitorService.stop(this)
+                        result.success(true)
+                    }
                     "getInstalledApps" -> {
                         result.success(queryInstalledLaunchableApps())
                     }

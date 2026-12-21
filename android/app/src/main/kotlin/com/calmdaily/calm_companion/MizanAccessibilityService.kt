@@ -123,6 +123,18 @@ class MizanAccessibilityService : AccessibilityService() {
             }
         }
 
+        fun onAllRulesCleared() {
+            val svc = instance ?: return
+            svc.handler.post {
+                svc.cancelBrowserWebsiteUpgradeProbe()
+                svc.handler.removeCallbacks(svc.tickRunnable)
+                svc.tickScheduled = false
+                svc.currentBrowserDomain = null
+                svc.blockWindowController?.dismiss()
+                svc.pillController?.hideImmediately("all_rules_cleared")
+            }
+        }
+
         fun onOverlayStateChanged(
             context: Context,
             active: Boolean,

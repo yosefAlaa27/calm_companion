@@ -25,6 +25,8 @@ class WellbeingService {
   static const String _keyStrictBlockSession = 'mizan_strict_block_v1';
   static const String _keyNextGroupNumber = 'mizan_next_group_number_v1';
   static const String _keyGroupPasswords = 'mizan_group_passwords_v1';
+  static const String _keyDeletedGroupTombstones = 'mizan_deleted_groups_v1';
+  static const String _keyDeletedRuleTombstones = 'mizan_deleted_rules_v1';
   static const String _keyWebsiteDailyUsagePrefix = 'mizan_web_daily_usage_';
 
   final SharedPreferences _prefs;
@@ -90,6 +92,8 @@ class WellbeingService {
       _keyWebsitesSortMode,
       _keyStrictBlockSession,
       _keyGroupPasswords,
+      _keyDeletedGroupTombstones,
+      _keyDeletedRuleTombstones,
     ]) {
       final guestKey = 'guest_$base';
       final userKey = '$targetPrefix$base';
@@ -113,24 +117,58 @@ class WellbeingService {
         'appsSortMode': loadAppsSortMode(),
         'websitesSortMode': loadWebsitesSortMode(),
         'groupPasswords': loadGroupPasswords(),
+        'deletedGroupTombstones': loadDeletedGroupTombstones(),
+        'deletedRuleTombstones': loadDeletedRuleTombstones(),
         if (loadStrictBlockSession() != null)
           'strictBlockSession': loadStrictBlockSession()!.toJson(),
       };
 
-  Future<void> importUserSettings(Map<String, dynamic> data) async {
+  /// Imports remote wellbeing settings while respecting local & remote deletion
+  /// tombstones so deleted groups/rules can NEVER be resurrected by stale server
+  /// snapshots or offline deletions. Returns `true` if local tombstones or newer
+  /// offline edits suppressed/replaced stale remote data and need a cloud push.
+  Future<bool> importUserSettings(Map<String, dynamic> data) async {
+    bool needsCloudPush = false;
+
+    // 1. Merge deletion tombstones (max deletedAtMs wins) BEFORE importing rules.
+    final mergedDeletedGroups =
+        Map<String, int>.from(loadDeletedGroupTombstones());
+    if (data['deletedGroupTombstones'] is Map) {
+      final raw = Map<String, dynamic>.from(data['deletedGroupTombstones'] as Map);
+      for (final e in raw.entries) {
+        final ts = (e.value as num?)?.toInt() ?? 0;
+        if (e.key.isNotEmpty && ts > (mergedDeletedGroups[e.key] ?? 0)) {
+          mergedDeletedGroups[e.key] = ts;
+        }
+      }
+    }
+    await _saveDeletedGroupTombstones(mergedDeletedGroups);
+
+    final mergedDeletedRules =
+        Map<String, int>.from(loadDeletedRuleTombstones());
+    if (data['deletedRuleTombstones'] is Map) {
+      final raw = Map<String, dynamic>.from(data['deletedRuleTombstones'] as Map);
+      for (final e in raw.entries) {
+        final ts = (e.value as num?)?.toInt() ?? 0;
+        final key = normalizeWellbeingTargetKey(e.key);
+        if (key.isNotEmpty && ts > (mergedDeletedRules[key] ?? 0)) {
+          mergedDeletedRules[key] = ts;
+        }
+      }
+    }
+    await _saveDeletedRuleTombstones(mergedDeletedRules);
+
     if (data['appLimits'] is Map) {
-      await _prefs.setString(
-        _wk(_keyAppLimits),
-        jsonEncode(data['appLimits']),
-      );
+      final rawLimits = Map<String, dynamic>.from(data['appLimits'] as Map);
+      rawLimits.removeWhere((k, _) => mergedDeletedRules.containsKey(normalizeWellbeingTargetKey(k)));
+      await _prefs.setString(_wk(_keyAppLimits), jsonEncode(rawLimits));
     }
     if (data['focusLocks'] is List) {
-      await _prefs.setStringList(
-        _wk(_keyFocusLocks),
-        (data['focusLocks'] as List<dynamic>)
-            .map((e) => e.toString())
-            .toList(),
-      );
+      final filteredLocks = (data['focusLocks'] as List<dynamic>)
+          .map((e) => e.toString())
+          .where((k) => !mergedDeletedRules.containsKey(normalizeWellbeingTargetKey(k)))
+          .toList();
+      await _prefs.setStringList(_wk(_keyFocusLocks), filteredLocks);
     }
     if (data['protectionModes'] is Map) {
       await _prefs.setString(
@@ -152,34 +190,81 @@ class WellbeingService {
             .toList(),
       );
     }
+
+    final existingLocalRules = loadLimitRules();
     if (data['limitRulesV3'] is Map) {
       final rawMap = Map<String, dynamic>.from(data['limitRulesV3'] as Map);
-      final parsed = <String, Map<String, dynamic>>{};
+      final parsed = <String, AppLimitRule>{};
       for (final entry in rawMap.entries) {
-        if (entry.value is Map) {
-          final rule = AppLimitRule.fromJson(
-            Map<String, dynamic>.from(entry.value as Map),
+        if (entry.value is! Map) continue;
+        final rawRule = AppLimitRule.fromJson(
+          Map<String, dynamic>.from(entry.value as Map),
+        );
+        final canonicalKey = normalizeWellbeingTargetKey(
+          rawRule.packageName.isNotEmpty ? rawRule.packageName : entry.key,
+        );
+        if (canonicalKey.isEmpty) continue;
+        final rule = rawRule.packageName == canonicalKey
+            ? rawRule
+            : rawRule.copyWith(packageName: canonicalKey);
+
+        final gid = rule.groupId?.trim() ?? '';
+        final groupDeletedAt = gid.isNotEmpty ? (mergedDeletedGroups[gid] ?? 0) : 0;
+        if (groupDeletedAt > 0 && groupDeletedAt >= rule.updatedAtMs) {
+          needsCloudPush = true;
+          debugPrint(
+            '[MizanGroupTrace] importUserSettings: dropped tombstoned group rule '
+            'pkg=$canonicalKey groupId=$gid (deletedAt=$groupDeletedAt >= updatedAt=${rule.updatedAtMs})',
           );
-          if (rule.packageName.isNotEmpty) {
-            parsed[entry.key] = rule.toJson();
-          }
+          continue;
+        }
+        final ruleDeletedAt = mergedDeletedRules[canonicalKey] ?? 0;
+        if (ruleDeletedAt > 0 && ruleDeletedAt >= rule.updatedAtMs) {
+          needsCloudPush = true;
+          debugPrint(
+            '[MizanGroupTrace] importUserSettings: dropped tombstoned rule '
+            'pkg=$canonicalKey (deletedAt=$ruleDeletedAt >= updatedAt=${rule.updatedAtMs})',
+          );
+          continue;
+        }
+        parsed[canonicalKey] = rule;
+      }
+
+      // Preserve newer offline local rules that are not tombstoned.
+      for (final localEntry in existingLocalRules.entries) {
+        final k = localEntry.key;
+        final localRule = localEntry.value;
+        final gid = localRule.groupId?.trim() ?? '';
+        final groupDeletedAt = gid.isNotEmpty ? (mergedDeletedGroups[gid] ?? 0) : 0;
+        final ruleDeletedAt = mergedDeletedRules[k] ?? 0;
+        if ((groupDeletedAt > 0 && groupDeletedAt >= localRule.updatedAtMs) ||
+            (ruleDeletedAt > 0 && ruleDeletedAt >= localRule.updatedAtMs)) {
+          continue;
+        }
+        final remoteRule = parsed[k];
+        if (remoteRule == null && localRule.updatedAtMs > 0) {
+          // Only keep offline-created local rule if not present on remote yet.
+          parsed[k] = localRule;
+          needsCloudPush = true;
+          debugPrint(
+            '[MizanGroupTrace] importUserSettings: kept newer local offline rule pkg=$k groupId=$gid',
+          );
+        } else if (remoteRule != null &&
+            localRule.updatedAtMs > remoteRule.updatedAtMs) {
+          parsed[k] = localRule;
+          needsCloudPush = true;
         }
       }
-      await _prefs.setString(_wk(_keyLimitRulesV3), jsonEncode(parsed));
-      if (isAndroidNative) {
-        for (final ruleJson in parsed.values) {
-          try {
-            await _channel.invokeMethod('setAppRule', {
-              ...ruleJson,
-              'ruleJson': jsonEncode(ruleJson),
-            });
-          } catch (e) {
-            debugPrint('setAppRule on import error: $e');
-          }
-        }
-      }
-      await sanitizeGroupedStandaloneConflicts();
+
+      await _prefs.setString(
+        _wk(_keyLimitRulesV3),
+        jsonEncode(parsed.map((k, v) => MapEntry(k, v.toJson()))),
+      );
+      debugPrint(
+        '[MizanGroupTrace] importUserSettings: applied ${parsed.length} live rules (needsCloudPush=$needsCloudPush)',
+      );
     }
+
     if (data['appsSortMode'] is String) {
       await saveAppsSortMode(data['appsSortMode'] as String);
     }
@@ -187,12 +272,22 @@ class WellbeingService {
       await saveWebsitesSortMode(data['websitesSortMode'] as String);
     }
     if (data['groupPasswords'] is Map) {
+      final activeGroupIds = loadLimitRules()
+          .values
+          .map((r) => r.groupId?.trim() ?? '')
+          .where((g) => g.isNotEmpty)
+          .toSet();
       final rawPwds = Map<String, dynamic>.from(data['groupPasswords'] as Map);
       final cleaned = <String, String>{};
       for (final e in rawPwds.entries) {
         final v = e.value?.toString() ?? '';
-        if (e.key.isNotEmpty && v.isNotEmpty) {
+        if (e.key.isNotEmpty &&
+            v.isNotEmpty &&
+            activeGroupIds.contains(e.key) &&
+            !mergedDeletedGroups.containsKey(e.key)) {
           cleaned[e.key] = v;
+        } else if (e.key.isNotEmpty) {
+          needsCloudPush = true;
         }
       }
       await _prefs.setString(_wk(_keyGroupPasswords), jsonEncode(cleaned));
@@ -206,6 +301,11 @@ class WellbeingService {
         await _syncStrictBlockToNative(s);
       }
     }
+
+    final ghostsRemoved = await cleanupGhostGroups();
+    if (ghostsRemoved) needsCloudPush = true;
+    await syncAllRulesToNative();
+    return needsCloudPush;
   }
 
   static Future<WellbeingService> init() async {
@@ -307,6 +407,7 @@ class WellbeingService {
   /// synced into Android native SharedPreferences so [MizanAccessibilityService]
   /// always enforces the latest rules immediately.
   Future<void> syncAllRulesToNative() async {
+    await cleanupGhostGroups();
     await sanitizeGroupedStandaloneConflicts();
     if (!isAndroidNative) return;
     final rules = loadLimitRules();
@@ -338,6 +439,115 @@ class WellbeingService {
         strict.isActiveAt(DateTime.now().millisecondsSinceEpoch)) {
       await _syncStrictBlockToNative(strict);
     }
+  }
+
+  /// Stops all native blocking and wipes all native wellbeing rules/state/Strict Block.
+  /// Used on sign-out so the signed-out user's rules stop blocking immediately.
+  Future<void> clearAllNativeRules() async {
+    debugPrint('[MizanGroupTrace] clearAllNativeRules invoked');
+    if (!isAndroidNative) return;
+    try {
+      await _channel.invokeMethod('clearAllWellbeingRules');
+    } catch (e) {
+      debugPrint('clearAllWellbeingRules error: $e');
+    }
+  }
+
+  // ──────────────────── Deletion Tombstones & Ghost Cleanup ────────────────────
+
+  Map<String, int> loadDeletedGroupTombstones() =>
+      _loadSavedIntMap(_wk(_keyDeletedGroupTombstones));
+
+  Future<void> _saveDeletedGroupTombstones(Map<String, int> map) async {
+    await _prefs.setString(_wk(_keyDeletedGroupTombstones), jsonEncode(map));
+  }
+
+  Map<String, int> loadDeletedRuleTombstones() =>
+      _loadSavedIntMap(_wk(_keyDeletedRuleTombstones));
+
+  Future<void> _saveDeletedRuleTombstones(Map<String, int> map) async {
+    await _prefs.setString(_wk(_keyDeletedRuleTombstones), jsonEncode(map));
+  }
+
+  Future<void> _recordGroupTombstone(String groupId, int deletedAtMs) async {
+    if (groupId.isEmpty) return;
+    final map = loadDeletedGroupTombstones();
+    map[groupId] = deletedAtMs;
+    await _saveDeletedGroupTombstones(map);
+  }
+
+  Future<void> _recordRuleTombstone(String packageName, int deletedAtMs) async {
+    final key = normalizeWellbeingTargetKey(packageName);
+    if (key.isEmpty) return;
+    final map = loadDeletedRuleTombstones();
+    map[key] = deletedAtMs;
+    await _saveDeletedRuleTombstones(map);
+  }
+
+  Future<void> _clearTombstoneForRule(String packageName, String? groupId) async {
+    final key = normalizeWellbeingTargetKey(packageName);
+    final ruleMap = loadDeletedRuleTombstones();
+    if (ruleMap.remove(key) != null) {
+      await _saveDeletedRuleTombstones(ruleMap);
+    }
+    final gid = groupId?.trim() ?? '';
+    if (gid.isNotEmpty) {
+      final grpMap = loadDeletedGroupTombstones();
+      if (grpMap.remove(gid) != null) {
+        await _saveDeletedGroupTombstones(grpMap);
+      }
+    }
+  }
+
+  /// Cleans up leftover ghost groups/rules (tombstoned rules still in local storage,
+  /// orphaned group passwords with zero active members, or stale standalone entries).
+  Future<bool> cleanupGhostGroups() async {
+    final deletedGroups = loadDeletedGroupTombstones();
+    final deletedRules = loadDeletedRuleTombstones();
+    final rules = loadLimitRules();
+    bool changed = false;
+
+    final toRemove = <String>[];
+    for (final entry in rules.entries) {
+      final rule = entry.value;
+      final gid = rule.groupId?.trim() ?? '';
+      final grpDel = gid.isNotEmpty ? (deletedGroups[gid] ?? 0) : 0;
+      final ruleDel = deletedRules[entry.key] ?? 0;
+      if ((grpDel > 0 && grpDel >= rule.updatedAtMs) ||
+          (ruleDel > 0 && ruleDel >= rule.updatedAtMs)) {
+        toRemove.add(entry.key);
+      }
+    }
+    if (toRemove.isNotEmpty) {
+      for (final k in toRemove) {
+        rules.remove(k);
+        debugPrint('[MizanGroupTrace] cleanupGhostGroups: purged ghost rule $k');
+      }
+      await _prefs.setString(
+        _wk(_keyLimitRulesV3),
+        jsonEncode(rules.map((k, v) => MapEntry(k, v.toJson()))),
+      );
+      changed = true;
+    }
+
+    // Remove orphaned group passwords that no longer match any active group.
+    final activeGroupIds = rules.values
+        .map((r) => r.groupId?.trim() ?? '')
+        .where((g) => g.isNotEmpty)
+        .toSet();
+    final pwds = loadGroupPasswords();
+    final orphanPwds =
+        pwds.keys.where((gid) => !activeGroupIds.contains(gid)).toList();
+    if (orphanPwds.isNotEmpty) {
+      for (final gid in orphanPwds) {
+        pwds.remove(gid);
+        debugPrint('[MizanGroupTrace] cleanupGhostGroups: purged orphan password for $gid');
+      }
+      await _prefs.setString(_wk(_keyGroupPasswords), jsonEncode(pwds));
+      changed = true;
+    }
+
+    return changed;
   }
 
   Future<void> requestAccessibilityPermission() async {
@@ -491,9 +701,11 @@ class WellbeingService {
     final rules = loadLimitRules();
     final groupedKeys = extractGroupedItemKeys(rules);
     final canonicalPkg = normalizeWellbeingTargetKey(rule.packageName);
-    final normalizedRule = canonicalPkg != rule.packageName
-        ? rule.copyWith(packageName: canonicalPkg)
-        : rule;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final normalizedRule = rule.copyWith(
+      packageName: canonicalPkg,
+      updatedAtMs: rule.updatedAtMs > 0 ? rule.updatedAtMs : nowMs,
+    );
     final existing = rules[normalizedRule.packageName];
     final existingGid = existing?.groupId?.trim();
     final incomingGid = normalizedRule.groupId?.trim();
@@ -509,6 +721,11 @@ class WellbeingService {
     await _prefs.setString(
       _wk(_keyLimitRulesV3),
       jsonEncode(rules.map((k, v) => MapEntry(k, v.toJson()))),
+    );
+    await _clearTombstoneForRule(normalizedRule.packageName, incomingGid);
+    debugPrint(
+      '[MizanGroupTrace] saveLimitRule: pkg=${normalizedRule.packageName} '
+      'groupId=${incomingGid ?? "none"} groupNum=${normalizedRule.groupNumber} method=${normalizedRule.method.name}',
     );
     // Clear any legacy standalone limit/lock entries when saving a group member so
     // the group is the single source of truth for its limits.
@@ -563,11 +780,17 @@ class WellbeingService {
     }
 
     final removedGroupId = removed?.groupId;
+    final deletedAtMs = DateTime.now().millisecondsSinceEpoch;
+    await _recordRuleTombstone(keyToRemove, deletedAtMs);
     if (removedGroupId != null &&
         removedGroupId.isNotEmpty &&
         !rules.values.any((r) => r.groupId == removedGroupId)) {
+      await _recordGroupTombstone(removedGroupId, deletedAtMs);
       await removeGroupPassword(removedGroupId);
     }
+    debugPrint(
+      '[MizanGroupTrace] deleteLimitRule: pkg=$keyToRemove groupId=${removedGroupId ?? "none"} deletedAt=$deletedAtMs',
+    );
     onDataChanged?.call();
 
     if (isAndroidNative) {
@@ -725,11 +948,18 @@ class WellbeingService {
 
   Future<void> deleteGroupRules(String groupId) async {
     if (isStrictBlockActive()) return;
+    final deletedAtMs = DateTime.now().millisecondsSinceEpoch;
+    await _recordGroupTombstone(groupId, deletedAtMs);
     final rules = loadLimitRules();
-    for (final rule in rules.values.where((r) => r.groupId == groupId)) {
+    final members = rules.values.where((r) => r.groupId == groupId).toList();
+    debugPrint(
+      '[MizanGroupTrace] deleteGroupRules: groupId=$groupId members=${members.map((m) => m.packageName).toList()} deletedAt=$deletedAtMs',
+    );
+    for (final rule in members) {
       await deleteLimitRule(rule.packageName);
     }
     await removeGroupPassword(groupId);
+    onDataChanged?.call();
   }
 
   // ──────────────────── Group Password Protection ────────────────────

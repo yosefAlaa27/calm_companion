@@ -530,6 +530,14 @@ void main() {
       final wb = WellbeingService(prefs);
 
       expect(wb.hasGroupPassword('grp_1'), isFalse);
+      await wb.saveLimitRule(const AppLimitRule(
+        packageName: 'web:youtube.com',
+        method: LimitMethod.useLimit,
+        allowedMinutes: 30,
+        groupId: 'grp_1',
+        groupNumber: 1,
+        sharedGroupCounter: true,
+      ));
       await wb.setGroupPassword('grp_1', 'secret123');
       expect(wb.hasGroupPassword('grp_1'), isTrue);
       expect(wb.verifyGroupPassword('grp_1', 'wrong'), isFalse);
@@ -540,7 +548,7 @@ void main() {
       expect(storedHash.contains('secret123'), isFalse);
       expect(storedHash.length, 64);
 
-      // Export & import preserves password protection
+      // Export & import preserves password protection for active group
       final exported = wb.exportUserSettings();
       SharedPreferences.setMockInitialValues({});
       final prefs2 = await SharedPreferences.getInstance();
@@ -550,14 +558,6 @@ void main() {
       expect(wb2.verifyGroupPassword('grp_1', 'secret123'), isTrue);
 
       // Deleting the group removes its password
-      await wb2.saveLimitRule(const AppLimitRule(
-        packageName: 'web:youtube.com',
-        method: LimitMethod.useLimit,
-        allowedMinutes: 30,
-        groupId: 'grp_1',
-        groupNumber: 1,
-        sharedGroupCounter: true,
-      ));
       await wb2.deleteGroupRules('grp_1');
       expect(wb2.hasGroupPassword('grp_1'), isFalse);
     });
