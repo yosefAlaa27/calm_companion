@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.util.Log
 import androidx.annotation.Keep
 import java.io.File
 import kotlin.math.ceil
@@ -26,26 +28,32 @@ import kotlin.math.ceil
  */
 @Keep
 object WakeAlarmAudioEngine {
+    private const val TAG = "MizanWakeAudio"
     private const val PREFS_NAME = "mizan_native_wake_alarms"
     private const val KEY_SAVED_PREV_VOL = "saved_prev_alarm_vol"
+    const val MAX_RING_DURATION_MS = 30L * 60L * 1000L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaPlayer: MediaPlayer? = null
     private var audioFocusRequest: Any? = null
     private var rampRunnable: Runnable? = null
     private var previewStopRunnable: Runnable? = null
+    private var maxRingTimeoutRunnable: Runnable? = null
+    private var onMaxRingTimeoutCallback: (() -> Unit)? = null
 
     private var activeStyle: String = "intense"
     private var activeVolumePercent: Int = 80
     private var activeGentleRampSec: Int = 30
     private var activeExtraLoudRampSec: Int = 60
     private var rampStartMs: Long = 0L
+    private var ringSessionStartMs: Long = 0L
     private var isPlayingPreview: Boolean = false
     private var isRingPaused: Boolean = false
     private var lastSoundType: String = "intense"
     private var lastSoundId: String = "alarm_classic_beep"
     private var lastSoundUri: String? = null
 
+    @Synchronized
     fun startRing(
         context: Context,
         soundType: String,
@@ -54,14 +62,109 @@ object WakeAlarmAudioEngine {
         volumePercent: Int,
         wakeStyle: String,
         gentleRampSeconds: Int,
-        extraLoudRampSeconds: Int
+        extraLoudRampSeconds: Int,
+        onMaxRingTimeout: (() -> Unit)? = null
     ) {
+        onMaxRingTimeoutCallback = onMaxRingTimeout
+        startOrResumeLooping(
+            context = context,
+            soundType = soundType,
+            soundId = soundId,
+            soundUri = soundUri,
+            volumePercent = volumePercent,
+            wakeStyle = wakeStyle,
+            gentleRampSeconds = gentleRampSeconds,
+            extraLoudRampSeconds = extraLoudRampSeconds,
+            isResume = false
+        )
+    }
+
+    @Synchronized
+    fun pauseRing(context: Context) {
+        if (isPlayingPreview) return
+        stopRampTimer()
+        isRingPaused = true
+        try {
+            mediaPlayer?.let { mp ->
+                if (mp.isPlaying) {
+                    mp.pause()
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "pauseRing failed", t)
+        }
+    }
+
+    @Synchronized
+    fun resumeRing(context: Context) {
+        if (isPlayingPreview) return
+        startOrResumeLooping(
+            context = context,
+            soundType = lastSoundType,
+            soundId = lastSoundId,
+            soundUri = lastSoundUri,
+            volumePercent = activeVolumePercent,
+            wakeStyle = "intense",
+            gentleRampSeconds = activeGentleRampSec,
+            extraLoudRampSeconds = activeExtraLoudRampSec,
+            isResume = true
+        )
+    }
+
+    /**
+     * Single shared looping playback entry point used by BOTH the initial alarm ring
+     * and the "ring again on task timeout" path so both paths behave identically.
+     */
+    private fun startOrResumeLooping(
+        context: Context,
+        soundType: String,
+        soundId: String,
+        soundUri: String?,
+        volumePercent: Int,
+        wakeStyle: String,
+        gentleRampSeconds: Int,
+        extraLoudRampSeconds: Int,
+        isResume: Boolean
+    ) {
+        val appCtx = context.applicationContext
+        val now = System.currentTimeMillis()
         isRingPaused = false
         lastSoundType = soundType
         lastSoundId = soundId
         lastSoundUri = soundUri
+
+        if (!isResume || ringSessionStartMs <= 0L) {
+            ringSessionStartMs = now
+        }
+        val elapsedMs = (now - ringSessionStartMs).coerceAtLeast(0L)
+        val remainingMs = MAX_RING_DURATION_MS - elapsedMs
+        if (remainingMs <= 0L) {
+            Log.i(TAG, "Max 30-min ring duration already elapsed; stopping")
+            val cb = onMaxRingTimeoutCallback
+            stop(appCtx)
+            cb?.invoke()
+            return
+        }
+
+        // Fast path: if resuming an already-prepared paused MediaPlayer, restart it cleanly.
+        val existingMp = mediaPlayer
+        if (isResume && existingMp != null) {
+            try {
+                applyEffectiveFraction(appCtx, activeVolumePercent / 100f)
+                existingMp.isLooping = true
+                if (!existingMp.isPlaying) {
+                    existingMp.start()
+                }
+                scheduleMaxRingTimeout(appCtx, remainingMs)
+                return
+            } catch (t: Throwable) {
+                Log.e(TAG, "Resume existing MediaPlayer failed; recreating", t)
+            }
+        }
+
+        scheduleMaxRingTimeout(appCtx, remainingMs)
         startInternal(
-            context = context.applicationContext,
+            context = appCtx,
             soundType = soundType,
             soundId = soundId,
             soundUri = soundUri,
@@ -73,45 +176,16 @@ object WakeAlarmAudioEngine {
         )
     }
 
-    fun pauseRing(context: Context) {
-        if (isPlayingPreview) return
-        stopRampTimer()
-        isRingPaused = true
-        try {
-            mediaPlayer?.let { mp ->
-                if (mp.isPlaying) {
-                    mp.pause()
-                }
-            }
-        } catch (_: Exception) {
+    private fun scheduleMaxRingTimeout(appCtx: Context, remainingMs: Long) {
+        maxRingTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        val timeoutTask = Runnable {
+            Log.i(TAG, "30-min max ring timeout reached; auto-stopping alarm")
+            val cb = onMaxRingTimeoutCallback
+            stop(appCtx)
+            cb?.invoke()
         }
-    }
-
-    fun resumeRing(context: Context) {
-        if (isPlayingPreview) return
-        val appCtx = context.applicationContext
-        isRingPaused = false
-        val mp = mediaPlayer
-        if (mp != null) {
-            try {
-                applyEffectiveFraction(appCtx, activeVolumePercent / 100f)
-                if (!mp.isPlaying) {
-                    mp.start()
-                }
-                return
-            } catch (_: Exception) {
-            }
-        }
-        startRing(
-            context = appCtx,
-            soundType = lastSoundType,
-            soundId = lastSoundId,
-            soundUri = lastSoundUri,
-            volumePercent = activeVolumePercent,
-            wakeStyle = "intense",
-            gentleRampSeconds = activeGentleRampSec,
-            extraLoudRampSeconds = activeExtraLoudRampSec
-        )
+        maxRingTimeoutRunnable = timeoutTask
+        mainHandler.postDelayed(timeoutTask, remainingMs.coerceAtLeast(1_000L))
     }
 
     fun startPreview(
@@ -156,9 +230,14 @@ object WakeAlarmAudioEngine {
         }
     }
 
+    @Synchronized
     fun stop(context: Context) {
         val appCtx = context.applicationContext
         stopRampTimer()
+        maxRingTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        maxRingTimeoutRunnable = null
+        onMaxRingTimeoutCallback = null
+        ringSessionStartMs = 0L
         try {
             mediaPlayer?.let { mp ->
                 if (mp.isPlaying) {
@@ -166,7 +245,8 @@ object WakeAlarmAudioEngine {
                 }
                 mp.release()
             }
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            Log.e(TAG, "stop() failed", t)
         }
         mediaPlayer = null
         isPlayingPreview = false
@@ -214,6 +294,13 @@ object WakeAlarmAudioEngine {
         val player = MediaPlayer()
         try {
             player.setAudioAttributes(attrs)
+            if (!preview) {
+                try {
+                    player.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "setWakeMode unavailable", t)
+                }
+            }
             if (!configureDataSourceWithFallback(context, player, soundType, soundId, soundUri)) {
                 player.release()
                 restorePreviousAlarmVolume(context)
@@ -235,11 +322,13 @@ object WakeAlarmAudioEngine {
             }
             applyEffectiveFraction(context, initialFraction)
             player.start()
+            Log.i(TAG, "MediaPlayer started (preview=$preview, soundType=$soundType, soundId=$soundId, style=$activeStyle)")
 
             if (!preview && (activeStyle == "gentle" || activeStyle == "extraLoud")) {
                 startRampTimer(context)
             }
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            Log.e(TAG, "MediaPlayer start failed (preview=$preview, soundId=$soundId)", t)
             try {
                 player.release()
             } catch (_: Exception) {

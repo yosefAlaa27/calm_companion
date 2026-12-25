@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.annotation.Keep
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
@@ -26,6 +27,7 @@ import java.util.Locale
 @Keep
 class WakeAlarmService : Service() {
     companion object {
+        private const val TAG = "MizanWakeService"
         const val CHANNEL_ID = "mizan_wake_alarms_fgs_min"
         private const val LEGACY_CHANNEL_ID = "mizan_wake_alarms_v1"
         const val NOTIFICATION_ID_BASE = 9500
@@ -183,14 +185,19 @@ class WakeAlarmService : Service() {
             volumePercent = obj.optInt("volumePercent", 80),
             wakeStyle = if (isWakeUpCheck) "gentle" else obj.optString("wakeStyle", "gentle"),
             gentleRampSeconds = if (isWakeUpCheck) 30 else obj.optInt("gentleRampSeconds", 30),
-            extraLoudRampSeconds = obj.optInt("extraLoudRampSeconds", 60)
+            extraLoudRampSeconds = obj.optInt("extraLoudRampSeconds", 60),
+            onMaxRingTimeout = {
+                Log.i(TAG, "30-min failsafe timeout fired; stopping WakeAlarmService")
+                cancelAndStop(activeNotifId)
+            }
         )
 
         // Launch MainActivity directly into the full Flutter WakeAlarmRingScreen
         // over the lock screen (no heads-up notification banner).
         try {
             startActivity(activityIntent)
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            Log.e(TAG, "startActivity(MainActivity) failed during wake alarm", t)
         }
 
         return START_NOT_STICKY

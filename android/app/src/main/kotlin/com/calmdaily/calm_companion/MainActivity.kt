@@ -628,7 +628,8 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "cancelAllWakeAlarms" -> {
-                        WakeAlarmManager.cancelAllWakeAlarms(this)
+                        val stopActiveRing = call.argument<Boolean>("stopActiveRing") ?: true
+                        WakeAlarmManager.cancelAllWakeAlarms(this, stopActiveRing = stopActiveRing)
                         result.success(true)
                     }
                     "previewWakeAlarmSound" -> {

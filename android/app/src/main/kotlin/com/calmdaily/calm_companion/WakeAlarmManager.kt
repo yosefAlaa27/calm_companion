@@ -126,9 +126,18 @@ object WakeAlarmManager {
         prefs.edit().putString(KEY_ALARMS, root.toString()).apply()
     }
 
-    fun cancelAllWakeAlarms(context: Context) {
-        WakeAlarmAudioEngine.stop(context)
-        WakeAlarmService.stopIfRunning(context)
+    /**
+     * Cancels all scheduled wake-up alarms.
+     *
+     * When [stopActiveRing] is `false` (used during rescheduling / cold-start sync),
+     * any currently ringing alarm audio and [WakeAlarmService] are preserved untouched
+     * so background sync never silences an active alarm.
+     */
+    fun cancelAllWakeAlarms(context: Context, stopActiveRing: Boolean = true) {
+        if (stopActiveRing) {
+            WakeAlarmAudioEngine.stop(context)
+            WakeAlarmService.stopIfRunning(context)
+        }
 
         val prefs = context.getSharedPreferences(PREFS_WAKE, Context.MODE_PRIVATE)
         val root = readAlarmsJson(prefs)

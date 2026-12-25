@@ -249,8 +249,7 @@ class CloudSyncService {
       previousHabits: previousHabits,
     );
     await WakeAlarmService.instance.stopPreview();
-    await WakeAlarmService.instance
-        .rescheduleAllAlarms(storage.loadWakeAlarms());
+    await WakeAlarmService.instance.cancelAllAlarms(stopActiveRing: true);
     await storage.syncHomeWidget();
   }
 

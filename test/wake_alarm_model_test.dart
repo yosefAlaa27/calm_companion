@@ -1,10 +1,15 @@
+import 'dart:io';
 import 'dart:math' as math;
+import 'package:calm_companion/l10n/app_localizations.dart';
 import 'package:calm_companion/models/alarm_mission.dart';
 import 'package:calm_companion/models/wake_alarm.dart';
+import 'package:calm_companion/screens/wake_alarm_ring_screen.dart';
 import 'package:calm_companion/services/cloud_sync_service.dart';
 import 'package:calm_companion/services/storage_service.dart';
 import 'package:calm_companion/services/wake_alarm_service.dart';
 import 'package:calm_companion/services/wellbeing_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -298,6 +303,145 @@ void main() {
       expect(storage.loadWakeAlarms().first.id, 'alarm_a');
       expect(calls, contains('cancelAllWakeAlarms'));
       expect(calls, contains('scheduleWakeAlarm'));
+    });
+
+    test('syncOnSignIn reschedules with stopActiveRing=false so active ring is never killed, while sign-out passes stopActiveRing=true',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = StorageService(
+        prefs,
+        scheduleReminder: (_) async {},
+        cancelReminder: (_) async {},
+      );
+      final wellbeing = WellbeingService(prefs);
+      final backend = _InMemorySyncBackend();
+      final sync = CloudSyncService(
+        storage: storage,
+        wellbeing: wellbeing,
+        backend: backend,
+      );
+
+      final recorded = <(String, dynamic)>[];
+      WakeAlarmService.instance.testHandler = (method, [args]) async {
+        recorded.add((method, args));
+        return true;
+      };
+      addTearDown(() => WakeAlarmService.instance.testHandler = null);
+
+      await storage.setCurrentUserUid('user_ring');
+      await storage.saveWakeAlarm(
+        const WakeAlarm(
+          id: 'alarm_ring',
+          hour: 7,
+          minute: 30,
+          createdAtMs: 1,
+          updatedAtMs: 1,
+        ),
+      );
+      await sync.pushCurrentUserSnapshot();
+
+      // Cold-start sync while alarm is actively ringing MUST NOT stop the ring
+      recorded.clear();
+      await sync.syncOnSignIn('user_ring');
+      final cancelOnSync =
+          recorded.where((c) => c.$1 == 'cancelAllWakeAlarms').toList();
+      expect(cancelOnSync, hasLength(1));
+      expect((cancelOnSync.first.$2 as Map)['stopActiveRing'], isFalse);
+
+      // Explicit sign-out MUST stop any actively ringing alarm
+      recorded.clear();
+      await sync.handleSignOut();
+      final cancelOnLogout =
+          recorded.where((c) => c.$1 == 'cancelAllWakeAlarms').toList();
+      expect(cancelOnLogout, hasLength(1));
+      expect((cancelOnLogout.first.$2 as Map)['stopActiveRing'], isTrue);
+    });
+
+    test('Native WakeAlarmAudioEngine shares startOrResumeLooping, enforces 30-min cap, WakeLock, and safe cancelAll',
+        () {
+      final audioKt = File(
+        'android/app/src/main/kotlin/com/calmdaily/calm_companion/WakeAlarmAudioEngine.kt',
+      ).readAsStringSync();
+      final mgrKt = File(
+        'android/app/src/main/kotlin/com/calmdaily/calm_companion/WakeAlarmManager.kt',
+      ).readAsStringSync();
+
+      expect(audioKt.contains('const val MAX_RING_DURATION_MS = 30L * 60L * 1000L'), isTrue);
+      expect(audioKt.contains('private fun startOrResumeLooping('), isTrue);
+      expect(audioKt.contains('player.isLooping = true'), isTrue);
+      expect(audioKt.contains('PowerManager.PARTIAL_WAKE_LOCK'), isTrue);
+      expect(mgrKt.contains('fun cancelAllWakeAlarms(context: Context, stopActiveRing: Boolean = true)'), isTrue);
+      expect(mgrKt.contains('if (stopActiveRing)'), isTrue);
+    });
+
+    testWidgets('Real alarm flow: rings on open, pauses on Start Mission, resumes after 10s timeout, completes on task finish',
+        (tester) async {
+      final calls = <String>[];
+      WakeAlarmService.instance.testHandler = (method, [args]) async {
+        calls.add(method);
+        return true;
+      };
+      addTearDown(() => WakeAlarmService.instance.testHandler = null);
+
+      const alarm = WakeAlarm(
+        id: 'flow_1',
+        hour: 7,
+        minute: 0,
+        missions: [
+          AlarmMission(
+            type: AlarmMissionType.typing,
+            targetPhrase: 'wake',
+          ),
+        ],
+        createdAtMs: 1,
+        updatedAtMs: 1,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          localizationsDelegates: const [
+            AppLocalizationsDelegate(),
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: const WakeAlarmRingScreen(
+            alarm: alarm,
+            isPreview: false,
+            rawAlarmJson: '{"id":"flow_1","hour":7,"minute":0}',
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // 1. Initial ringing state: never sends pause or complete on open
+      expect(calls, isEmpty);
+      expect(find.text('Start Mission'), findsOneWidget);
+
+      // 2. Tap Start Mission -> pauses audio
+      await tester.tap(find.text('Start Mission'));
+      await tester.pump();
+      expect(calls, contains('pauseWakeAlarmAudio'));
+
+      // 3. Wait past 10-second countdown without finishing -> resumes looping audio
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pump();
+      expect(calls, contains('resumeWakeAlarmAudio'));
+
+      // 4. Complete the typing mission -> stops alarm for good
+      await tester.enterText(find.byType(TextField), 'wake');
+      await tester.pump();
+      final submitBtn = find.byIcon(Icons.check_rounded);
+      if (submitBtn.evaluate().isNotEmpty) {
+        await tester.tap(submitBtn.first);
+      } else {
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+      }
+      await tester.pumpAndSettle();
+      expect(calls, contains('completeWakeAlarmRing'));
     });
   });
 }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
+import android.util.Log
 import androidx.annotation.Keep
 
 @Keep
@@ -41,7 +42,8 @@ class WakeAlarmReceiver : BroadcastReceiver() {
             } else {
                 context.startService(svcIntent)
             }
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            Log.e("MizanWakeReceiver", "Failed to start WakeAlarmService for key=$alarmKey", t)
         } finally {
             try {
                 if (wakeLock != null && wakeLock.isHeld) {

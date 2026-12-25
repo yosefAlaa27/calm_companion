@@ -160,12 +160,15 @@ class WakeAlarmService {
     await _invoke<bool>('cancelWakeAlarm', {'alarmId': alarmId});
   }
 
-  Future<void> cancelAllAlarms() async {
-    await _invoke<bool>('cancelAllWakeAlarms');
+  Future<void> cancelAllAlarms({bool stopActiveRing = true}) async {
+    await _invoke<bool>('cancelAllWakeAlarms', {
+      'stopActiveRing': stopActiveRing,
+    });
   }
 
+  /// Reschedules all enabled alarms WITHOUT stopping an actively ringing alarm.
   Future<void> rescheduleAllAlarms(List<WakeAlarm> alarms) async {
-    await cancelAllAlarms();
+    await cancelAllAlarms(stopActiveRing: false);
     for (final alarm in alarms) {
       if (alarm.enabled) {
         await scheduleAlarm(alarm);
