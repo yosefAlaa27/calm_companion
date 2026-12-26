@@ -1769,7 +1769,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     final isAr = l10n.locale.languageCode == 'ar';
     final scheme = Theme.of(context).colorScheme;
     int hours = 0;
-    int minutes = 30;
+    int minutes = 0;
     String? errorMsg;
 
     await showModalBottomSheet<void>(
@@ -1782,7 +1782,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
         builder: (ctx, setSheetState) {
           final totalMinutes = hours * 60 + minutes;
           final durLabel = formatCompactDurationMinutes(
-            totalMinutes > 0 ? totalMinutes : 1,
+            totalMinutes,
             isAr: isAr,
           );
           return SafeArea(
@@ -2079,91 +2079,6 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                     spacing: 8,
                     runSpacing: 6,
                     children: [
-                      if (!strictActive && isPaused)
-                        FilledButton.tonalIcon(
-                          icon: const Icon(Icons.play_arrow_rounded, size: 17),
-                          label: Text(l10n.translate('wellbeing_enable_now')),
-                          onPressed: () async {
-                            Navigator.of(ctx).pop();
-                            await widget.wellbeingService
-                                .resumeGroupRules(group.groupId);
-                            await _loadAll();
-                          },
-                        ),
-                      if (!strictActive)
-                        OutlinedButton.icon(
-                          key: const Key('group_sheet_pause_btn'),
-                          icon: const Icon(Icons.pause_rounded, size: 17),
-                          label: Text(l10n.translate('wellbeing_pause_rule')),
-                          onPressed: () async {
-                            if (!await _ensureNotStrictBlocked()) return;
-                            if (!ctx.mounted || !mounted) return;
-                            Navigator.of(ctx).pop();
-                            await _showPausePickerSheet(
-                              title: l10n.translate('wellbeing_pause_title'),
-                              onTimedPause: (untilMs) => widget.wellbeingService
-                                  .pauseGroupRules(
-                                group.groupId,
-                                pausedUntilMs: untilMs,
-                              ),
-                              onIndefinitePause: () => widget.wellbeingService
-                                  .pauseGroupRules(
-                                group.groupId,
-                                indefinitely: true,
-                              ),
-                            );
-                          },
-                        ),
-                      if (!strictActive)
-                        OutlinedButton.icon(
-                          key: const Key('group_sheet_edit_btn'),
-                          icon: const Icon(Icons.edit_rounded, size: 17),
-                          label: Text(l10n.translate('wellbeing_edit_rule')),
-                          onPressed: () async {
-                            if (!await _ensureNotStrictBlocked()) return;
-                            if (!ctx.mounted || !mounted) return;
-                            Navigator.of(ctx).pop();
-                            final updated = await Navigator.of(context)
-                                .push<AppLimitRule>(
-                              MaterialPageRoute(
-                                builder: (_) => LimitRuleFlowScreen(
-                                  app: group.apps.first,
-                                  existingRule: rule,
-                                  groupApps: group.apps,
-                                ),
-                              ),
-                            );
-                            if (updated == null) return;
-                            for (final app in group.apps) {
-                              await widget.wellbeingService.saveLimitRule(
-                                updated.copyWith(
-                                  packageName: app.packageName,
-                                  groupId: group.groupId,
-                                  groupNumber: group.groupNumber,
-                                ),
-                                appName: app.appName,
-                              );
-                            }
-                            await _loadAll();
-                          },
-                        ),
-                      if (!strictActive)
-                        OutlinedButton.icon(
-                          key: const Key('group_sheet_delete_btn'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: scheme.error,
-                          ),
-                          icon: const Icon(Icons.delete_outline_rounded, size: 17),
-                          label: Text(l10n.translate('wellbeing_delete_rule')),
-                          onPressed: () async {
-                            if (!await _ensureNotStrictBlocked()) return;
-                            if (!ctx.mounted || !mounted) return;
-                            Navigator.of(ctx).pop();
-                            await widget.wellbeingService
-                                .deleteGroupRules(group.groupId);
-                            await _loadAll();
-                          },
-                        ),
                       OutlinedButton.icon(
                         key: const Key('group_sheet_password_btn'),
                         style: hasPassword
@@ -2205,6 +2120,10 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                 itemCount: group.apps.length,
                 itemBuilder: (ctx, i) {
                   final app = group.apps[i];
+                  final itemRule = _rules[app.packageName] ?? rule;
+                  final itemPaused = itemRule.isPausedAt(nowMs);
+                  final itemPauseLabel =
+                      formatRulePauseStatus(itemRule, l10n, nowMs);
                   final usage = usageByPkg[app.packageName];
                   final spentMinutes =
                       usage?.usedMinutesToday ?? app.usedMinutesToday;
@@ -2256,10 +2175,108 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                     color: scheme.onSurfaceVariant,
                                   ),
                                 ),
+                                if (itemPaused && itemPauseLabel != null) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    itemPauseLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: scheme.tertiary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
-                          if (!strictActive)
+                          if (!strictActive) ...[
+                            PopupMenuButton<String>(
+                              key: Key('group_member_menu_${app.packageName}'),
+                              padding: EdgeInsets.zero,
+                              icon: Icon(
+                                Icons.more_vert_rounded,
+                                size: 20,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                              onSelected: (val) async {
+                                if (!await _ensureNotStrictBlocked()) return;
+                                if (!ctx.mounted || !mounted) return;
+                                Navigator.of(ctx).pop();
+                                if (val == 'enable') {
+                                  await widget.wellbeingService
+                                      .resumeLimitRule(app.packageName);
+                                  await _loadAll();
+                                } else if (val == 'pause') {
+                                  await _showPausePickerSheet(
+                                    title: l10n.translate('wellbeing_pause_title'),
+                                    onTimedPause: (untilMs) =>
+                                        widget.wellbeingService.pauseLimitRule(
+                                      app.packageName,
+                                      pausedUntilMs: untilMs,
+                                    ),
+                                    onIndefinitePause: () =>
+                                        widget.wellbeingService.pauseLimitRule(
+                                      app.packageName,
+                                      indefinitely: true,
+                                    ),
+                                  );
+                                } else if (val == 'edit') {
+                                  final updated = await Navigator.of(context)
+                                      .push<AppLimitRule>(
+                                    MaterialPageRoute(
+                                      builder: (_) => LimitRuleFlowScreen(
+                                        app: app,
+                                        existingRule: itemRule,
+                                      ),
+                                    ),
+                                  );
+                                  if (updated == null) return;
+                                  await widget.wellbeingService.saveLimitRule(
+                                    updated.copyWith(
+                                      packageName: app.packageName,
+                                      groupId: group.groupId,
+                                      groupNumber: group.groupNumber,
+                                    ),
+                                    appName: app.appName,
+                                  );
+                                  await _loadAll();
+                                } else if (val == 'delete') {
+                                  await widget.wellbeingService
+                                      .deleteLimitRule(app.packageName);
+                                  await _loadAll();
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                if (itemPaused)
+                                  PopupMenuItem(
+                                    value: 'enable',
+                                    child: Text(
+                                      l10n.translate('wellbeing_enable_now'),
+                                    ),
+                                  ),
+                                PopupMenuItem(
+                                  value: 'pause',
+                                  child: Text(
+                                    l10n.translate('wellbeing_pause_rule'),
+                                  ),
+                                ),
+                                PopupMenuItem(
+                                  value: 'edit',
+                                  child: Text(
+                                    l10n.translate('wellbeing_edit_rule'),
+                                  ),
+                                ),
+                                PopupMenuItem(
+                                  value: 'delete',
+                                  child: Text(
+                                    l10n.translate('wellbeing_delete_rule'),
+                                    style: TextStyle(color: scheme.error),
+                                  ),
+                                ),
+                              ],
+                            ),
                             IconButton(
                               key: Key('group_member_remove_${app.packageName}'),
                               visualDensity: VisualDensity.compact,
@@ -2292,6 +2309,7 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                                 }
                               },
                             ),
+                          ],
                         ],
                       ),
                     ),
@@ -2409,8 +2427,6 @@ class _WellbeingScreenState extends State<WellbeingScreen>
     final isPaused = rule.isPausedAt(nowMs);
     final pauseLabel = formatRulePauseStatus(rule, l10n, nowMs);
     final hasPassword = widget.wellbeingService.hasGroupPassword(group.groupId);
-    final strictActive = widget.wellbeingService.isStrictBlockActive(nowMs: nowMs);
-    final hideExternalControls = hasPassword || strictActive;
     final countKey = group.isWebsiteGroup
         ? 'wellbeing_group_websites_count'
         : 'wellbeing_group_apps_count';
@@ -2516,54 +2532,6 @@ class _WellbeingScreenState extends State<WellbeingScreen>
                       ],
                     ),
                   ),
-                  if (!hideExternalControls && isPaused)
-                    TextButton(
-                      key: Key('wellbeing_group_enable_${group.groupNumber}'),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                      onPressed: () async {
-                        await widget.wellbeingService
-                            .resumeGroupRules(group.groupId);
-                        await _loadAll();
-                      },
-                      child: Text(
-                        l10n.translate('wellbeing_enable_now'),
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    )
-                  else if (!hideExternalControls)
-                    IconButton(
-                      key: Key('wellbeing_group_pause_${group.groupNumber}'),
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        Icons.pause_circle_outline_rounded,
-                        size: 20,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      tooltip: l10n.translate('wellbeing_pause_rule'),
-                      onPressed: () async {
-                        if (!await _ensureNotStrictBlocked()) return;
-                        if (!mounted) return;
-                        await _showPausePickerSheet(
-                          title: l10n.translate('wellbeing_pause_title'),
-                          onTimedPause: (untilMs) => widget.wellbeingService
-                              .pauseGroupRules(
-                            group.groupId,
-                            pausedUntilMs: untilMs,
-                          ),
-                          onIndefinitePause: () => widget.wellbeingService
-                              .pauseGroupRules(
-                            group.groupId,
-                            indefinitely: true,
-                          ),
-                        );
-                      },
-                    ),
                   Icon(
                     Directionality.of(context) == TextDirection.rtl
                         ? Icons.chevron_left_rounded

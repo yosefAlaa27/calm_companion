@@ -616,18 +616,33 @@ void main() {
       expect(find.text('reddit.com'), findsNothing);
       expect(find.text('x.com'), findsOneWidget);
 
-      // Tap group card -> opens Group Management Modal with all 4 buttons + grouped members inside
+      // Tap group card -> opens Group Management Modal with NO whole-group pause/edit/delete
+      // buttons, only password lock + per-member action menus.
       await tester.tap(find.byKey(const Key('wellbeing_group_card_1')));
       await tester.pumpAndSettle();
       expect(find.text('مواقع المجموعة 1'), findsOneWidget);
       expect(find.text('youtube.com'), findsOneWidget);
       expect(find.text('reddit.com'), findsOneWidget);
-      expect(find.byKey(const Key('group_sheet_pause_btn')), findsOneWidget);
-      expect(find.byKey(const Key('group_sheet_edit_btn')), findsOneWidget);
-      expect(find.byKey(const Key('group_sheet_delete_btn')), findsOneWidget);
+      expect(find.byKey(const Key('group_sheet_pause_btn')), findsNothing);
+      expect(find.byKey(const Key('group_sheet_edit_btn')), findsNothing);
+      expect(find.byKey(const Key('group_sheet_delete_btn')), findsNothing);
       expect(find.byKey(const Key('group_sheet_password_btn')), findsOneWidget);
+      expect(find.byKey(const Key('group_member_menu_web:youtube.com')), findsOneWidget);
+      expect(find.byKey(const Key('group_member_menu_web:reddit.com')), findsOneWidget);
 
-      // Tap 4th button (Set password) and set '1234'
+      // Pause picker opened from a group member starts at 0 hr 0 min (never 30 min)
+      await tester.tap(find.byKey(const Key('group_member_menu_web:youtube.com')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('إيقاف القاعدة مؤقتاً'));
+      await tester.pumpAndSettle();
+      expect(find.text('إيقاف لمدة 0 د'), findsOneWidget);
+      expect(find.text('إيقاف لمدة 30 د'), findsNothing);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      // Re-open group sheet, tap password button and set '1234'
+      await tester.tap(find.byKey(const Key('wellbeing_group_card_1')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('group_sheet_password_btn')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('group_password_input_field')), '1234');
@@ -901,12 +916,20 @@ void main() {
         findsNothing,
       );
 
-      // Clear search, open Group 2, delete group -> youtube.com & reddit.com return to outer list
+      // Clear search, open Group 2, remove/delete members individually -> Group 2 auto-clears and items return to outer list
       await tester.enterText(find.byKey(const Key('limits_search_field')), '');
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('wellbeing_group_card_2')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('group_sheet_delete_btn')));
+      await tester.tap(find.byKey(const Key('group_member_menu_web:youtube.com')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('حذف القاعدة'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('wellbeing_group_card_2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('group_member_menu_web:reddit.com')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('حذف القاعدة'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('wellbeing_group_card_2')), findsNothing);
       expect(find.text('youtube.com'), findsOneWidget);
